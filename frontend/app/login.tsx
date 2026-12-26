@@ -5,7 +5,6 @@ import React, { useState } from "react";
 import {
     ActivityIndicator,
     Animated,
-    Dimensions,
     Keyboard,
     StatusBar,
     StyleSheet,
@@ -16,7 +15,6 @@ import {
     View,
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import DeviceTransferModal from "../components/DeviceTransferModal";
 import {
@@ -25,6 +23,7 @@ import {
 } from "../config/googleAuth";
 import { useAuth } from "../contexts/AuthContext";
 import { mapGoogleSignInError, useGoogleAuth } from "../hooks/useGoogleAuth";
+import { useResponsive } from "../hooks/useResponsive";
 import {
     ApiError,
     apiGoogleLogin,
@@ -39,7 +38,6 @@ import { normalizePublicId } from "../utils/profileLinks";
 import { ON_YELLOW, themedPalette, themedStyles } from "../utils/theme";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
 
 /** Official multicolor Google "G" mark */
 function GoogleLogo({ size = 20 }: { size?: number }) {
@@ -107,8 +105,19 @@ const HERO_SLIDES = [
 export default function LoginScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ redirect?: string }>();
-  const insets = useSafeAreaInsets();
+  const { width, height, insets, isLandscape } = useResponsive();
   const { loginWithToken } = useAuth();
+  const heroBaseW = Math.min(width, 480);
+  const heroMinHeight = isLandscape
+    ? Math.min(180, height * 0.42)
+    : Math.min(heroBaseW * 0.68, height * 0.42);
+  const illusHeight = isLandscape
+    ? Math.min(100, height * 0.22)
+    : Math.min(heroBaseW * 0.48, height * 0.28);
+  const heroImgW = isLandscape ? 140 : Math.min(heroBaseW * 0.72, 320);
+  const heroImgH = isLandscape ? 110 : Math.min(heroBaseW * 0.62, 275);
+  const imgTranslateY = isLandscape ? 10 : 63;
+  const dotsTranslateY = isLandscape ? 4 : 45;
   const { signIn, ready, requiresDevBuild } = useGoogleAuth();
 
   const [email, setEmail] = useState("");
@@ -281,7 +290,7 @@ export default function LoginScreen() {
 
           <KeyboardAwareScrollView
             style={s.flex}
-            contentContainerStyle={s.scroll}
+            contentContainerStyle={[s.scroll, { minHeight: height }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             bounces={false}
@@ -293,11 +302,15 @@ export default function LoginScreen() {
               style={[
                 s.hero,
                 {
+                  minHeight: heroMinHeight,
                   paddingTop: Math.max(insets.top, 8) + 4,
+                  paddingLeft: Math.max(insets.left, 22),
+                  paddingRight: Math.max(insets.right, 22),
                   backgroundColor: heroBg,
                 },
               ]}
             >
+              <View style={s.heroInner}>
               <View style={s.heroTopRow}>
                 <View style={s.shieldWrap}>
                   <Ionicons name="shield-checkmark" size={22} color="#FFFFFF" />
@@ -313,25 +326,32 @@ export default function LoginScreen() {
                 <Text style={s.heroSubtitle}>{hero.subtitle}</Text>
               </TouchableOpacity>
 
-              <View style={s.illustration}>
+              <View style={[s.illustration, { height: illusHeight }]}>
                 <Image
                   key={slide}
                   source={hero.image}
-                  style={s.heroImage}
+                  style={{
+                    width: heroImgW,
+                    height: heroImgH,
+                    transform: [{ translateY: imgTranslateY }],
+                  }}
                   contentFit="contain"
                   transition={400}
                 />
               </View>
 
-              <View style={s.dots}>
+              <View
+                style={[s.dots, { transform: [{ translateY: dotsTranslateY }] }]}
+              >
                 {HERO_SLIDES.map((_, i) => (
                   <TouchableOpacity
                     key={i}
                     onPress={() => setSlide(i)}
-                    hitSlop={8}
+                    hitSlop={10}
                     style={[s.dot, i === slide ? s.dotActive : null]}
                   />
                 ))}
+              </View>
               </View>
             </Animated.View>
 
@@ -339,9 +359,16 @@ export default function LoginScreen() {
             <View
               style={[
                 s.sheet,
-                { paddingBottom: Math.max(insets.bottom, 20) + 12 },
+                {
+                  marginTop: isLandscape ? 12 : 55,
+                  paddingTop: isLandscape ? 24 : 40,
+                  paddingBottom: Math.max(insets.bottom, 20) + 12,
+                  paddingLeft: Math.max(insets.left, 24),
+                  paddingRight: Math.max(insets.right, 24),
+                },
               ]}
             >
+              <View style={s.sheetInner}>
               <Text style={s.sheetTitle}>Email address</Text>
 
               <View
@@ -431,6 +458,7 @@ export default function LoginScreen() {
                 {" & "}
                 <Text style={s.termsBold}>Terms of Use</Text>
               </Text>
+              </View>
             </View>
           </KeyboardAwareScrollView>
         </Animated.View>
@@ -460,13 +488,15 @@ const s = themedStyles(() =>
   flex: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    minHeight: SCREEN_H,
   },
 
   hero: {
-    paddingHorizontal: 22,
     paddingBottom: 0,
-    minHeight: SCREEN_W * 0.72,
+  },
+  heroInner: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
   },
   heroTopRow: {
     flexDirection: "row",
@@ -501,13 +531,7 @@ const s = themedStyles(() =>
     justifyContent: "flex-end",
     marginTop: 8,
     marginBottom: 0,
-    height: SCREEN_W * 0.5,
     overflow: "visible",
-  },
-  heroImage: {
-    width: SCREEN_W * 0.74,
-    height: SCREEN_W * 0.64,
-    transform: [{ translateY: 63 }],
   },
 
   dots: {
@@ -515,7 +539,6 @@ const s = themedStyles(() =>
     alignItems: "center",
     gap: 6,
     marginTop: 0,
-    transform: [{ translateY: 45 }],
   },
   dot: {
     width: 7,
@@ -534,11 +557,13 @@ const s = themedStyles(() =>
     backgroundColor: C.white,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    marginTop: 55,
-    paddingHorizontal: 24,
-    paddingTop: 40,
     overflow: "hidden",
     zIndex: 2,
+  },
+  sheetInner: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
   },
   sheetTitle: {
     fontSize: 22,
@@ -550,7 +575,8 @@ const s = themedStyles(() =>
   inputBox: {
     backgroundColor: C.inputBg,
     borderRadius: 16,
-    height: 56,
+    minHeight: 56,
+    paddingVertical: 10,
     paddingHorizontal: 18,
     justifyContent: "center",
     borderWidth: 1,
@@ -586,7 +612,9 @@ const s = themedStyles(() =>
     marginTop: 22,
     backgroundColor: C.yellow,
     borderRadius: 100,
-    height: 54,
+    minHeight: 54,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -623,7 +651,9 @@ const s = themedStyles(() =>
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    height: 52,
+    minHeight: 52,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
     borderRadius: 100,
     borderWidth: 1.5,
     borderColor: C.googleBorder,

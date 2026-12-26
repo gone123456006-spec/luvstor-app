@@ -8,7 +8,8 @@ const { MAX_PROFILE_PHOTOS } = require('../config/profileLimits');
 
 function notifyUser(io, userId, event, payload) {
   if (!io || !userId) return;
-  const uid = String(userId);
+  const uid = String(userId).trim();
+  if (!uid) return;
   io.to(`user:${uid}`).emit(event, payload);
 }
 

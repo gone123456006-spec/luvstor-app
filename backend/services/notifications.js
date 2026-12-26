@@ -297,13 +297,13 @@ async function computeChatUnread(userId) {
   const Message = require('../models/Message');
   const myObjId = new mongoose.Types.ObjectId(userId);
 
-  const archived = await ConversationState.find({
+  const hidden = await ConversationState.find({
     userId,
-    archived: true,
+    $or: [{ archived: true }, { clearedAt: { $ne: null } }],
   })
     .select('otherUserId')
     .lean();
-  const archivedIds = archived.map((s) => String(s.otherUserId));
+  const hiddenIds = hidden.map((s) => String(s.otherUserId));
 
   const match = {
     receiverId: myObjId,
@@ -312,9 +312,9 @@ async function computeChatUnread(userId) {
     undelivered: { $ne: true },
     deletedFor: { $nin: [myObjId] },
   };
-  if (archivedIds.length) {
+  if (hiddenIds.length) {
     match.senderId = {
-      $nin: archivedIds.map((id) => new mongoose.Types.ObjectId(id)),
+      $nin: hiddenIds.map((id) => new mongoose.Types.ObjectId(id)),
     };
   }
 

@@ -27,6 +27,7 @@ import {
 } from "react-native-safe-area-context";
 import { nativeAlert } from "../../components/AppAlert";
 import BonusCoin from "../../components/BonusCoin";
+import { SmoothBottomSheet } from "../../components/SmoothPopup";
 import WhatsAppAvatar from "../../components/WhatsAppAvatar";
 import {
     getAuthToken,
@@ -48,7 +49,7 @@ import {
 } from "../../utils/tokenCache";
 import { apiRequest } from "../../utils/api";
 import { resolveMediaUrl } from "../../utils/media";
-import { tc, themedStyles } from "../../utils/theme";
+import { btnBg, btnFg, tc, themedStyles } from "../../utils/theme";
 
 // ─────────────────────────────────────────────
 // Wheel config
@@ -1039,12 +1040,7 @@ export default function TokenScreen() {
           const snap = getCachedProfile();
           const parsed = await getLocalProfile(authUser.email);
 
-          let photo =
-            snap?.profile?.photo ||
-            (Array.isArray(snap?.profile?.photos) && snap.profile.photos[0]) ||
-            parsed?.photo ||
-            (Array.isArray(parsed?.photos) && parsed.photos[0]) ||
-            "";
+          let photo = snap?.profile?.photo || parsed?.photo || "";
           let name = snap?.profile?.name || parsed?.name || "";
           let publicId = snap?.profile?.publicId || parsed?.publicId || "";
 
@@ -1052,9 +1048,8 @@ export default function TokenScreen() {
             const token = await getAuthToken();
             if (token) {
               const me: any = await apiRequest("/api/users/me", token);
-              if (me?.photo) photo = String(me.photo);
-              else if (Array.isArray(me?.photos) && me.photos[0]) {
-                photo = String(me.photos[0]);
+              if (me?.photo !== undefined) {
+                photo = String(me.photo || "");
               }
               if (me?.name) name = String(me.name);
               if (me?.publicId) publicId = String(me.publicId);
@@ -1074,7 +1069,7 @@ export default function TokenScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
+    <SafeAreaView style={styles.container} edges={["left", "right"]}>
       <View style={styles.page}>
         <View
           style={[
@@ -1129,7 +1124,7 @@ export default function TokenScreen() {
                 activeOpacity={0.85}
                 onPress={scrollToTokenPacks}
               >
-                <Ionicons name="add" size={18} color="#FFFFFF" />
+                <Ionicons name="add" size={18} color={btnFg()} />
                 <Text style={fixedText.onBrand}>Buy tokens</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1183,8 +1178,17 @@ export default function TokenScreen() {
               onPress={() => router.push("/subscription" as any)}
               style={styles.groupRow}
             >
-              <View style={[styles.rowIcon, fixedText.premiumIcon]}>
-                <Ionicons name="diamond" size={20} color="#FFFFFF" />
+              <View style={styles.rowIcon}>
+                <Ionicons
+                  name="diamond-outline"
+                  size={24}
+                  color={tc("#111B21", "fg")}
+                  style={{
+                    textShadowColor: tc("#111B21", "fg"),
+                    textShadowOffset: { width: 0.35, height: 0.35 },
+                    textShadowRadius: 0.45,
+                  }}
+                />
               </View>
               <View style={styles.rowText}>
                 <Text style={styles.rowTitle}>Get Premium</Text>
@@ -1332,47 +1336,45 @@ export default function TokenScreen() {
         }}
       />
 
-      {/* Buy confirmation — WhatsApp bottom sheet */}
-      <Modal
+      {/* Buy confirmation — smooth iOS grouped bottom sheet */}
+      <SmoothBottomSheet
         visible={buySheetOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setBuySheetOpen(false)}
+        onClose={() => setBuySheetOpen(false)}
       >
-        <View style={styles.sheetOverlay}>
-          <TouchableOpacity
-            style={styles.modalDismiss}
-            activeOpacity={1}
-            onPress={() => setBuySheetOpen(false)}
-          />
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
             <View style={styles.sheetHandle} />
             <Text style={styles.sheetTitle}>Buy tokens</Text>
-            <View style={styles.sheetRow}>
-              <BonusCoin size={40} iconSize={20} />
-              <View style={styles.rowText}>
-                <Text style={styles.sheetPack}>
-                  {selectedPack.count.toLocaleString()} tokens
-                </Text>
-                <Text style={styles.rowSub}>
-                  New balance {(balance + selectedPack.count).toLocaleString()} tokens
-                </Text>
+            <View style={styles.sheetCard}>
+              <View style={styles.sheetRow}>
+                <BonusCoin size={40} iconSize={20} />
+                <View style={styles.rowText}>
+                  <Text style={styles.sheetPack}>
+                    {selectedPack.count.toLocaleString()} tokens
+                  </Text>
+                  <Text style={styles.rowSub}>
+                    New balance {(balance + selectedPack.count).toLocaleString()} tokens
+                  </Text>
+                </View>
+                <Text style={styles.sheetPrice}>{selectedPackPriceLabel}</Text>
               </View>
-              <Text style={styles.sheetPrice}>{selectedPackPriceLabel}</Text>
             </View>
-            <View style={styles.sheetDivider} />
-            {[
-              { icon: "flash-outline" as const, text: "Added to your balance instantly" },
-              { icon: "chatbubbles-outline" as const, text: "Use tokens to start and continue chats" },
-              { icon: "lock-closed-outline" as const, text: "Secure payment via Razorpay" },
-            ].map((b) => (
-              <View key={b.text} style={styles.sheetBenefit}>
-                <Ionicons name={b.icon} size={20} color={tc("#667781", "fg")} />
-                <Text style={styles.sheetBenefitText}>{b.text}</Text>
-              </View>
-            ))}
+            <View style={[styles.sheetCard, styles.sheetBenefitsCard]}>
+              {[
+                { icon: "flash-outline" as const, text: "Added to your balance instantly" },
+                { icon: "chatbubbles-outline" as const, text: "Use tokens to start and continue chats" },
+                { icon: "lock-closed-outline" as const, text: "Secure payment via Razorpay" },
+              ].map((b, i) => (
+                <React.Fragment key={b.text}>
+                  {i > 0 ? <View style={styles.sheetDivider} /> : null}
+                  <View style={styles.sheetBenefit}>
+                    <Ionicons name={b.icon} size={20} color={tc("#6750A4", "fg")} />
+                    <Text style={styles.sheetBenefitText}>{b.text}</Text>
+                  </View>
+                </React.Fragment>
+              ))}
+            </View>
             <TouchableOpacity
-              style={[styles.continueBtn, styles.sheetPayBtn, buying && styles.continueBtnDisabled]}
+              style={[styles.sheetPayBtn, buying && styles.continueBtnDisabled]}
               activeOpacity={0.85}
               disabled={buying}
               onPress={() => {
@@ -1391,9 +1393,8 @@ export default function TokenScreen() {
             >
               <Text style={styles.sheetCancelText}>Not now</Text>
             </TouchableOpacity>
-          </View>
         </View>
-      </Modal>
+      </SmoothBottomSheet>
     </SafeAreaView>
   );
 }
@@ -1403,8 +1404,12 @@ export default function TokenScreen() {
 // ─────────────────────────────────────────────
 /** Text/icons that sit on brand-coloured fills stay white in both themes */
 const fixedText = StyleSheet.create({
-  onBrand: { color: "#FFFFFF", fontSize: 15, fontWeight: "600" },
-  statusOn: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
+  get onBrand() {
+    return { color: btnFg(), fontSize: 16.5, fontWeight: "700" as const };
+  },
+  get statusOn() {
+    return { color: btnFg(), fontSize: 13.5, fontWeight: "700" as const };
+  },
   premiumIcon: { backgroundColor: "#6D3FD6" },
 });
 
@@ -1416,6 +1421,9 @@ const styles = themedStyles(() =>
   },
   page: {
     flex: 1,
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
     backgroundColor: "#FFFFFF",
   },
   scrollContent: {
@@ -1436,10 +1444,10 @@ const styles = themedStyles(() =>
     minWidth: 0,
   },
   title: {
-    fontSize: 22,
+    fontSize: 25,
     fontWeight: "700",
     color: "#111B21",
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
   headerIconBtn: {
     width: 36,
@@ -1480,7 +1488,7 @@ const styles = themedStyles(() =>
     alignItems: "center",
   },
   balanceCardLabel: {
-    fontSize: 13,
+    fontSize: 14.5,
     color: "#667781",
     marginBottom: 6,
   },
@@ -1510,7 +1518,7 @@ const styles = themedStyles(() =>
     flex: 1,
     flexDirection: "row",
     gap: 6,
-    backgroundColor: "#370372",
+    backgroundColor: btnBg(),
     borderRadius: 22,
     height: 44,
     alignItems: "center",
@@ -1536,8 +1544,8 @@ const styles = themedStyles(() =>
 
   // Grouped list (WhatsApp settings look)
   groupCaption: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontSize: 14.5,
+    fontWeight: "600",
     color: "#667781",
     marginHorizontal: -20,
     paddingHorizontal: 20,
@@ -1558,9 +1566,8 @@ const styles = themedStyles(() =>
     gap: 14,
   },
   rowIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1569,12 +1576,12 @@ const styles = themedStyles(() =>
     minWidth: 0,
   },
   rowTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "500",
     color: "#111B21",
   },
   rowSub: {
-    fontSize: 13,
+    fontSize: 14.5,
     color: "#667781",
     marginTop: 2,
   },
@@ -1582,7 +1589,7 @@ const styles = themedStyles(() =>
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 14,
-    backgroundColor: "#370372",
+    backgroundColor: btnBg(),
   },
   statusPillMuted: {
     backgroundColor: "#F0F2F5",
@@ -1638,19 +1645,19 @@ const styles = themedStyles(() =>
   },
   planColLabel: {
     flex: 1.5,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
   },
   planColHead: {
     flex: 1,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
     letterSpacing: 0.4,
     textTransform: "uppercase",
   },
   planColFree: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "500",
   },
   planColPlan: {
@@ -1668,7 +1675,7 @@ const styles = themedStyles(() =>
   },
   planColPlanText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "800",
   },
   planDots: {
@@ -1741,7 +1748,7 @@ const styles = themedStyles(() =>
     gap: 8,
   },
   planTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "500",
     color: "#111B21",
   },
@@ -1789,7 +1796,7 @@ const styles = themedStyles(() =>
     marginBottom: 1,
   },
   planPrice: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "500",
     color: "#111B21",
   },
@@ -1800,7 +1807,7 @@ const styles = themedStyles(() =>
   continueBtn: {
     height: 48,
     borderRadius: 24,
-    backgroundColor: "#370372",
+    backgroundColor: btnBg(),
     alignItems: "center",
     justifyContent: "center",
     marginTop: 4,
@@ -1812,14 +1819,17 @@ const styles = themedStyles(() =>
   // Buy confirmation sheet
   sheetOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: "rgba(0,0,0,0.45)",
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 20,
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    backgroundColor: "#F2F2F7",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 16,
     paddingTop: 10,
   },
   sheetHandle: {
@@ -1827,57 +1837,75 @@ const styles = themedStyles(() =>
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#D1D7DB",
+    backgroundColor: "#C7C7CC",
     marginBottom: 14,
   },
   sheetTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: "700",
-    color: "#111B21",
+    color: "#000000",
+    textAlign: "center",
     marginBottom: 14,
+  },
+  sheetCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    overflow: "hidden",
+  },
+  sheetBenefitsCard: {
+    marginTop: 12,
   },
   sheetRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
   },
   sheetPack: {
     fontSize: 17,
     fontWeight: "600",
-    color: "#111B21",
+    color: "#000000",
   },
   sheetPrice: {
     fontSize: 18,
     fontWeight: "700",
-    color: "#111B21",
+    color: "#000000",
   },
   sheetDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "#E9EDEF",
-    marginVertical: 14,
+    backgroundColor: "#E5E5EA",
+    marginLeft: 56,
   },
   sheetBenefit: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    paddingVertical: 7,
+    gap: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
   },
   sheetBenefitText: {
-    fontSize: 14,
-    color: "#3B4A54",
+    fontSize: 15,
+    color: "#000000",
     flex: 1,
   },
   sheetPayBtn: {
-    marginTop: 18,
+    marginTop: 16,
+    minHeight: 52,
+    borderRadius: 24,
+    backgroundColor: btnBg(),
+    alignItems: "center",
+    justifyContent: "center",
   },
   sheetCancel: {
     alignItems: "center",
     paddingVertical: 14,
+    marginTop: 4,
   },
   sheetCancelText: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: "600",
-    color: "#370372",
+    color: "#8E8E93",
   },
   secureRow: {
     flexDirection: "row",

@@ -42,6 +42,8 @@ const messageSchema = new mongoose.Schema({
     default: null,
     index: true,
   },
+  /** Client-generated idempotency key to prevent duplicates on retry / rapid send */
+  clientMsgId: { type: String, default: null },
   /** WhatsApp-style view-once photo */
   viewOnce: { type: Boolean, default: false, index: true },
   viewOnceOpened: { type: Boolean, default: false, index: true },
@@ -56,6 +58,16 @@ messageSchema.index({ receiverId: 1, delivered: 1, undelivered: 1 });
 // Unread badge counts per room / per user
 messageSchema.index({ receiverId: 1, read: 1, createdAt: -1 });
 messageSchema.index({ roomId: 1, senderId: 1, isDeleted: 1 });
+messageSchema.index({ roomId: 1, receiverId: 1, read: 1 });
+messageSchema.index({ roomId: 1, senderId: 1, receiverId: 1, read: 1 });
+messageSchema.index({ roomId: 1, deletedFor: 1, createdAt: -1 });
+messageSchema.index(
+  { roomId: 1, senderId: 1, clientMsgId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientMsgId: { $type: 'string', $gt: '' } },
+  },
+);
 
 // Validation: senderId cannot equal receiverId
 // Mongoose 9: pre hooks are async/sync without next() callback

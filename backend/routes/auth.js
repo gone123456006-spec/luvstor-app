@@ -51,6 +51,10 @@ const {
   normalizeReferralCode,
 } = require('../services/referrals');
 const {
+  isLocalTestEmail,
+  isLocalTestCredential,
+} = require('../utils/localTestAuth');
+const {
   normalizeDeviceId,
   isOtherDeviceActive,
   isLegacyHardwareUpgrade,
@@ -329,6 +333,17 @@ router.post('/send-otp', sendOtpIpLimiter, async (req, res) => {
       });
     }
 
+    if (isLocalTestEmail(email)) {
+      console.log(`[Local Test Auth] Bypassing email delivery for ${email}`);
+      return res.json({
+        success: true,
+        message: `Verification code sent to ${email}`,
+        expiresInMinutes: smtpConfig.otpExpiryMinutes,
+        resendCooldownSeconds: smtpConfig.resendCooldownSeconds,
+        localTest: true,
+      });
+    }
+
     const [existing] = await Promise.all([
       User.findOne({ email }).select('isBanned').lean(),
       OTP.updateMany({ email, used: false }, { used: true }),
@@ -401,7 +416,8 @@ router.post('/verify-otp', verifyIpLimiter, async (req, res) => {
       return res.status(400).json({ error: 'OTP must be a 6-digit number' });
     }
 
-    const isReviewCredential = isPlayReviewCredential(email, otp);
+    const isReviewCredential =
+      isPlayReviewCredential(email, otp) || isLocalTestCredential(email, otp);
 
     const verifyLimit = checkVerifyRateLimit(email);
     if (!verifyLimit.allowed) {

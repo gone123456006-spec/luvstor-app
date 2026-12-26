@@ -20,7 +20,7 @@ const CHAT_TOKEN_COST = 10;
 const CHAT_SESSION_MS = 2 * 60 * 60 * 1000; // free tier / default
 const MAX_CONSECUTIVE_MESSAGES = 10;
 /** One-time tokens when a new user finishes create-profile (once ever). */
-const WELCOME_PROFILE_TOKENS = 50;
+const WELCOME_PROFILE_TOKENS = 10;
 /** One-time tokens when photo verification is approved (once ever). */
 const PHOTO_VERIFICATION_TOKENS = 30;
 /** Per post-gallery image, first add only (new users). */
@@ -484,13 +484,46 @@ async function ensureChatSession(userId, otherUserId = null) {
  * @returns {Promise<{ok: boolean, code?: string, message?: string, consecutiveCount?: number}>}
  */
 async function canSendMessage(senderId, receiverId, messageType = 'text') {
+  // Fast path for text messages: session is already enforced by ensureChatSession.
+  // One lean ConversationState read replaces User.findById + 2x ConversationState reads + sync create.
+  if (messageType === 'text') {
+    const convState = await ConversationState.findOne({
+      userId: senderId,
+      otherUserId: receiverId,
+    })
+      .select('waitingForReply consecutiveMessages')
+      .lean();
+
+    if (!convState) {
+      return { ok: true, consecutiveCount: 0 };
+    }
+    if (convState.waitingForReply) {
+      return {
+        ok: false,
+        code: 'WAITING_FOR_REPLY',
+        message: 'Please wait for the other user to reply before sending more messages.',
+        consecutiveCount: convState.consecutiveMessages,
+      };
+    }
+    return {
+      ok: true,
+      consecutiveCount: convState.consecutiveMessages || 0,
+    };
+  }
+
   const now = new Date();
-  const room = roomId(senderId, receiverId);
-  
-  // 1. Check if user has an active chat session (global or this conversation)
-  const user = await User.findById(senderId).select(
-    'chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt',
-  );
+  const [user, convState] = await Promise.all([
+    User.findById(senderId)
+      .select('chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt')
+      .lean(),
+    ConversationState.findOne({
+      userId: senderId,
+      otherUserId: receiverId,
+    })
+      .select('chatSessionExpiresAt waitingForReply consecutiveMessages')
+      .lean(),
+  ]);
+
   if (!user) {
     return {
       ok: false,
@@ -504,13 +537,9 @@ async function canSendMessage(senderId, receiverId, messageType = 'text') {
   let hasActiveSession = unlimited;
 
   if (!hasActiveSession && plan === 'free') {
-    const conv = await ConversationState.findOne({
-      userId: senderId,
-      otherUserId: receiverId,
-    }).select('chatSessionExpiresAt');
     hasActiveSession = !!(
-      conv?.chatSessionExpiresAt &&
-      new Date(conv.chatSessionExpiresAt).getTime() > now.getTime()
+      convState?.chatSessionExpiresAt &&
+      new Date(convState.chatSessionExpiresAt).getTime() > now.getTime()
     );
   } else if (!hasActiveSession) {
     hasActiveSession = !!(
@@ -536,25 +565,7 @@ async function canSendMessage(senderId, receiverId, messageType = 'text') {
     }
   }
 
-  // 3. Get or create conversation state
-  let convState = await ConversationState.findOne({
-    userId: senderId,
-    otherUserId: receiverId,
-  });
-
-  if (!convState) {
-    // First message in this conversation - create state
-    convState = await ConversationState.create({
-      userId: senderId,
-      otherUserId: receiverId,
-      roomId: room,
-      consecutiveMessages: 0,
-      waitingForReply: false,
-    });
-  }
-
-  // 4. Check if user is waiting for reply in THIS conversation
-  if (convState.waitingForReply) {
+  if (convState?.waitingForReply) {
     return {
       ok: false,
       code: 'WAITING_FOR_REPLY',
@@ -564,11 +575,9 @@ async function canSendMessage(senderId, receiverId, messageType = 'text') {
   }
 
   // The 10-message wait applies only to this conversation — other chats stay open.
-
-  // 5. All checks passed
   return {
     ok: true,
-    consecutiveCount: convState.consecutiveMessages,
+    consecutiveCount: convState?.consecutiveMessages || 0,
   };
 }
 

@@ -1,48 +1,50 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import React, { useEffect, useState } from "react";
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  StatusBar,
-  ScrollView,
-  TextInput,
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { getAuthToken } from '../utils/auth';
-import { listMySupportTickets, submitSupportTicket, SupportTicket } from '../utils/support';
-import { NAV_ICON } from "../utils/platformIcons";
-import { statusBarStyle, tc, themedPalette, themedStyles } from "../utils/theme";
-
-const WA = themedPalette({
-  bg: '#F5F5F7',
-  white: '#FFFFFF',
-  text: '#1C1B1F',
-  secondary: '#49454F',
-  border: '#E7E0EC',
-  primary: '#6750A4',
-  primaryContainer: '#EADDFF',
-  accent: '#FF4B6E',
-  header: '#F5F5F7',
-});
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import ListRowTouchable from "../components/ListRowTouchable";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+  SettingsHeader,
+  settingsLayout,
+  SettingsSectionHeader,
+} from "../components/SettingsGroupedUI";
+import { useResponsive } from "../hooks/useResponsive";
+import { getAuthToken } from "../utils/auth";
+import {
+  listMySupportTickets,
+  submitSupportTicket,
+  SupportTicket,
+} from "../utils/support";
+import { btnBg, btnFg, statusBarStyle, tc, themedStyles } from "../utils/theme";
 
 const FAQS = [
   {
-    q: 'How do I delete my account permanently?',
-    a: 'Go to Profile > Settings > Account > Personal details > Account ownership and control > Deactivation or deletion. Your account is deactivated immediately with a 7-day restore period.',
+    q: "How do I delete my account permanently?",
+    a: "Go to Profile > Settings > Account > Personal details > Account ownership and control > Deactivation or deletion. Your account is deactivated immediately with a 7-day restore period.",
   },
   {
-    q: 'Is Luvstor completely free to use?',
-    a: 'Yes! Texting, matching, and audio chat inside Luvstor is 100% free. We offer premium Gold subscriptions for elevated discovery modes.',
+    q: "Is Luvstor completely free to use?",
+    a: "Yes! Texting, matching, and audio chat inside Luvstor is 100% free. We offer premium Gold subscriptions for elevated discovery modes.",
   },
   {
-    q: 'How do I block or report a user?',
+    q: "How do I block or report a user?",
     a: 'Open the user\'s profile or chat, tap the shield icon, and select "Block & Report". Our team reviews reports 24/7.',
   },
   {
@@ -51,16 +53,16 @@ const FAQS = [
   },
 ];
 
-const CATEGORIES = ['Account', 'Billing', 'Safety', 'Bug Report'];
+const CATEGORIES = ["Account", "Billing", "Safety", "Bug Report"];
 
 export default function HelpSupportScreen() {
   const router = useRouter();
-  const scrollRef = useRef<ScrollView>(null);
-  const [tab, setTab] = useState<'faq' | 'ticket' | 'mine'>('faq');
+  const { bottomInset } = useResponsive();
+  const [tab, setTab] = useState<"faq" | "ticket" | "mine">("faq");
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
-  const [ticketCategory, setTicketCategory] = useState('Account');
-  const [ticketSubject, setTicketSubject] = useState('');
-  const [ticketDescription, setTicketDescription] = useState('');
+  const [ticketCategory, setTicketCategory] = useState("Account");
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketDescription, setTicketDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [myTickets, setMyTickets] = useState<SupportTicket[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
@@ -83,14 +85,17 @@ export default function HelpSupportScreen() {
   };
 
   useEffect(() => {
-    if (tab === 'mine') void loadMyTickets();
+    if (tab === "mine") void loadMyTickets();
   }, [tab]);
 
   const submitTicket = async () => {
     if (!canSubmit || submitting) return;
     const token = await getAuthToken();
     if (!token) {
-      Alert.alert('Sign in required', 'Please log in to submit a support ticket.');
+      Alert.alert(
+        "Sign in required",
+        "Please log in to submit a support ticket.",
+      );
       return;
     }
     setSubmitting(true);
@@ -101,23 +106,23 @@ export default function HelpSupportScreen() {
         description: ticketDescription.trim(),
       });
       Alert.alert(
-        'Ticket Submitted',
-        `Ticket ${result.ticketNumber} raised under "${ticketCategory}".\n\n${result.message || 'Our team will email you within 24 hours.'}`,
+        "Ticket Submitted",
+        `Ticket ${result.ticketNumber} raised under "${ticketCategory}".\n\n${result.message || "Our team will email you within 24 hours."}`,
         [
           {
-            text: 'OK',
+            text: "OK",
             onPress: () => {
-              setTicketSubject('');
-              setTicketDescription('');
-              setTab('mine');
+              setTicketSubject("");
+              setTicketDescription("");
+              setTab("mine");
             },
           },
         ],
       );
     } catch (err: any) {
       Alert.alert(
-        'Could not submit',
-        err?.message || 'Please try again in a moment.',
+        "Could not submit",
+        err?.message || "Please try again in a moment.",
       );
     } finally {
       setSubmitting(false);
@@ -125,156 +130,235 @@ export default function HelpSupportScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={WA.header} />
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar barStyle={statusBarStyle()} />
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} activeOpacity={0.7}>
-            <Ionicons name={NAV_ICON.back} size={24} color={WA.text} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Help & Support</Text>
-        </View>
+        <SettingsHeader title="Help & Support" onBack={() => router.back()} />
 
-        <View style={styles.tabBar}>
-          <TouchableOpacity
-            style={[styles.tab, tab === 'faq' && styles.tabActive]}
-            onPress={() => setTab('faq')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.tabText, tab === 'faq' && styles.tabTextActive]}>FAQ</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, tab === 'ticket' && styles.tabActive]}
-            onPress={() => setTab('ticket')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.tabText, tab === 'ticket' && styles.tabTextActive]}>
-              Raise Issue
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tab, tab === 'mine' && styles.tabActive]}
-            onPress={() => setTab('mine')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.tabText, tab === 'mine' && styles.tabTextActive]}>
-              My tickets
-            </Text>
-          </TouchableOpacity>
+        <View style={settingsLayout.contentWrap}>
+          <View style={styles.segmentTrack}>
+            <TouchableOpacity
+              style={[styles.segment, tab === "faq" && styles.segmentActive]}
+              onPress={() => setTab("faq")}
+              activeOpacity={0.8}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === "faq" }}
+            >
+              <Text
+                style={[
+                  styles.segmentText,
+                  tab === "faq" && styles.segmentTextActive,
+                ]}
+              >
+                FAQ
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.segment, tab === "ticket" && styles.segmentActive]}
+              onPress={() => setTab("ticket")}
+              activeOpacity={0.8}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === "ticket" }}
+            >
+              <Text
+                style={[
+                  styles.segmentText,
+                  tab === "ticket" && styles.segmentTextActive,
+                ]}
+              >
+                Raise Issue
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.segment, tab === "mine" && styles.segmentActive]}
+              onPress={() => setTab("mine")}
+              activeOpacity={0.8}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === "mine" }}
+            >
+              <Text
+                style={[
+                  styles.segmentText,
+                  tab === "mine" && styles.segmentTextActive,
+                ]}
+              >
+                My tickets
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingBottom: bottomInset + 28 },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
-          {tab === 'faq' &&
-            FAQS.map((item, i) => (
-              <TouchableOpacity
-                key={item.q}
-                style={styles.faqCard}
-                activeOpacity={0.85}
-                onPress={() => setExpandedFaq(expandedFaq === i ? null : i)}
-              >
-                <View style={styles.faqRow}>
-                  <Text style={styles.faqQ}>{item.q}</Text>
-                  <Ionicons
-                    name={expandedFaq === i ? 'chevron-up' : 'chevron-down'}
-                    size={18}
-                    color={WA.secondary}
-                  />
-                </View>
-                {expandedFaq === i ? <Text style={styles.faqA}>{item.a}</Text> : null}
-              </TouchableOpacity>
-            ))}
+          <View style={settingsLayout.contentWrap}>
+            {tab === "faq" ? (
+              <>
+                <SettingsSectionHeader title="Frequently asked questions" first />
+                <SettingsCard>
+                  {FAQS.map((item, i) => {
+                    const open = expandedFaq === i;
+                    return (
+                      <React.Fragment key={item.q}>
+                        {i > 0 ? <SettingsDivider /> : null}
+                        <ListRowTouchable
+                          style={styles.faqRow}
+                          onPress={() => setExpandedFaq(open ? null : i)}
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded: open }}
+                        >
+                          <View style={styles.faqHeader}>
+                            <Text style={styles.faqQ}>{item.q}</Text>
+                            <Ionicons
+                              name={open ? "chevron-up" : "chevron-down"}
+                              size={18}
+                              color={
+                                open
+                                  ? SETTINGS_UI.primary
+                                  : SETTINGS_UI.chevron
+                              }
+                            />
+                          </View>
+                          {open ? (
+                            <Text style={styles.faqA}>{item.a}</Text>
+                          ) : null}
+                        </ListRowTouchable>
+                      </React.Fragment>
+                    );
+                  })}
+                </SettingsCard>
+                <SettingsFootnote>
+                  Still need help? Switch to Raise Issue to contact our support
+                  team.
+                </SettingsFootnote>
+              </>
+            ) : null}
 
-          {tab === 'ticket' && (
-            <View style={styles.form}>
-              <Text style={styles.label}>Category</Text>
-              <View style={styles.chips}>
-                {CATEGORIES.map((c) => (
-                  <TouchableOpacity
-                    key={c}
-                    style={[styles.chip, ticketCategory === c && styles.chipActive]}
-                    onPress={() => setTicketCategory(c)}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        ticketCategory === c && styles.chipTextActive,
-                      ]}
-                    >
-                      {c}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={styles.label}>Subject</Text>
-              <TextInput
-                style={styles.input}
-                value={ticketSubject}
-                onChangeText={setTicketSubject}
-                placeholder="Short summary"
-                placeholderTextColor={tc("#999", "fg")}
-                maxLength={200}
-              />
-
-              <Text style={styles.label}>Description</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                value={ticketDescription}
-                onChangeText={setTicketDescription}
-                placeholder="Tell us what happened (min 10 characters)"
-                placeholderTextColor={tc("#999", "fg")}
-                multiline
-                maxLength={5000}
-                textAlignVertical="top"
-              />
-
-              <TouchableOpacity
-                style={[styles.submitBtn, (!canSubmit || submitting) && styles.submitDisabled]}
-                disabled={!canSubmit || submitting}
-                onPress={() => void submitTicket()}
-                activeOpacity={0.85}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.submitText}>Submit ticket</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {tab === 'mine' && (
-            <View style={styles.form}>
-              {loadingTickets ? (
-                <ActivityIndicator color={WA.primary} style={{ marginTop: 24 }} />
-              ) : myTickets.length === 0 ? (
-                <Text style={styles.emptyTickets}>No tickets yet.</Text>
-              ) : (
-                myTickets.map((t) => (
-                  <View key={t.ticketNumber} style={styles.ticketCard}>
-                    <View style={styles.ticketTop}>
-                      <Text style={styles.ticketNumber}>{t.ticketNumber}</Text>
-                      <Text style={styles.ticketStatus}>{t.status}</Text>
-                    </View>
-                    <Text style={styles.ticketSubject}>{t.subject}</Text>
-                    <Text style={styles.ticketMeta}>
-                      {t.category}
-                      {t.createdAt
-                        ? ` · ${new Date(t.createdAt).toLocaleDateString()}`
-                        : ''}
-                    </Text>
+            {tab === "ticket" ? (
+              <>
+                <SettingsSectionHeader title="Category" first />
+                <SettingsCard style={styles.chipCard}>
+                  <View style={styles.chips}>
+                    {CATEGORIES.map((c) => {
+                      const active = ticketCategory === c;
+                      return (
+                        <TouchableOpacity
+                          key={c}
+                          style={[styles.chip, active && styles.chipActive]}
+                          onPress={() => setTicketCategory(c)}
+                          activeOpacity={0.8}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              active && styles.chipTextActive,
+                            ]}
+                          >
+                            {c}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
-                ))
-              )}
-            </View>
-          )}
+                </SettingsCard>
+
+                <SettingsSectionHeader title="Issue details" />
+                <SettingsCard>
+                  <TextInput
+                    style={styles.input}
+                    value={ticketSubject}
+                    onChangeText={setTicketSubject}
+                    placeholder="Subject (short summary)"
+                    placeholderTextColor={SETTINGS_UI.secondary}
+                    maxLength={200}
+                  />
+                  <SettingsDivider />
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    value={ticketDescription}
+                    onChangeText={setTicketDescription}
+                    placeholder="Tell us what happened (min 10 characters)"
+                    placeholderTextColor={SETTINGS_UI.secondary}
+                    multiline
+                    maxLength={5000}
+                    textAlignVertical="top"
+                  />
+                </SettingsCard>
+                <SettingsFootnote>
+                  Describe your issue in at least 10 characters. Our team
+                  replies within 24 hours.
+                </SettingsFootnote>
+
+                <TouchableOpacity
+                  style={[
+                    styles.submitBtn,
+                    (!canSubmit || submitting) && styles.submitDisabled,
+                  ]}
+                  disabled={!canSubmit || submitting}
+                  onPress={() => void submitTicket()}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                >
+                  {submitting ? (
+                    <ActivityIndicator color={btnFg()} />
+                  ) : (
+                    <Text style={styles.submitText}>Submit ticket</Text>
+                  )}
+                </TouchableOpacity>
+              </>
+            ) : null}
+
+            {tab === "mine" ? (
+              <>
+                <SettingsSectionHeader title="Submitted tickets" first />
+                <SettingsCard>
+                  {loadingTickets ? (
+                    <View style={styles.stateBox}>
+                      <ActivityIndicator color={SETTINGS_UI.primary} />
+                    </View>
+                  ) : myTickets.length === 0 ? (
+                    <View style={styles.stateBox}>
+                      <Text style={styles.emptyTickets}>No tickets yet.</Text>
+                    </View>
+                  ) : (
+                    myTickets.map((t, i) => (
+                      <React.Fragment key={t.ticketNumber}>
+                        {i > 0 ? <SettingsDivider /> : null}
+                        <View style={styles.ticketRow}>
+                          <View style={styles.ticketTop}>
+                            <Text style={styles.ticketNumber}>
+                              {t.ticketNumber}
+                            </Text>
+                            <Text style={styles.ticketStatus}>{t.status}</Text>
+                          </View>
+                          <Text style={styles.ticketSubject}>{t.subject}</Text>
+                          <Text style={styles.ticketMeta}>
+                            {t.category}
+                            {t.createdAt
+                              ? ` · ${new Date(t.createdAt).toLocaleDateString()}`
+                              : ""}
+                          </Text>
+                        </View>
+                      </React.Fragment>
+                    ))
+                  )}
+                </SettingsCard>
+              </>
+            ) : null}
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -283,97 +367,161 @@ export default function HelpSupportScreen() {
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: WA.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: WA.border,
-    backgroundColor: WA.header,
-  },
-  backBtn: { padding: 6, marginRight: 4 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: WA.text },
-  tabBar: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 12,
-    backgroundColor: '#E4E6EB',
-    borderRadius: 12,
-    padding: 4,
-  },
-  tab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
-  tabActive: { backgroundColor: '#FFFFFF' },
-  tabText: { fontSize: 13, fontWeight: '600', color: '#65676B' },
-  tabTextActive: { color: '#1C1B1F' },
-  scroll: { padding: 16, paddingBottom: 40 },
-  faqCard: {
-    backgroundColor: WA.white,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: WA.border,
-  },
-  faqRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  faqQ: { flex: 1, fontSize: 15, fontWeight: '600', color: WA.text },
-  faqA: { marginTop: 10, fontSize: 14, lineHeight: 20, color: WA.secondary },
-  form: { gap: 10 },
-  label: { fontSize: 13, fontWeight: '600', color: WA.secondary, marginTop: 6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#E4E6EB',
-  },
-  chipActive: { backgroundColor: '#1C1B1F' },
-  chipText: { fontSize: 13, color: '#1C1B1F', fontWeight: '600' },
-  chipTextActive: { color: '#FFFFFF' },
-  input: {
-    backgroundColor: WA.white,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: WA.border,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: WA.text,
-  },
-  textArea: { minHeight: 120 },
-  submitBtn: {
-    marginTop: 16,
-    backgroundColor: WA.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  submitDisabled: { opacity: 0.5 },
-  submitText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  emptyTickets: { textAlign: 'center', color: WA.secondary, marginTop: 32 },
-  ticketCard: {
-    backgroundColor: WA.white,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: WA.border,
-  },
-  ticketTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  ticketNumber: { fontWeight: '700', color: WA.primary },
-  ticketStatus: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: WA.secondary,
-    textTransform: 'capitalize',
-  },
-  ticketSubject: { fontSize: 15, fontWeight: '600', color: WA.text },
-  ticketMeta: { marginTop: 4, fontSize: 12, color: WA.secondary },
-}),
+    flex: {
+      flex: 1,
+    },
+    segmentTrack: {
+      flexDirection: "row",
+      marginHorizontal: 16,
+      marginTop: 6,
+      marginBottom: 8,
+      borderRadius: 16,
+      padding: 3,
+      backgroundColor: SETTINGS_UI.trackOff,
+    },
+    segment: {
+      flex: 1,
+      minHeight: 38,
+      borderRadius: 13,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 8,
+    },
+    segmentActive: {
+      backgroundColor: SETTINGS_UI.card,
+      shadowColor: "#000000",
+      shadowOpacity: 0.08,
+      shadowRadius: 4,
+      shadowOffset: { width: 0, height: 1 },
+      elevation: 1,
+    },
+    segmentText: {
+      fontSize: 14.5,
+      fontWeight: "600",
+      color: SETTINGS_UI.secondary,
+    },
+    segmentTextActive: {
+      color: SETTINGS_UI.text,
+    },
+    scroll: {
+      paddingTop: 4,
+    },
+    faqRow: {
+      paddingHorizontal: 18,
+      paddingVertical: 15,
+    },
+    faqHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+    },
+    faqQ: {
+      flex: 1,
+      fontSize: 17,
+      fontWeight: "500",
+      color: SETTINGS_UI.text,
+      lineHeight: 24,
+    },
+    faqA: {
+      marginTop: 10,
+      fontSize: 15,
+      lineHeight: 22,
+      color: SETTINGS_UI.secondary,
+    },
+    chipCard: {
+      padding: 14,
+    },
+    chips: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    chip: {
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 18,
+      backgroundColor: SETTINGS_UI.bg,
+    },
+    chipActive: {
+      backgroundColor: btnBg(),
+    },
+    chipText: {
+      fontSize: 14.5,
+      color: SETTINGS_UI.text,
+      fontWeight: "500",
+    },
+    chipTextActive: {
+      color: btnFg(),
+      fontWeight: "600",
+    },
+    input: {
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+      fontSize: 16.5,
+      color: SETTINGS_UI.text,
+    },
+    textArea: {
+      minHeight: 120,
+    },
+    submitBtn: {
+      marginHorizontal: 16,
+      marginTop: 16,
+      minHeight: 52,
+      backgroundColor: btnBg(),
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 14,
+    },
+    submitDisabled: {
+      opacity: 0.45,
+    },
+    submitText: {
+      color: btnFg(),
+      fontWeight: "700",
+      fontSize: 17,
+    },
+    stateBox: {
+      paddingVertical: 30,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyTickets: {
+      textAlign: "center",
+      color: SETTINGS_UI.secondary,
+      fontSize: 15.5,
+    },
+    ticketRow: {
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+    },
+    ticketTop: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: 4,
+    },
+    ticketNumber: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: SETTINGS_UI.primary,
+    },
+    ticketStatus: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: SETTINGS_UI.secondary,
+      textTransform: "capitalize",
+    },
+    ticketSubject: {
+      fontSize: 16,
+      fontWeight: "500",
+      color: SETTINGS_UI.text,
+    },
+    ticketMeta: {
+      marginTop: 4,
+      fontSize: 13,
+      color: SETTINGS_UI.secondary,
+    },
+  }),
 );

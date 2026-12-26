@@ -101,7 +101,7 @@ export const CHAT_WALLPAPERS: {
   dark?: boolean;
 }[] = [
   { id: "classic", label: "Classic", color: "#ECE5DD", darkColor: "#0C0B10", bubble: "#111111" },
-  { id: "light", label: "Light", color: "#F5F5F7", darkColor: "#0F0F13", bubble: "#370372" },
+  { id: "light", label: "Light", color: "#F5F5F7", darkColor: "#0F0F0F", bubble: "#370372" },
   { id: "lavender", label: "Lavender", color: "#EFE8F8", darkColor: "#1C1729", bubble: "#5B2A9E" },
   { id: "blush", label: "Blush", color: "#FCE4EC", darkColor: "#24161B", bubble: "#C2185B" },
   { id: "mint", label: "Mint", color: "#E3F4EC", darkColor: "#12201A", bubble: "#00796B" },
@@ -380,7 +380,7 @@ export function wallpaperColor(prefs: A11yPrefs): string {
     return themeState.dark && !gradient.dark ? mixHex(c, "#0B0B10", 0.62) : c;
   }
   if (prefs.chatWallpaper === "custom") {
-    return themeState.dark ? mixHex(prefs.wallpaperCustom, "#0F0F13", 0.82) : prefs.wallpaperCustom;
+    return themeState.dark ? mixHex(prefs.wallpaperCustom, "#0F0F0F", 0.82) : prefs.wallpaperCustom;
   }
   const w =
     CHAT_WALLPAPERS.find((x) => x.id === prefs.chatWallpaper) ?? CHAT_WALLPAPERS[0];

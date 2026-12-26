@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import * as Location from 'expo-location';
 import { apiRequest } from './api';
-import { resolveMediaUrl } from './media';
+import { mediaIdentity, resolveMediaUrl } from './media';
 import { resolveShowMe } from './showMe';
 import { isLiveSubscriptionBadge } from './subscriptions';
 import { userFacingMessage } from './userFacingError';
@@ -52,6 +52,8 @@ export interface NearbyUser {
   matchReasons?: string[];
   nearbyLowPriority?: boolean;
   nearbyLane?: 'incoming' | 'fresh' | 'friends' | 'passed' | 'waiting';
+  /** True for the 50 additional Discover users until ₹49/week Discover Plus is verified */
+  discoverPremiumLocked?: boolean;
 }
 
 export type NearbyLane = NonNullable<NearbyUser['nearbyLane']>;
@@ -100,6 +102,10 @@ export function sortNearbyByLane<T extends NearbyUser>(
   return users
     .map((user, index) => ({ user, index }))
     .sort((a, b) => {
+      // Standard Discover users (1–50) always stay ahead of the 50 additional locked users
+      const pa = a.user.discoverPremiumLocked ? 1 : 0;
+      const pb = b.user.discoverPremiumLocked ? 1 : 0;
+      if (pa !== pb) return pa - pb;
       const ra = a.user.source === 'random' ? 1 : 0;
       const rb = b.user.source === 'random' ? 1 : 0;
       if (ra !== rb) return ra - rb;
@@ -199,16 +205,26 @@ export function mapNearbyUser(u: any): NearbyUser {
         : 'nearby';
   const distanceKm = formatDistanceKm({ ...u, source });
 
+  const dpPhoto = String(u.photo || '').trim();
+  const dpIdentity = dpPhoto ? mediaIdentity(dpPhoto) || dpPhoto : '';
+
   return {
     id: String(u.id || u._id),
     publicId: u.publicId || '',
     name: u.name || 'Unknown',
     age: u.age || 0,
     bio: u.bio || '',
-    photo: u.photo || '',
+    photo: dpPhoto,
     coverPhoto: u.coverPhoto || '',
     photos: Array.isArray(u.photos)
-      ? u.photos.map((p: string) => String(p || '').trim()).filter(Boolean)
+      ? u.photos
+          .map((p: string) => String(p || '').trim())
+          .filter((p: string) => {
+            if (!p) return false;
+            if (!dpIdentity) return true;
+            const pid = mediaIdentity(p) || p;
+            return pid !== dpIdentity;
+          })
       : [],
     gender: u.gender || '',
     interests: u.interests || [],
@@ -235,6 +251,7 @@ export function mapNearbyUser(u: any): NearbyUser {
     photoVerified: !!u.photoVerified,
     matchScore: Number(u.matchScore) || undefined,
     matchReasons: Array.isArray(u.matchReasons) ? u.matchReasons : undefined,
+    discoverPremiumLocked: !!u.discoverPremiumLocked,
   };
 }
 
@@ -647,8 +664,21 @@ async function readCachedUserProfile(userId: string): Promise<NearbyUser | null>
   try {
     const raw = await AsyncStorage.getItem(PROFILE_CACHE_PREFIX + id);
     if (!raw) return null;
-    const user = JSON.parse(raw) as NearbyUser;
-    if (!user?.id) return null;
+    const rawUser = JSON.parse(raw) as NearbyUser;
+    if (!rawUser?.id) return null;
+    const dpKey = rawUser.photo
+      ? mediaIdentity(rawUser.photo) || rawUser.photo
+      : '';
+    const user: NearbyUser = {
+      ...rawUser,
+      photos: Array.isArray(rawUser.photos)
+        ? rawUser.photos.filter((p) => {
+            if (!p) return false;
+            if (!dpKey) return true;
+            return (mediaIdentity(p) || p) !== dpKey;
+          })
+        : [],
+    };
     profileMemory.set(id, user);
     return user;
   } catch {

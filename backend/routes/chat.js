@@ -16,9 +16,10 @@ const { hasBidirectionalChat } = require('../utils/chatMediaAccess');
 const { toPersistentMediaUrl } = require('../utils/mediaUrl');
 const { signMediaUrl, signMessageMedia } = require('../utils/mediaSign');
 const { markMediaPrivate } = require('../services/mediaStore');
+const { checkDiscoverPremiumAccess } = require('../services/discoverPremium');
 const cache = require('../utils/cache');
 
-const CONVERSATIONS_TTL_SEC = 60;
+const CONVERSATIONS_TTL_SEC = 10;
 
 /** Store / return only durable media refs (never file:// or LAN host absolutes). */
 function normalizeMessageMediaUrl(url) {
@@ -36,9 +37,25 @@ async function areFriends(userId1, userId2) {
   return !!friendship;
 }
 
+// Helper: validate 24-hex Mongo ObjectId string
+function isValidObjectId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{24}$/i.test(id);
+}
+
 // Helper: generate a consistent room ID from two user IDs
 function roomId(a, b) {
   return [String(a), String(b)].sort().join('_');
+}
+
+// Helper: strict 1:1 participant filter (roomId AND exact sender/receiver pair)
+function conversationParticipantsFilter(myObjId, otherObjId) {
+  return {
+    roomId: roomId(myObjId, otherObjId),
+    $or: [
+      { senderId: myObjId, receiverId: otherObjId },
+      { senderId: otherObjId, receiverId: myObjId },
+    ],
+  };
 }
 
 async function ensureConversationState(userId, otherUserId) {
@@ -394,7 +411,7 @@ router.get('/history/:otherUserId', auth, async (req, res) => {
     const { otherUserId } = req.params;
 
     // Validation: other user must be a valid ID
-    if (!otherUserId || !otherUserId.match(/^[0-9a-f]{24}$/i)) {
+    if (!isValidObjectId(otherUserId)) {
       return res.status(400).json({ error: 'Invalid otherUserId' });
     }
 
@@ -404,18 +421,23 @@ router.get('/history/:otherUserId', auth, async (req, res) => {
     }
 
     const room = roomId(req.userId, otherUserId);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 200);
     const before = req.query.before; // ISO date cursor for pagination
 
-    // Hide undelivered messages from the blocked recipient
+    // Hide undelivered messages from the blocked recipient; enforce exact participant pair
     const mongoose = require('mongoose');
     const myObjId = new mongoose.Types.ObjectId(req.userId);
+    const otherObjId = new mongoose.Types.ObjectId(otherUserId);
     const query = {
-      roomId: room,
       deletedFor: { $nin: [myObjId] },
-      $or: [
-        { undelivered: { $ne: true } },
-        { senderId: myObjId },
+      $and: [
+        conversationParticipantsFilter(myObjId, otherObjId),
+        {
+          $or: [
+            { undelivered: { $ne: true } },
+            { senderId: myObjId },
+          ],
+        },
       ],
     };
     if (before) query.createdAt = { $lt: new Date(before) };
@@ -429,53 +451,57 @@ router.get('/history/:otherUserId', auth, async (req, res) => {
       })
       .lean();
 
-    // Only mark read when the user actually opens the thread (not chat-list preload)
+    // Respond immediately — mark read + emit blue ticks off the response path
+    res.json(messages.reverse().map((m) => shapeViewOnceForViewer(m, req.userId))); // oldest first
+
     const markRead =
       req.query.markRead === '1' || req.query.markRead === 'true';
     if (markRead) {
-      const now = new Date();
-      const unread = await Message.find({
-        roomId: room,
-        receiverId: myObjId,
-        read: false,
-        undelivered: { $ne: true },
-        deletedFor: { $nin: [myObjId] },
-      })
-        .select('_id senderId')
-        .lean();
+      const io = req.app.get('io');
+      const readerId = String(req.userId);
+      setImmediate(() => {
+        (async () => {
+          try {
+            const now = new Date();
+            const unread = await Message.find({
+              roomId: room,
+              senderId: otherObjId,
+              receiverId: myObjId,
+              read: false,
+              undelivered: { $ne: true },
+              deletedFor: { $nin: [myObjId] },
+            })
+              .select('_id senderId')
+              .lean();
 
-      if (unread.length) {
-        const messageIds = unread.map((m) => String(m._id));
-        await Message.updateMany(
-          { _id: { $in: unread.map((m) => m._id) } },
-          {
-            $set: {
-              read: true,
-              readAt: now,
-              delivered: true,
-              deliveredAt: now,
-            },
-          },
-        );
+            if (!unread.length) return;
+            const messageIds = unread.map((m) => String(m._id));
+            await Message.updateMany(
+              { _id: { $in: unread.map((m) => m._id) } },
+              {
+                $set: {
+                  read: true,
+                  readAt: now,
+                  delivered: true,
+                  deliveredAt: now,
+                },
+              },
+            );
 
-        const io = req.app.get('io');
-        if (io) {
-          const { notifyUser } = require('../utils/realtime');
-          const payload = {
-            by: String(req.userId),
-            messageIds,
-            roomId: room,
-          };
-          io.to(room).emit('chat:read', payload);
-          const senders = new Set(unread.map((m) => String(m.senderId)));
-          for (const sid of senders) {
-            if (sid !== String(req.userId)) notifyUser(io, sid, 'chat:read', payload);
+            if (io) {
+              const { notifyUser } = require('../utils/realtime');
+              notifyUser(io, otherUserId, 'chat:read', {
+                by: readerId,
+                messageIds,
+                roomId: room,
+              });
+            }
+          } catch (err) {
+            console.error('chat/history markRead error:', err.message);
           }
-        }
-      }
+        })();
+      });
     }
-
-    res.json(messages.reverse().map((m) => shapeViewOnceForViewer(m, req.userId))); // oldest first
   } catch (err) {
     console.error('chat/history error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -491,12 +517,10 @@ router.get('/conversations', auth, async (req, res) => {
     const mongoose = require('mongoose');
     const myObjId = new mongoose.Types.ObjectId(req.userId);
 
-    // Raw rows are cached per message-version; profiles / blocks below stay live
+    // Raw rows are cached per message-version; ?fresh=1 bypasses cache on reconnect/new-chat reconcile
+    const forceFresh = req.query.fresh === '1' || req.query.fresh === 'true';
     const msgVersion = await cache.version('msg', req.userId);
-    const conversations = await cache.getOrSet(
-      `conv:${req.userId}:${msgVersion}`,
-      CONVERSATIONS_TTL_SEC,
-      () => Message.aggregate([
+    const loadAgg = () => Message.aggregate([
       {
         $match: {
           isDeleted: { $ne: true },
@@ -556,19 +580,26 @@ router.get('/conversations', auth, async (req, res) => {
         },
       },
       { $sort: { 'lastMessage.createdAt': -1 } },
-      ]),
-    );
+    ]);
+    const conversations = forceFresh
+      ? await loadAgg()
+      : await cache.getOrSet(`conv:${req.userId}:${msgVersion}`, CONVERSATIONS_TTL_SEC, loadAgg);
 
     // Populate the other user's profile for each conversation
     const { archived: archivedIds, cleared: clearedIds } =
       await getConversationVisibility(req.userId);
 
+    const me = String(req.userId);
     const visible = conversations.filter((c) => {
       const msg = c.lastMessage;
-      const otherId =
-        String(msg.senderId) === req.userId
-          ? String(msg.receiverId)
-          : String(msg.senderId);
+      if (!msg) return false;
+      const senderId = String(msg.senderId);
+      const receiverId = String(msg.receiverId);
+      if (senderId !== me && receiverId !== me) return false;
+      const otherId = senderId === me ? receiverId : senderId;
+      if (!otherId || otherId === me) return false;
+      const expectedRoom = roomId(senderId, receiverId);
+      if (c._id && String(c._id) !== expectedRoom) return false;
       return !archivedIds.has(otherId) && !clearedIds.has(otherId);
     });
 
@@ -591,7 +622,15 @@ router.get('/conversations', auth, async (req, res) => {
 // ─────────────────────────────────────────────
 router.post('/send', auth, async (req, res) => {
   try {
-    const { receiverId, text, type = 'text', mediaUrl = null, replyTo = null, viewOnce = false } = req.body;
+    const {
+      receiverId,
+      text,
+      type = 'text',
+      mediaUrl = null,
+      replyTo = null,
+      viewOnce = false,
+      clientMsgId = null,
+    } = req.body;
 
     if (!receiverId || (!text && !mediaUrl)) {
       return res.status(400).json({ error: 'receiverId and text or mediaUrl are required' });
@@ -615,19 +654,63 @@ router.post('/send', auth, async (req, res) => {
       return res.status(400).json({ error: 'Cannot send message to yourself' });
     }
 
-    const block = await getBlockState(req.userId, receiverId);
+    const io = req.app.get('io');
+    const User = require('../models/User');
+    const { notifyUser, actorPayload } = require('../utils/realtime');
+    const presence = require('../utils/presence');
+
+    const room = roomId(req.userId, receiverId);
+    const safeClientMsgId =
+      typeof clientMsgId === 'string' && clientMsgId.trim()
+        ? clientMsgId.trim().slice(0, 100)
+        : null;
+    const hasLocalSocket =
+      io?.onlineSockets instanceof Map &&
+      (io.onlineSockets.get(String(receiverId))?.size || 0) > 0;
+    const validReplyId =
+      replyTo && isValidObjectId(String(replyTo)) ? String(replyTo) : null;
+
+    // One parallel round-trip for block, Discover Plus access, session, spam limit, presence, replyTo & actor
+    const [
+      block,
+      discoverPrem,
+      access,
+      canSend,
+      receiverOnlineRaw,
+      replyParent,
+      actorRaw,
+    ] = await Promise.all([
+      getBlockState(req.userId, receiverId),
+      checkDiscoverPremiumAccess(req.userId, receiverId),
+      ensureChatSession(req.userId, receiverId),
+      canSendMessage(req.userId, receiverId, type),
+      hasLocalSocket
+        ? Promise.resolve(true)
+        : presence.isUserOnline(receiverId).catch(() => {
+            const onlineUsers = io?.onlineUsers;
+            return onlineUsers instanceof Map && onlineUsers.has(String(receiverId));
+          }),
+      validReplyId
+        ? Message.findById(validReplyId)
+            .select(`roomId ${REPLY_TO_SELECT} receiverId`)
+            .lean()
+        : Promise.resolve(null),
+      io
+        ? actorPayload(User, req.userId).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
     if (block.iBlocked) {
       return res.status(403).json({
         error: 'Unblock this person to send messages',
         code: 'BLOCKED',
       });
     }
-    // Receiver blocked the sender → keep message for sender only (WhatsApp)
-    const receiverView = await getBlockState(receiverId, req.userId);
-    const undelivered = !!block.theyBlocked || !!receiverView.iBlocked;
+    if (!discoverPrem.allowed) {
+      return res.status(402).json(discoverPrem);
+    }
+    const undelivered = !!block.theyBlocked;
 
-    // Token session gate — free users pay 10 tokens per conversation (start or reply)
-    const access = await ensureChatSession(req.userId, receiverId);
     if (!access.ok) {
       return res.status(402).json(access);
     }
@@ -670,60 +753,65 @@ router.post('/send', auth, async (req, res) => {
     }
 
     // Check message limits (skip while undelivered — local-only sends)
-    if (!undelivered) {
-      const canSend = await canSendMessage(req.userId, receiverId, type);
-      if (!canSend.ok) {
-        return res.status(403).json({
-          error: canSend.message,
-          code: canSend.code,
-          consecutiveCount: canSend.consecutiveCount,
-        });
-      }
+    if (!undelivered && !canSend.ok) {
+      return res.status(403).json({
+        error: canSend.message,
+        code: canSend.code,
+        consecutiveCount: canSend.consecutiveCount,
+      });
     }
 
-    const room = roomId(req.userId, receiverId);
-    const io = req.app.get('io');
-    let receiverOnline = false;
-    if (!undelivered) {
-      try {
-        const presence = require('../utils/presence');
-        receiverOnline = !!(await presence.isUserOnline(receiverId));
-      } catch {
-        const onlineUsers = io?.onlineUsers;
-        receiverOnline =
-          onlineUsers instanceof Map && onlineUsers.has(String(receiverId));
-      }
-    }
+    const receiverOnline = undelivered ? false : !!receiverOnlineRaw;
     const now = new Date();
 
     let replyToId = null;
     let replyToPayload = null;
-    if (replyTo && String(replyTo).match(/^[0-9a-f]{24}$/i)) {
-      const parent = await Message.findById(replyTo)
-        .select(`roomId ${REPLY_TO_SELECT}`)
-        .lean();
-      if (parent && parent.roomId === room) {
-        replyToId = parent._id;
-        replyToPayload = shapeReplyToSnapshot(parent);
+    if (replyParent) {
+      const parentParticipantsOk =
+        (String(replyParent.senderId) === String(req.userId) &&
+          String(replyParent.receiverId) === String(receiverId)) ||
+        (String(replyParent.senderId) === String(receiverId) &&
+          String(replyParent.receiverId) === String(req.userId));
+      if (replyParent.roomId === room && parentParticipantsOk) {
+        replyToId = replyParent._id;
+        replyToPayload = shapeReplyToSnapshot(replyParent);
       }
     }
 
     const isViewOnce = !!(viewOnce && type === 'image');
-    const message = await Message.create({
-      roomId: room,
-      senderId: req.userId,
-      receiverId,
-      text: text || '',
-      type,
-      mediaUrl: persistentMediaUrl,
-      undelivered,
-      delivered: !!receiverOnline,
-      deliveredAt: receiverOnline ? now : null,
-      read: false,
-      replyTo: replyToId,
-      viewOnce: isViewOnce,
-      viewOnceOpened: false,
-    });
+    let message;
+    try {
+      message = await Message.create({
+        roomId: room,
+        senderId: req.userId,
+        receiverId,
+        text: text || '',
+        type,
+        mediaUrl: persistentMediaUrl,
+        undelivered,
+        delivered: !!receiverOnline,
+        deliveredAt: receiverOnline ? now : null,
+        read: false,
+        replyTo: replyToId,
+        viewOnce: isViewOnce,
+        viewOnceOpened: false,
+        clientMsgId: safeClientMsgId,
+      });
+    } catch (createErr) {
+      if (createErr?.code === 11000 && safeClientMsgId) {
+        const existingMsg = await Message.findOne({
+          roomId: room,
+          senderId: req.userId,
+          clientMsgId: safeClientMsgId,
+        })
+          .populate({ path: 'replyTo', select: REPLY_TO_SELECT })
+          .lean();
+        if (existingMsg) {
+          return res.json(signMessageMedia(existingMsg));
+        }
+      }
+      throw createErr;
+    }
 
     if (persistentMediaUrl) void markMediaPrivate(persistentMediaUrl);
 
@@ -742,33 +830,27 @@ router.post('/send', auth, async (req, res) => {
 
     // Also emit via Socket.IO so the other user gets it in real time if online
     if (io) {
-      const User = require('../models/User');
-      const { notifyUser, actorPayload } = require('../utils/realtime');
-
-      // Prefer request user cache if present; else one lean read
-      let actor = {
+      const actor = actorRaw || {
         fromName: 'Someone',
         fromPhoto: '',
         fromGender: '',
       };
-      try {
-        actor = await actorPayload(User, req.userId);
-      } catch {
-        /* keep defaults */
-      }
 
       const payload = {
-        _id: message._id,
-        roomId: room,
-        senderId: req.userId,
-        receiverId,
+        _id: String(message._id),
+        roomId: String(room),
+        senderId: String(req.userId),
+        receiverId: String(receiverId),
         text: message.text,
         type: message.type,
         mediaUrl: signMediaUrl(message.mediaUrl),
         delivered: !!message.delivered,
         read: !!message.read,
         undelivered: !!message.undelivered,
-        createdAt: message.createdAt,
+        createdAt: message.createdAt
+          ? new Date(message.createdAt).toISOString()
+          : new Date().toISOString(),
+        clientMsgId: safeClientMsgId,
         replyTo: replyToPayload,
         viewOnce: !!message.viewOnce,
         viewOnceOpened: !!message.viewOnceOpened,
@@ -791,6 +873,7 @@ router.post('/send', auth, async (req, res) => {
         if (message.delivered) {
           notifyUser(io, req.userId, 'chat:delivered', {
             by: String(receiverId),
+            roomId: room,
             messageIds: [String(message._id)],
           });
         }
@@ -874,24 +957,33 @@ router.post('/send', auth, async (req, res) => {
 // ─────────────────────────────────────────────
 router.get('/poll/:otherUserId', auth, async (req, res) => {
   try {
-    const otherUserId = req.params.otherUserId;
-    if (!otherUserId || otherUserId === req.userId.toString()) {
-      return res.status(400).json({ error: 'Invalid user' });
+    const otherUserId = String(req.params.otherUserId || '');
+    if (!isValidObjectId(otherUserId) || otherUserId === req.userId.toString()) {
+      return res.status(400).json({ error: 'Invalid otherUserId' });
+    }
+
+    const after = req.query.after ? new Date(req.query.after) : new Date(0);
+    if (Number.isNaN(after.getTime())) {
+      return res.status(400).json({ error: 'Invalid after cursor' });
     }
 
     const room = roomId(req.userId, otherUserId);
-    const after = req.query.after ? new Date(req.query.after) : new Date(0);
     const mongoose = require('mongoose');
     const myObjId = new mongoose.Types.ObjectId(req.userId);
+    const otherObjId = new mongoose.Types.ObjectId(otherUserId);
 
-    // WhatsApp-like: undelivered (blocked) messages are sender-only
+    // WhatsApp-like: undelivered (blocked) messages are sender-only; enforce exact participant pair
     const messages = await Message.find({
-      roomId: room,
       createdAt: { $gt: after },
       deletedFor: { $nin: [myObjId] },
-      $or: [
-        { undelivered: { $ne: true } },
-        { senderId: myObjId },
+      $and: [
+        conversationParticipantsFilter(myObjId, otherObjId),
+        {
+          $or: [
+            { undelivered: { $ne: true } },
+            { senderId: myObjId },
+          ],
+        },
       ],
     })
       .sort({ createdAt: 1 })
@@ -902,53 +994,58 @@ router.get('/poll/:otherUserId', auth, async (req, res) => {
       })
       .lean();
 
+    // Respond immediately — mark read + emit blue ticks off the response path
+    res.json(messages.map((m) => shapeViewOnceForViewer(m, req.userId)));
+
     // Mark read only when the open chat thread polls (not background list sync)
     const markRead =
       req.query.markRead === '1' || req.query.markRead === 'true';
     if (markRead) {
-      const now = new Date();
-      const unread = await Message.find({
-        roomId: room,
-        receiverId: myObjId,
-        read: false,
-        undelivered: { $ne: true },
-        deletedFor: { $nin: [myObjId] },
-      })
-        .select('_id senderId')
-        .lean();
+      const io = req.app.get('io');
+      const readerId = String(req.userId);
+      setImmediate(() => {
+        (async () => {
+          try {
+            const now = new Date();
+            const unread = await Message.find({
+              roomId: room,
+              senderId: otherObjId,
+              receiverId: myObjId,
+              read: false,
+              undelivered: { $ne: true },
+              deletedFor: { $nin: [myObjId] },
+            })
+              .select('_id senderId')
+              .lean();
 
-      if (unread.length) {
-        const messageIds = unread.map((m) => String(m._id));
-        await Message.updateMany(
-          { _id: { $in: unread.map((m) => m._id) } },
-          {
-            $set: {
-              read: true,
-              readAt: now,
-              delivered: true,
-              deliveredAt: now,
-            },
-          },
-        );
+            if (!unread.length) return;
+            const messageIds = unread.map((m) => String(m._id));
+            await Message.updateMany(
+              { _id: { $in: unread.map((m) => m._id) } },
+              {
+                $set: {
+                  read: true,
+                  readAt: now,
+                  delivered: true,
+                  deliveredAt: now,
+                },
+              },
+            );
 
-        const io = req.app.get('io');
-        if (io) {
-          const { notifyUser } = require('../utils/realtime');
-          const payload = {
-            by: String(req.userId),
-            messageIds,
-            roomId: room,
-          };
-          io.to(room).emit('chat:read', payload);
-          const senders = new Set(unread.map((m) => String(m.senderId)));
-          for (const sid of senders) {
-            if (sid !== String(req.userId)) notifyUser(io, sid, 'chat:read', payload);
+            if (io) {
+              const { notifyUser } = require('../utils/realtime');
+              notifyUser(io, otherUserId, 'chat:read', {
+                by: readerId,
+                messageIds,
+                roomId: room,
+              });
+            }
+          } catch (err) {
+            console.error('chat/poll markRead error:', err.message);
           }
-        }
-      }
+        })();
+      });
     }
-
-    res.json(messages.map((m) => shapeViewOnceForViewer(m, req.userId)));
   } catch (err) {
     console.error('chat/poll error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -991,11 +1088,12 @@ router.post('/view-once/:messageId', auth, async (req, res) => {
       const { notifyUser } = require('../utils/realtime');
       const openedPayload = {
         messageId: String(message._id),
+        roomId: message.roomId,
         viewOnceOpened: true,
         by: String(req.userId),
       };
-      io.to(message.roomId).emit('chat:view-once-opened', openedPayload);
       notifyUser(io, message.senderId, 'chat:view-once-opened', openedPayload);
+      notifyUser(io, message.receiverId, 'chat:view-once-opened', openedPayload);
     }
 
     res.json({
@@ -1068,6 +1166,7 @@ router.post('/delete', auth, async (req, res) => {
 
       const io = req.app.get('io');
       if (io) {
+        const { notifyUser } = require('../utils/realtime');
         const byRoom = new Map();
         for (const m of messages) {
           if (!byRoom.has(m.roomId)) byRoom.set(m.roomId, []);
@@ -1077,18 +1176,13 @@ router.post('/delete', auth, async (req, res) => {
         for (const [room, ids] of byRoom.entries()) {
           const payload = {
             messageIds: ids,
+            roomId: room,
             scope: 'everyone',
             deletedBy: String(req.userId),
             deletedAt: now.toISOString(),
           };
-          io.to(room).emit('chat:deleted', payload);
-
-          const onlineUsers = io.onlineUsers;
-          if (onlineUsers instanceof Map) {
-            for (const uid of String(room).split('_')) {
-              const sockId = onlineUsers.get(uid);
-              if (sockId) io.to(sockId).emit('chat:deleted', payload);
-            }
+          for (const uid of new Set(String(room).split('_'))) {
+            notifyUser(io, uid, 'chat:deleted', payload);
           }
         }
       }
@@ -1119,19 +1213,25 @@ router.post('/delete', auth, async (req, res) => {
       { $addToSet: { deletedFor: myObjId } },
     );
 
-    // Notify only this user's devices (not the other person)
+    // Notify only this user's devices (not the other person), scoped per room
     const io = req.app.get('io');
     if (io) {
-      const payload = {
-        messageIds: deletedIds,
-        scope: 'me',
-        deletedBy: String(req.userId),
-        deletedAt: now.toISOString(),
-      };
       const { notifyUser } = require('../utils/realtime');
-      notifyUser(io, String(req.userId), 'chat:deleted-for-me', payload);
-      // Also emit on joined rooms for this socket session if present
-      io.to(String(req.userId)).emit('chat:deleted-for-me', payload);
+      const byRoom = new Map();
+      for (const m of messages) {
+        const r = String(m.roomId || '');
+        if (!byRoom.has(r)) byRoom.set(r, []);
+        byRoom.get(r).push(String(m._id));
+      }
+      for (const [room, ids] of byRoom.entries()) {
+        notifyUser(io, String(req.userId), 'chat:deleted-for-me', {
+          messageIds: ids,
+          roomId: room,
+          scope: 'me',
+          deletedBy: String(req.userId),
+          deletedAt: now.toISOString(),
+        });
+      }
     }
 
     res.json({ success: true, scope: 'me', deletedIds });
@@ -1278,7 +1378,10 @@ router.get('/archived', auth, async (req, res) => {
           roomId: { $in: rooms },
           isDeleted: { $ne: true },
           deletedFor: { $nin: [myObjId] },
-          $or: [{ undelivered: { $ne: true } }, { senderId: myObjId }],
+          $and: [
+            { $or: [{ senderId: myObjId }, { receiverId: myObjId }] },
+            { $or: [{ undelivered: { $ne: true } }, { senderId: myObjId }] },
+          ],
         },
       },
       { $sort: { createdAt: -1 } },
@@ -1489,12 +1592,12 @@ router.delete('/conversation/:otherUserId', auth, async (req, res) => {
     const ConversationState = require('../models/ConversationState');
     const User = require('../models/User');
     const myObjId = new mongoose.Types.ObjectId(req.userId);
+    const otherObjId = new mongoose.Types.ObjectId(otherUserId);
     const room = roomId(req.userId, otherUserId);
 
     await Message.updateMany(
       {
-        roomId: room,
-        $or: [{ senderId: myObjId }, { receiverId: myObjId }],
+        ...conversationParticipantsFilter(myObjId, otherObjId),
         deletedFor: { $nin: [myObjId] },
       },
       { $addToSet: { deletedFor: myObjId } },
@@ -1533,6 +1636,7 @@ router.delete('/conversation/:otherUserId', auth, async (req, res) => {
 
 module.exports = router;
 module.exports.roomId = roomId;
+module.exports.conversationParticipantsFilter = conversationParticipantsFilter;
 module.exports.isConversationArchived = isConversationArchived;
 module.exports.reopenConversationForReceiver = reopenConversationForReceiver;
 

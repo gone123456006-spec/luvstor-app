@@ -15,6 +15,13 @@ const {
   getEffectivePlan,
 } = require('../services/subscriptions');
 const { createNotification } = require('../services/notifications');
+const {
+  DISCOVER_PREMIUM_PRICE_INR,
+  DISCOVER_PREMIUM_PRICE_PAISE,
+  DISCOVER_PREMIUM_DAYS,
+  hasDiscoverPremium,
+  activateDiscoverPremium,
+} = require('../services/discoverPremium');
 const User = require('../models/User');
 
 function razorpayConfigured() {
@@ -140,11 +147,15 @@ router.get('/status', auth, async (req, res) => {
   try {
     await syncExpiredSubscription(req.userId);
     const user = await User.findById(req.userId).select(
-      'subscriptionPlan subscriptionExpiresAt subscriptionSpinsUsedToday subscriptionSpinsDate spinTokensWonToday spinWindowStartedAt discoverTopSpotUntil discoverTopSpotDate',
+      'subscriptionPlan subscriptionExpiresAt discoverPremiumExpiresAt subscriptionSpinsUsedToday subscriptionSpinsDate spinTokensWonToday spinWindowStartedAt discoverTopSpotUntil discoverTopSpotDate',
     );
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json({
       ...serializeSubscription(user),
+      discoverPremiumActive: hasDiscoverPremium(user),
+      discoverPremiumExpiresAt: user.discoverPremiumExpiresAt
+        ? new Date(user.discoverPremiumExpiresAt).toISOString()
+        : null,
       paymentsEnabled: razorpayConfigured(),
     });
   } catch (err) {
@@ -377,6 +388,212 @@ router.post('/recover', auth, async (req, res) => {
     console.error('subscriptions/recover error:', err);
     res.status(err.status || 500).json({
       error: publicErrorMessage(err, 'Could not recover subscription'),
+      code: (typeof err.code === 'string' && err.code) || 'RECOVER_FAILED',
+    });
+  }
+});
+
+// ─────────────────────────────────────────────
+// Discover Plus (₹49 / Week) — unlocks 50 extra Discover profiles & chat
+// ─────────────────────────────────────────────
+async function assertPaidDiscoverPremiumOrder(razorpay, orderId, paymentId) {
+  const order = await razorpay.orders.fetch(orderId);
+  const notes = order?.notes || {};
+
+  if (String(notes.type || '') !== 'discover_premium') {
+    const err = new Error('Not a Discover Plus payment');
+    err.status = 400;
+    throw err;
+  }
+
+  if (Number(order.amount) !== Number(DISCOVER_PREMIUM_PRICE_PAISE)) {
+    const err = new Error('Payment amount does not match ₹49 plan price');
+    err.status = 400;
+    err.code = 'AMOUNT_MISMATCH';
+    throw err;
+  }
+
+  if (paymentId) {
+    const payment = await razorpay.payments.fetch(paymentId);
+    const status = String(payment?.status || '');
+    if (!['captured', 'authorized'].includes(status)) {
+      const err = new Error(`Payment not complete (status: ${status || 'unknown'})`);
+      err.status = 400;
+      err.code = 'PAYMENT_INCOMPLETE';
+      throw err;
+    }
+    if (String(payment.order_id || '') !== String(orderId)) {
+      const err = new Error('Payment does not belong to this order');
+      err.status = 400;
+      throw err;
+    }
+    if (Number(payment.amount) !== Number(DISCOVER_PREMIUM_PRICE_PAISE)) {
+      const err = new Error('Payment amount does not match ₹49 plan price');
+      err.status = 400;
+      err.code = 'AMOUNT_MISMATCH';
+      throw err;
+    }
+  }
+
+  return { order, notes };
+}
+
+router.post('/discover-premium/create-order', auth, async (req, res) => {
+  try {
+    const razorpay = getRazorpay();
+    const targetUserId = String(req.body?.targetUserId || '').trim();
+    const order = await razorpay.orders.create({
+      amount: DISCOVER_PREMIUM_PRICE_PAISE,
+      currency: 'INR',
+      receipt: `disc_${String(req.userId).slice(-8)}_${Date.now()}`.slice(0, 40),
+      notes: {
+        userId: String(req.userId),
+        type: 'discover_premium',
+        priceInr: String(DISCOVER_PREMIUM_PRICE_INR),
+        durationDays: String(DISCOVER_PREMIUM_DAYS),
+        ...(targetUserId ? { targetUserId } : {}),
+      },
+    });
+
+    res.json({
+      success: true,
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: process.env.RAZORPAY_KEY_ID,
+      planName: 'Discover Plus',
+      priceInr: DISCOVER_PREMIUM_PRICE_INR,
+      durationDays: DISCOVER_PREMIUM_DAYS,
+    });
+  } catch (err) {
+    console.error('discover-premium/create-order error:', err);
+    res.status(err.status || 500).json({
+      error: publicErrorMessage(err, 'Failed to create Discover Plus order'),
+      code: (typeof err.code === 'string' && err.code) || 'CREATE_ORDER_FAILED',
+    });
+  }
+});
+
+router.post('/discover-premium/verify', auth, async (req, res) => {
+  try {
+    const razorpay = getRazorpay();
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    } = req.body || {};
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ error: 'Missing payment verification fields' });
+    }
+
+    if (
+      !verifyCheckoutSignature(
+        razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
+      )
+    ) {
+      return res.status(400).json({
+        error: 'Payment verification failed',
+        code: 'INVALID_SIGNATURE',
+      });
+    }
+
+    const { notes } = await assertPaidDiscoverPremiumOrder(
+      razorpay,
+      razorpay_order_id,
+      razorpay_payment_id,
+    );
+
+    const noteUserId = String(notes.userId || '');
+    if (noteUserId && noteUserId !== String(req.userId)) {
+      return res.status(403).json({ error: 'Payment does not belong to this account' });
+    }
+
+    const result = await activateDiscoverPremium(req.userId, {
+      paymentId: razorpay_payment_id,
+    });
+
+    if (!result.alreadyActivated) {
+      await createNotification(req.app.get('io'), {
+        userId: req.userId,
+        type: 'subscription',
+        title: 'Discover Plus activated',
+        body: 'All 50 additional Discover profiles and chat access are now unlocked for 7 days.',
+        data: {
+          screen: 'discover',
+          paymentId: razorpay_payment_id,
+          type: 'discover_premium',
+        },
+      }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      verified: true,
+      paymentId: razorpay_payment_id,
+      orderId: razorpay_order_id,
+      targetUserId: notes.targetUserId || null,
+      ...result,
+    });
+  } catch (err) {
+    console.error('discover-premium/verify error:', err);
+    res.status(err.status || 500).json({
+      error: publicErrorMessage(err, 'Discover Plus verification failed'),
+      code: (typeof err.code === 'string' && err.code) || 'VERIFY_FAILED',
+    });
+  }
+});
+
+router.post('/discover-premium/recover', auth, async (req, res) => {
+  try {
+    const razorpay = getRazorpay();
+    const orderId = String(req.body?.orderId || req.body?.razorpay_order_id || '');
+    if (!orderId) {
+      return res.status(400).json({ error: 'orderId is required' });
+    }
+
+    const payments = await razorpay.orders.fetchPayments(orderId);
+    const items = payments?.items || [];
+    const paid = items.find((p) =>
+      ['captured', 'authorized'].includes(String(p.status || '')),
+    );
+    if (!paid) {
+      return res.status(404).json({
+        error: 'No completed payment found for this order',
+        code: 'NO_PAYMENT',
+      });
+    }
+
+    const { notes } = await assertPaidDiscoverPremiumOrder(
+      razorpay,
+      orderId,
+      paid.id,
+    );
+
+    const noteUserId = String(notes.userId || '');
+    if (noteUserId && noteUserId !== String(req.userId)) {
+      return res.status(403).json({ error: 'Payment does not belong to this account' });
+    }
+
+    const result = await activateDiscoverPremium(req.userId, {
+      paymentId: paid.id,
+    });
+
+    res.json({
+      success: true,
+      verified: true,
+      recovered: true,
+      paymentId: paid.id,
+      orderId,
+      targetUserId: notes.targetUserId || null,
+      ...result,
+    });
+  } catch (err) {
+    console.error('discover-premium/recover error:', err);
+    res.status(err.status || 500).json({
+      error: publicErrorMessage(err, 'Could not recover Discover Plus payment'),
       code: (typeof err.code === 'string' && err.code) || 'RECOVER_FAILED',
     });
   }

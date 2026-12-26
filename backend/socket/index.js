@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Friendship = require('../models/Friendship');
+const ConversationState = require('../models/ConversationState');
 const { 
   ensureChatSession, 
   canSendMessage, 
@@ -26,6 +27,7 @@ const { hasBidirectionalChat } = require('../utils/chatMediaAccess');
 const { toPersistentMediaUrl } = require('../utils/mediaUrl');
 const { signMediaUrl } = require('../utils/mediaSign');
 const { markMediaPrivate } = require('../services/mediaStore');
+const { checkDiscoverPremiumAccess } = require('../services/discoverPremium');
 
 function normalizeMessageMediaUrl(url) {
   const n = toPersistentMediaUrl(url);
@@ -40,6 +42,11 @@ async function areFriends(userId1, userId2) {
     status: { $in: ['friends', 'mutual_match'] },
   });
   return !!friendship;
+}
+
+// Helper: validate 24-hex Mongo ObjectId string
+function isValidObjectId(v) {
+  return typeof v === 'string' && /^[0-9a-f]{24}$/i.test(v);
 }
 
 // Helper: generate a consistent room ID from two user IDs
@@ -91,6 +98,26 @@ module.exports = function initSocket(io) {
   const onlineUsers = new Map();
   // Map: userId → Set of socket.ids (support SocketContext + chat screen sockets)
   const onlineSockets = new Map();
+  // Bounded idempotency cache: `${room}:${uid}:${clientMsgId}` → { payload, at }
+  const RECENT_MSG_TTL_MS = 5 * 60_000;
+  const RECENT_MSG_MAX = 5_000;
+  const recentClientMsgIds = new Map();
+  const getCachedClientMsg = (key) => {
+    const hit = recentClientMsgIds.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > RECENT_MSG_TTL_MS) {
+      recentClientMsgIds.delete(key);
+      return null;
+    }
+    return hit.payload;
+  };
+  const setCachedClientMsg = (key, payload) => {
+    if (recentClientMsgIds.size >= RECENT_MSG_MAX) {
+      const oldest = recentClientMsgIds.keys().next().value;
+      if (oldest !== undefined) recentClientMsgIds.delete(oldest);
+    }
+    recentClientMsgIds.set(key, { payload, at: Date.now() });
+  };
   // Expose for REST routes (e.g. delete notify)
   io.onlineUsers = onlineUsers;
   io.onlineSockets = onlineSockets;
@@ -232,6 +259,12 @@ module.exports = function initSocket(io) {
      * call:invite / chat:send / chat:join emitted right after connect.
      */
     const bootstrapPresence = async () => {
+      // Ensure Redis adapter room subscription has completed before presence broadcasts
+      try {
+        await socket.join(`user:${uid}`);
+      } catch {
+        /* ignore */
+      }
       cancelPendingOffline(uid);
       const presenceState = await presence.socketConnected(uid);
       const becameOnline = redisReady()
@@ -257,7 +290,7 @@ module.exports = function initSocket(io) {
             isDeleted: { $ne: true },
             deletedFor: { $nin: [uid] },
           })
-            .select('_id senderId')
+            .select('_id senderId roomId')
             .lean();
 
           if (pending.length) {
@@ -268,14 +301,22 @@ module.exports = function initSocket(io) {
               { $set: { delivered: true, deliveredAt } },
             );
 
-            const bySender = new Map();
+            const bySenderRoom = new Map();
             for (const m of pending) {
               const sid = String(m.senderId);
-              if (!bySender.has(sid)) bySender.set(sid, []);
-              bySender.get(sid).push(String(m._id));
+              const r = m.roomId ? String(m.roomId) : roomId(sid, uid);
+              const key = `${sid}|${r}`;
+              if (!bySenderRoom.has(key)) {
+                bySenderRoom.set(key, { senderId: sid, roomId: r, messageIds: [] });
+              }
+              bySenderRoom.get(key).messageIds.push(String(m._id));
             }
-            for (const [senderId, messageIds] of bySender.entries()) {
-              notifyUser(io, senderId, 'chat:delivered', { by: uid, messageIds });
+            for (const { senderId, roomId: r, messageIds } of bySenderRoom.values()) {
+              notifyUser(io, senderId, 'chat:delivered', {
+                by: uid,
+                roomId: r,
+                messageIds,
+              });
             }
           }
         } catch (err) {
@@ -328,21 +369,36 @@ module.exports = function initSocket(io) {
     };
 
     // ── Join a chat room ──────────────────────────────
-    socket.on('chat:join', async ({ otherUserId }) => {
+    socket.on('chat:join', async ({ otherUserId } = {}, ack) => {
+      const safeAck = (res) => {
+        if (typeof ack === 'function') {
+          try {
+            ack(res);
+          } catch {
+            /* client disconnected */
+          }
+        }
+      };
       try {
-        if (!otherUserId) return;
-        const room = String([String(uid), String(otherUserId)].sort().join('_'));
-        socket.join(room);
+        const peer = String(otherUserId || '').trim();
+        if (!isValidObjectId(peer) || peer === String(uid)) {
+          return safeAck({ ok: false, error: 'Invalid otherUserId' });
+        }
+        const room = roomId(uid, peer);
+        // Self-heal both personal and conversation room memberships (await for Redis adapter)
+        await socket.join(`user:${uid}`);
+        await socket.join(room);
         console.log(`📌 ${uid} joined room ${room}`);
+        safeAck({ ok: true, roomId: room });
 
         // Only the joining user is "viewing" — WhatsApp: suppress their pushes only
-        await markViewing(uid, otherUserId);
+        await markViewing(uid, peer);
 
-        const block = await getBlockState(uid, otherUserId);
+        const block = await getBlockState(uid, peer);
         if (block.blocked) {
           // Blocked either way → both sides always look offline
           socket.emit('user:offline', {
-            userId: String(otherUserId),
+            userId: peer,
             isOnline: false,
           });
           return;
@@ -351,26 +407,26 @@ module.exports = function initSocket(io) {
         let otherOnline = false;
         let otherLastSeen = null;
         try {
-          otherOnline = !!(await presence.isUserOnline(otherUserId));
+          otherOnline = !!(await presence.isUserOnline(peer));
         } catch {
           otherOnline =
-            onlineSockets.has(String(otherUserId)) &&
-            (onlineSockets.get(String(otherUserId))?.size || 0) > 0;
+            onlineSockets.has(peer) &&
+            (onlineSockets.get(peer)?.size || 0) > 0;
         }
         if (!otherOnline) {
           try {
-            const peer = await User.findById(otherUserId)
+            const peerDoc = await User.findById(peer)
               .select('lastSeen')
               .lean();
-            otherLastSeen = peer?.lastSeen
-              ? new Date(peer.lastSeen).toISOString()
+            otherLastSeen = peerDoc?.lastSeen
+              ? new Date(peerDoc.lastSeen).toISOString()
               : null;
           } catch {
             /* ignore */
           }
         }
         socket.emit(otherOnline ? 'user:online' : 'user:offline', {
-          userId: String(otherUserId),
+          userId: peer,
           isOnline: otherOnline,
           ...(otherLastSeen ? { lastSeen: otherLastSeen } : {}),
         });
@@ -389,9 +445,11 @@ module.exports = function initSocket(io) {
     socket.on('chat:leave', async ({ otherUserId } = {}) => {
       try {
         if (otherUserId) {
-          const room = String([String(uid), String(otherUserId)].sort().join('_'));
+          const peer = String(otherUserId).trim();
+          if (!isValidObjectId(peer)) return;
+          const room = roomId(uid, peer);
           socket.leave(room);
-          await clearViewing(uid, otherUserId);
+          await clearViewing(uid, peer);
           console.log(`📌 ${uid} left room ${room}`);
         } else {
           await clearViewing(uid);
@@ -464,7 +522,20 @@ module.exports = function initSocket(io) {
     });
 
     // ── Send a message ────────────────────────────────
-    socket.on('chat:message', async (data) => {
+    socket.on('chat:message', async (data, ack) => {
+      const safeAck = (res) => {
+        if (typeof ack === 'function') {
+          try {
+            ack(res);
+          } catch {
+            /* client disconnected before ack */
+          }
+        }
+      };
+      const failSend = (errPayload) => {
+        socket.emit('chat:error', errPayload);
+        safeAck({ ok: false, ...errPayload });
+      };
       try {
         const {
           receiverId,
@@ -475,8 +546,10 @@ module.exports = function initSocket(io) {
           replyTo = null,
           viewOnce = false,
           mediaThumb = null,
-        } = data;
-        if (!receiverId || (!text && !mediaUrl)) return;
+        } = data || {};
+        if (!receiverId || (!text && !mediaUrl)) {
+          return safeAck({ ok: false, error: 'Missing receiverId or content' });
+        }
 
         const persistentMediaUrl = mediaUrl
           ? normalizeMessageMediaUrl(mediaUrl)
@@ -486,41 +559,96 @@ module.exports = function initSocket(io) {
           mediaUrl &&
           !persistentMediaUrl
         ) {
-          return socket.emit('chat:error', {
+          return failSend({
             error: 'Invalid media URL — upload first',
             code: 'INVALID_MEDIA_URL',
             clientMsgId,
           });
         }
 
-        if (String(receiverId) === String(uid)) {
-          return socket.emit('chat:error', {
+        const targetId = String(receiverId || '').trim();
+        if (!isValidObjectId(targetId)) {
+          return failSend({
+            error: 'Invalid receiverId',
+            code: 'INVALID_RECEIVER',
+            clientMsgId,
+          });
+        }
+
+        if (targetId === String(uid)) {
+          return failSend({
             error: 'Cannot send message to yourself',
             clientMsgId,
           });
         }
 
-        // One friendship read for block state (was two round-trips)
-        const block = await getBlockState(uid, receiverId);
+        const room = roomId(uid, targetId);
+        const safeClientMsgId =
+          typeof clientMsgId === 'string' && clientMsgId.trim()
+            ? clientMsgId.trim().slice(0, 100)
+            : null;
+        const idempKey = safeClientMsgId
+          ? `${room}:${uid}:${safeClientMsgId}`
+          : null;
+
+        // Fast idempotency hit — 0 DB queries on retry / reconnect outbox flush
+        if (idempKey) {
+          const cachedPayload = getCachedClientMsg(idempKey);
+          if (cachedPayload) {
+            safeAck({ ok: true, message: cachedPayload });
+            socket.emit('chat:message', cachedPayload);
+            return;
+          }
+        }
+
+        // Collapse all hot-path reads into ONE parallel round-trip
+        const hasLocalSocket =
+          (onlineSockets.get(targetId)?.size || 0) > 0;
+        const validReplyId =
+          replyTo && isValidObjectId(String(replyTo)) ? String(replyTo) : null;
+
+        const [
+          block,
+          discoverPrem,
+          access,
+          canSend,
+          receiverOnlineRaw,
+          replyParent,
+        ] = await Promise.all([
+          getBlockState(uid, targetId),
+          checkDiscoverPremiumAccess(uid, targetId),
+          ensureChatSession(uid, targetId),
+          canSendMessage(uid, targetId, type),
+          hasLocalSocket
+            ? Promise.resolve(true)
+            : presence.isUserOnline(targetId).catch(() => false),
+          validReplyId
+            ? Message.findById(validReplyId)
+                .select(`roomId ${REPLY_TO_SELECT} receiverId`)
+                .lean()
+            : Promise.resolve(null),
+        ]);
+
         if (block.iBlocked) {
-          return socket.emit('chat:error', {
+          return failSend({
             error: 'Unblock this person to send messages',
             code: 'BLOCKED',
             clientMsgId,
           });
         }
+        if (!discoverPrem.allowed) {
+          return failSend({
+            error: discoverPrem.error,
+            code: discoverPrem.code,
+            priceInr: discoverPrem.priceInr,
+            durationDays: discoverPrem.durationDays,
+            clientMsgId,
+          });
+        }
         const undelivered = !!block.theyBlocked;
 
-        // Session + anti-spam in parallel (free users: per-conversation 2h / 10 tokens for start OR reply)
-        const [access, canSend] = await Promise.all([
-          ensureChatSession(uid, receiverId),
-          undelivered
-            ? Promise.resolve({ ok: true })
-            : canSendMessage(uid, receiverId, type),
-        ]);
-
         if (!access.ok) {
-          return socket.emit('chat:error', {
+          return failSend({
             error: access.message,
             code: access.code || 'INSUFFICIENT_TOKENS',
             tokenBalance: access.tokenBalance,
@@ -532,7 +660,7 @@ module.exports = function initSocket(io) {
 
         if (type !== 'text') {
           if (undelivered) {
-            return socket.emit('chat:error', {
+            return failSend({
               error: 'Only text messages can be sent while blocked.',
               code: 'BLOCKED_MEDIA',
               clientMsgId,
@@ -540,11 +668,11 @@ module.exports = function initSocket(io) {
           }
           // Image / voice: friends always; strangers need a two-way chat first
           if (type === 'image' || type === 'audio') {
-            const friendsStatus = await areFriends(uid, receiverId);
+            const friendsStatus = await areFriends(uid, targetId);
             if (!friendsStatus) {
-              const bothMessaged = await hasBidirectionalChat(uid, receiverId);
+              const bothMessaged = await hasBidirectionalChat(uid, targetId);
               if (!bothMessaged) {
-                return socket.emit('chat:error', {
+                return failSend({
                   error:
                     'Photos and voice unlock when they reply to your message.',
                   code: 'MEDIA_LOCKED',
@@ -554,9 +682,9 @@ module.exports = function initSocket(io) {
               }
             }
           } else {
-            const friendsStatus = await areFriends(uid, receiverId);
+            const friendsStatus = await areFriends(uid, targetId);
             if (!friendsStatus) {
-              return socket.emit('chat:error', {
+              return failSend({
                 error:
                   'Only friends can send files. Send a like and become friends first!',
                 code: 'NOT_FRIENDS',
@@ -567,8 +695,8 @@ module.exports = function initSocket(io) {
           }
         }
 
-        if (!canSend.ok) {
-          return socket.emit('chat:error', {
+        if (!undelivered && !canSend.ok) {
+          return failSend({
             error: canSend.message,
             code: canSend.code,
             consecutiveCount: canSend.consecutiveCount,
@@ -576,64 +704,117 @@ module.exports = function initSocket(io) {
           });
         }
 
-        const room = String([String(uid), String(receiverId)].sort().join('_'));
-        let receiverOnline = false;
-        if (!undelivered) {
-          try {
-            receiverOnline = !!(await presence.isUserOnline(receiverId));
-          } catch {
-            receiverOnline =
-              onlineSockets.has(String(receiverId)) &&
-              (onlineSockets.get(String(receiverId))?.size || 0) > 0;
-          }
-        }
+        const receiverOnline = undelivered ? false : !!receiverOnlineRaw;
         const now = new Date();
 
         let replyToId = null;
         let replyToPayload = null;
-        if (replyTo && String(replyTo).match(/^[0-9a-f]{24}$/i)) {
-          const parent = await Message.findById(replyTo)
-            .select(`roomId ${REPLY_TO_SELECT}`)
-            .lean();
-          if (parent && parent.roomId === room) {
-            replyToId = parent._id;
-            replyToPayload = shapeReplyToSnapshot(parent);
+        if (replyParent) {
+          const parentParticipantsOk =
+            (String(replyParent.senderId) === String(uid) &&
+              String(replyParent.receiverId) === targetId) ||
+            (String(replyParent.senderId) === targetId &&
+              String(replyParent.receiverId) === String(uid));
+          if (replyParent.roomId === room && parentParticipantsOk) {
+            replyToId = replyParent._id;
+            replyToPayload = shapeReplyToSnapshot(replyParent);
           }
         }
 
         const isViewOnce = !!(viewOnce && type === 'image');
         const liveThumb = isViewOnce ? null : sanitizeMediaThumb(mediaThumb);
-        const message = await Message.create({
-          roomId: room,
-          senderId: uid,
-          receiverId,
-          text: text || '',
-          type,
-          mediaUrl: persistentMediaUrl,
-          undelivered,
-          delivered: !!receiverOnline,
-          deliveredAt: receiverOnline ? now : null,
-          read: false,
-          replyTo: replyToId,
-          viewOnce: isViewOnce,
-          viewOnceOpened: false,
-        });
+        let message;
+        try {
+          const [created] = await Promise.all([
+            Message.create({
+              roomId: room,
+              senderId: uid,
+              receiverId: targetId,
+              text: text || '',
+              type,
+              mediaUrl: persistentMediaUrl,
+              undelivered,
+              delivered: !!receiverOnline,
+              deliveredAt: receiverOnline ? now : null,
+              read: false,
+              replyTo: replyToId,
+              viewOnce: isViewOnce,
+              viewOnceOpened: false,
+              clientMsgId: safeClientMsgId,
+            }),
+            // Reopen a previously cleared chat BEFORE emitting so immediate /conversations includes it
+            !undelivered
+              ? ConversationState.updateOne(
+                  { userId: targetId, otherUserId: uid, clearedAt: { $ne: null } },
+                  { $set: { clearedAt: null, roomId: room } },
+                ).catch(() => {})
+              : Promise.resolve(),
+          ]);
+          message = created;
+        } catch (createErr) {
+          // Unique partial index duplicate on (roomId, senderId, clientMsgId)
+          if (createErr?.code === 11000 && safeClientMsgId) {
+            const existingMsg = await Message.findOne({
+              roomId: room,
+              senderId: uid,
+              clientMsgId: safeClientMsgId,
+            })
+              .populate({ path: 'replyTo', select: REPLY_TO_SELECT })
+              .lean();
+            if (existingMsg) {
+              const existingPayload = {
+                _id: String(existingMsg._id),
+                roomId: String(room),
+                senderId: String(uid),
+                receiverId: String(targetId),
+                text: existingMsg.text,
+                type: existingMsg.type,
+                mediaUrl: signMediaUrl(existingMsg.mediaUrl),
+                delivered: !!existingMsg.delivered,
+                read: !!existingMsg.read,
+                undelivered: !!existingMsg.undelivered,
+                createdAt: existingMsg.createdAt
+                  ? new Date(existingMsg.createdAt).toISOString()
+                  : new Date().toISOString(),
+                clientMsgId: safeClientMsgId,
+                replyTo: existingMsg.replyTo
+                  ? shapeReplyToSnapshot(existingMsg.replyTo)
+                  : null,
+                viewOnce: !!existingMsg.viewOnce,
+                viewOnceOpened: !!existingMsg.viewOnceOpened,
+                fromName: socket.userName || 'Someone',
+                fromPhoto: socket.userPhoto || '',
+                fromGender: socket.userGender || '',
+                senderName: socket.userName || 'Someone',
+                senderPhoto: socket.userPhoto || '',
+                senderGender: socket.userGender || '',
+              };
+              if (idempKey) setCachedClientMsg(idempKey, existingPayload);
+              safeAck({ ok: true, message: existingPayload });
+              socket.emit('chat:message', existingPayload);
+              return;
+            }
+          }
+          throw createErr;
+        }
 
         if (persistentMediaUrl) void markMediaPrivate(persistentMediaUrl);
 
         const payload = {
-          _id: message._id,
-          roomId: room,
-          senderId: uid,
-          receiverId,
+          _id: String(message._id),
+          roomId: String(room),
+          senderId: String(uid),
+          receiverId: String(targetId),
           text: message.text,
           type: message.type,
           mediaUrl: signMediaUrl(message.mediaUrl),
           delivered: !!message.delivered,
           read: !!message.read,
           undelivered: !!message.undelivered,
-          createdAt: message.createdAt,
-          clientMsgId,
+          createdAt: message.createdAt
+            ? new Date(message.createdAt).toISOString()
+            : new Date().toISOString(),
+          clientMsgId: safeClientMsgId || clientMsgId,
           replyTo: replyToPayload,
           viewOnce: !!message.viewOnce,
           viewOnceOpened: !!message.viewOnceOpened,
@@ -646,6 +827,7 @@ module.exports = function initSocket(io) {
           senderPhoto: socket.userPhoto || '',
           senderGender: socket.userGender || '',
         };
+        if (idempKey) setCachedClientMsg(idempKey, payload);
         const receiverPayload = message.viewOnce
           ? { ...payload, mediaUrl: null, mediaThumb: undefined }
           : payload;
@@ -659,13 +841,15 @@ module.exports = function initSocket(io) {
                 ? '🎵 Voice message'
                 : message.text || 'New message';
 
-        // WhatsApp-instant: single fan-out via user rooms (no room+user double delivery)
+        // Direct ack callback + single fan-out via user rooms (active socket + any sibling sender sockets)
+        safeAck({ ok: true, message: payload });
         socket.emit('chat:message', payload);
+        socket.to(`user:${uid}`).emit('chat:message', payload);
 
         if (!undelivered) {
-          notifyUser(io, receiverId, 'chat:message', receiverPayload);
+          notifyUser(io, targetId, 'chat:message', receiverPayload);
           // Toast + chat-list name/photo on the same tick (don't wait for setImmediate)
-          notifyUser(io, receiverId, 'chat:notification', {
+          notifyUser(io, targetId, 'chat:notification', {
             from: uid,
             roomId: room,
             text: message.text,
@@ -677,7 +861,8 @@ module.exports = function initSocket(io) {
           });
           if (message.delivered) {
             socket.emit('chat:delivered', {
-              by: String(receiverId),
+              by: targetId,
+              roomId: room,
               messageIds: [String(message._id)],
             });
           }
@@ -697,16 +882,16 @@ module.exports = function initSocket(io) {
                 let push = true;
                 if (receiverOnline) {
                   const live =
-                    onlineSockets.has(String(receiverId)) &&
-                    (onlineSockets.get(String(receiverId))?.size || 0) > 0;
-                  if (live && (await isViewingChat(receiverId, uid))) {
+                    onlineSockets.has(targetId) &&
+                    (onlineSockets.get(targetId)?.size || 0) > 0;
+                  if (live && (await isViewingChat(targetId, uid))) {
                     push = false;
                   }
                 }
 
                 // Mute/archive checked inside queuePush — don't block here
                 void createNotification(io, {
-                  userId: receiverId,
+                  userId: targetId,
                   type: 'chat',
                   title: socket.userName || 'New message',
                   body: preview,
@@ -727,17 +912,8 @@ module.exports = function initSocket(io) {
                 });
 
                 await Promise.all([
-                  incrementMessageCount(uid, receiverId),
-                  resetMessageCount(uid, receiverId),
-                  ConversationState.updateOne(
-                    { userId: receiverId, otherUserId: uid },
-                    {
-                      $set: {
-                        clearedAt: null,
-                        roomId: room,
-                      },
-                    },
-                  ),
+                  incrementMessageCount(uid, targetId),
+                  resetMessageCount(uid, targetId),
                 ]);
               }
             } catch (err) {
@@ -747,7 +923,7 @@ module.exports = function initSocket(io) {
         });
       } catch (err) {
         console.error('chat:message error:', err);
-        socket.emit('chat:error', {
+        failSend({
           error: 'Failed to send message',
           clientMsgId: data?.clientMsgId,
         });
@@ -757,25 +933,25 @@ module.exports = function initSocket(io) {
     // Tiny JPEG preview while the full photo is still uploading (not stored)
     socket.on('chat:image-preview', async (data = {}) => {
       try {
-        const receiverId = data.receiverId;
+        const targetId = String(data.receiverId || '').trim();
         const clientMsgId = data.clientMsgId;
-        if (!receiverId || !clientMsgId) return;
-        if (String(receiverId) === String(uid)) return;
+        if (!isValidObjectId(targetId) || !clientMsgId) return;
+        if (targetId === String(uid)) return;
 
-        const block = await getBlockState(uid, receiverId);
+        const block = await getBlockState(uid, targetId);
         if (block.iBlocked || block.theyBlocked) return;
-        if (!(await hasBidirectionalChat(uid, receiverId))) return;
+        if (!(await hasBidirectionalChat(uid, targetId))) return;
 
-        const room = String([String(uid), String(receiverId)].sort().join('_'));
+        const room = roomId(uid, targetId);
         if (data.cancelled) {
           const payload = {
             senderId: uid,
-            receiverId,
+            receiverId: targetId,
+            roomId: room,
             clientMsgId,
             cancelled: true,
           };
-          socket.to(room).emit('chat:image-preview', payload);
-          notifyUser(io, receiverId, 'chat:image-preview', payload);
+          notifyUser(io, targetId, 'chat:image-preview', payload);
           return;
         }
 
@@ -785,14 +961,14 @@ module.exports = function initSocket(io) {
 
         const payload = {
           senderId: uid,
-          receiverId,
+          receiverId: targetId,
+          roomId: room,
           clientMsgId,
           type: 'image',
           mediaThumb,
           createdAt: Date.now(),
         };
-        socket.to(room).emit('chat:image-preview', payload);
-        notifyUser(io, receiverId, 'chat:image-preview', payload);
+        notifyUser(io, targetId, 'chat:image-preview', payload);
       } catch (err) {
         console.error('chat:image-preview error:', err.message);
       }
@@ -844,11 +1020,12 @@ module.exports = function initSocket(io) {
 
         const openedPayload = {
           messageId: String(message._id),
+          roomId: message.roomId,
           viewOnceOpened: true,
           by: String(uid),
         };
-        socket.to(message.roomId).emit('chat:view-once-opened', openedPayload);
         notifyUser(io, message.senderId, 'chat:view-once-opened', openedPayload);
+        notifyUser(io, message.receiverId, 'chat:view-once-opened', openedPayload);
       } catch (err) {
         console.error('chat:view-once-open error:', err);
         socket.emit('chat:view-once-open', {
@@ -1412,29 +1589,37 @@ module.exports = function initSocket(io) {
     });
 
     // ── Typing indicator ──────────────────────────────
-    socket.on('chat:typing', async ({ receiverId, isTyping }) => {
+    socket.on('chat:typing', async ({ receiverId, isTyping } = {}) => {
       try {
-        if (!receiverId) return;
-        const block = await getBlockState(uid, receiverId);
+        const targetId = String(receiverId || '').trim();
+        if (!isValidObjectId(targetId) || targetId === String(uid)) return;
+        const block = await getBlockState(uid, targetId);
         // Don't show typing across a block (either direction)
         if (block.blocked) return;
-        const room = String([String(uid), String(receiverId)].sort().join('_'));
-        socket.to(room).emit('chat:typing', { senderId: uid, isTyping });
+        const room = roomId(uid, targetId);
+        socket.to(room).emit('chat:typing', {
+          senderId: uid,
+          receiverId: targetId,
+          roomId: room,
+          isTyping: !!isTyping,
+        });
       } catch {
         /* ignore */
       }
     });
 
     // ── Mark messages as read ─────────────────────────
-    socket.on('chat:read', async ({ otherUserId }) => {
+    socket.on('chat:read', async ({ otherUserId } = {}) => {
       try {
-        if (!otherUserId) return;
-        const room = String([String(uid), String(otherUserId)].sort().join('_'));
+        const peer = String(otherUserId || '').trim();
+        if (!isValidObjectId(peer) || peer === String(uid)) return;
+        const room = roomId(uid, peer);
         const now = new Date();
 
         // Ensure delivered + read (WhatsApp blue ticks)
         const unread = await Message.find({
           roomId: room,
+          senderId: peer,
           receiverId: uid,
           read: { $ne: true },
           undelivered: { $ne: true },
@@ -1460,22 +1645,26 @@ module.exports = function initSocket(io) {
 
           const payload = { by: uid, messageIds, roomId: room };
           // Multi-node safe (Redis adapter) — same as history markRead path
-          notifyUser(io, otherUserId, 'chat:read', payload);
+          notifyUser(io, peer, 'chat:read', payload);
         }
 
-        // Keep the notification badge in sync with what the user has seen
-        try {
-          const Notification = require('../models/Notification');
-          const result = await Notification.updateMany(
-            { userId: uid, type: 'chat', actorId: otherUserId, read: false },
-            { $set: { read: true, readAt: new Date() } },
-          );
-          if (result.modifiedCount) {
-            socket.emit('notification:sync', { reason: 'chat_read' });
-          }
-        } catch {
-          /* badge sync is best-effort */
-        }
+        // Keep the notification badge in sync off the critical path
+        setImmediate(() => {
+          (async () => {
+            try {
+              const Notification = require('../models/Notification');
+              const result = await Notification.updateMany(
+                { userId: uid, type: 'chat', actorId: peer, read: false },
+                { $set: { read: true, readAt: new Date() } },
+              );
+              if (result.modifiedCount) {
+                socket.emit('notification:sync', { reason: 'chat_read' });
+              }
+            } catch {
+              /* badge sync is best-effort */
+            }
+          })();
+        });
       } catch (err) {
         console.error('chat:read error:', err);
       }
@@ -1526,14 +1715,13 @@ module.exports = function initSocket(io) {
           for (const [room, roomIds] of byRoom.entries()) {
             const payload = {
               messageIds: roomIds,
+              roomId: room,
               scope: 'everyone',
               deletedBy: uid,
               deletedAt: now.toISOString(),
             };
-            io.to(room).emit('chat:deleted', payload);
-            for (const userId of String(room).split('_')) {
-              const sockId = onlineUsers.get(userId);
-              if (sockId) io.to(sockId).emit('chat:deleted', payload);
+            for (const userId of new Set(String(room).split('_'))) {
+              notifyUser(io, userId, 'chat:deleted', payload);
             }
           }
           return;
@@ -1552,19 +1740,21 @@ module.exports = function initSocket(io) {
           { $addToSet: { deletedFor: myObjId } },
         );
 
-        const deletedIds = messages.map((m) => String(m._id));
-        const payload = {
-          messageIds: deletedIds,
-          scope: 'me',
-          deletedBy: uid,
-          deletedAt: now.toISOString(),
-        };
-        socket.emit('chat:deleted-for-me', payload);
-        const sockId = onlineUsers.get(uid);
-        if (sockId && sockId !== socket.id) {
-          io.to(sockId).emit('chat:deleted-for-me', payload);
+        const byRoom = new Map();
+        for (const m of messages) {
+          const r = String(m.roomId || '');
+          if (!byRoom.has(r)) byRoom.set(r, []);
+          byRoom.get(r).push(String(m._id));
         }
-        notifyUser(io, uid, 'chat:deleted-for-me', payload);
+        for (const [room, roomIds] of byRoom.entries()) {
+          notifyUser(io, uid, 'chat:deleted-for-me', {
+            messageIds: roomIds,
+            roomId: room,
+            scope: 'me',
+            deletedBy: uid,
+            deletedAt: now.toISOString(),
+          });
+        }
       } catch (err) {
         console.error('chat:delete error:', err);
         socket.emit('chat:error', { error: 'Failed to delete messages' });

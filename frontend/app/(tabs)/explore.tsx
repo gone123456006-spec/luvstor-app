@@ -1,23 +1,38 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useFocusEffect } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Platform,
   Pressable,
   StatusBar,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
 import { useAppAlert } from "../../components/AppAlert";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsSectionHeader,
+  SettingsSwitch,
+} from "../../components/SettingsGroupedUI";
+import { SmoothBottomSheet } from "../../components/SmoothPopup";
 import WhatsAppAvatar, {
   getDisplayName,
 } from "../../components/WhatsAppAvatar";
+import { useAccessibility } from "../../contexts/AccessibilityContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { useCall } from "../../contexts/CallContext";
 import {
@@ -27,7 +42,6 @@ import {
 import { useSocket } from "../../contexts/SocketContext";
 import { ensureSocketConnected } from "../../utils/ensureSocketConnected";
 import { useStableBottomInset } from "../../hooks/useStableBottomInset";
-import { useTabBarOverlayInset } from "../../hooks/useTabBarOverlayInset";
 import {
   getWebRTCUnavailableMessage,
   isWebRTCAvailable,
@@ -35,7 +49,6 @@ import {
 import { getAuthToken } from "../../utils/auth";
 import { resolveMediaUrl } from "../../utils/media";
 import { getTabBarClearance } from "../../utils/navigation";
-import { SHOW_ROW_CHEVRON } from "../../utils/platformIcons";
 import { SHOW_ME_OPTIONS, type ShowMeValue } from "../../utils/showMe";
 import {
   fetchSubscriptionStatus,
@@ -43,26 +56,107 @@ import {
   hasExplorePrefsAccess,
   initiateSubscriptionPurchase,
 } from "../../utils/subscriptions";
-import { statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../../utils/theme";
 
-const GIRL_IMG = require("../../assets/images/explore-girl.png");
-const BOY_IMG = require("../../assets/images/explore-boy.png");
+const HERO_PLUM = "#3B042C";
+const HERO_LAVENDER = "#E2C8FF";
+const HERO_OUTER_STROKE = "rgba(226, 200, 255, 0.17)";
+const HERO_INNER_STROKE = "rgba(59, 4, 44, 0.15)";
+const OUTER_RING_SCALES = [1.14, 1.29, 1.45, 1.63, 1.84, 2.07, 2.33, 2.62];
+const INNER_RING_SCALES = [0.86, 0.73, 0.6];
 
-/** Luvstor Explore — soft purple/rose atmosphere */
+/**
+ * 8 circular portraits around the 12-lobe scalloped medallion, matching the
+ * exact 8 compass positions & vibrant solid circle colors from the reference UI.
+ */
+const HERO_AVATARS = [
+  {
+    angleDeg: -90, // 12:00 Top — vibrant orange
+    bg: "#FF6B1A",
+    source: require("../../assets/images/explore-boy.png"),
+  },
+  {
+    angleDeg: -45, // 1:30 Top-Right — bright mint green
+    bg: "#4CE88A",
+    source: require("../../assets/images/premium-ad/p1.png"),
+  },
+  {
+    angleDeg: 0, // 3:00 Right — coral red-orange
+    bg: "#F24822",
+    source: require("../../assets/images/explore-girl.png"),
+  },
+  {
+    angleDeg: 45, // 4:30 Bottom-Right — sky blue
+    bg: "#7EC4FF",
+    source: require("../../assets/images/premium-ad/p5.png"),
+  },
+  {
+    angleDeg: 90, // 6:00 Bottom — seafoam aqua teal
+    bg: "#5CD6C0",
+    source: require("../../assets/images/premium-ad/p9.png"),
+  },
+  {
+    angleDeg: 135, // 7:30 Bottom-Left — warm tangerine orange
+    bg: "#FF7426",
+    source: require("../../assets/images/premium-ad/p16.png"),
+  },
+  {
+    angleDeg: 180, // 9:00 Left — electric lime chartreuse
+    bg: "#D9F016",
+    source: require("../../assets/images/premium-ad/p10.png"),
+  },
+  {
+    angleDeg: -135, // 10:30 Top-Left — vivid electric purple
+    bg: "#A62BFF",
+    source: require("../../assets/images/premium-ad/p17.png"),
+  },
+] as const;
+
+/**
+ * Smooth 12-lobe scalloped polar curve:
+ * r(θ) = R * (1 - a * cos(12 * (θ + π/2)))
+ * Places soft valleys at 12, 3, 6, 9 o'clock and soft crests at the 4 diagonals.
+ */
+function scallopRadiusAt(thetaRad: number, baseR: number, amp = 0.048): number {
+  return baseR * (1 - amp * Math.cos(12 * (thetaRad + Math.PI / 2)));
+}
+
+function buildScallopPath(
+  cx: number,
+  cy: number,
+  baseR: number,
+  amp = 0.048,
+  steps = 216,
+): string {
+  if (baseR <= 0) return "";
+  const parts: string[] = [];
+  for (let i = 0; i < steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    const r = scallopRadiusAt(theta, baseR, amp);
+    const x = cx + r * Math.cos(theta);
+    const y = cy + r * Math.sin(theta);
+    parts.push(`${i === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`);
+  }
+  parts.push("Z");
+  return parts.join(" ");
+}
+
+/** Luvstor Explore — iOS grouped inset-card palette */
 const T = themedPalette({
-  bg: "#F5F5F7",
+  bg: "#F2F2F7",
   surface: "#FFFFFF",
-  text: "#1C1B1F",
-  secondary: "#49454F",
-  muted: "#79747E",
-  border: "#E7E0EC",
-  primary: "#370372",
+  text: "#000000",
+  secondary: "#8E8E93",
+  muted: "#8E8E93",
+  chevron: "#C7C7CC",
+  border: "#E5E5EA",
+  primary: "#6750A4",
   primarySoft: "#EFE8F8",
   rose: "#FF4B6E",
   roseSoft: "#FFE8EE",
   roseDeep: "#E8355A",
-  online: "#25D366",
-  danger: "#EA0038",
+  online: "#34C759",
+  danger: "#FF3B30",
 });
 
 function prefsSummary(prefs: ExplorePrefs) {
@@ -185,8 +279,9 @@ export default function ExploreScreen() {
   if (inExploreCall) {
     return (
       <View style={styles.root}>
-        <SafeAreaView style={styles.safe} edges={["top"]}>
-          <StatusBar barStyle={statusBarStyle()} backgroundColor={T.bg} />
+        <ExploreWaveBackdrop />
+        <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+          <StatusBar barStyle="light-content" />
           <Header
             onPrefs={() => setPrefsOpen(true)}
             prefsLabel={prefsSummary(prefs)}
@@ -215,34 +310,41 @@ export default function ExploreScreen() {
 
   return (
     <View style={styles.root}>
-      <SafeAreaView style={styles.safe} edges={["top"]}>
-        <StatusBar barStyle={statusBarStyle()} backgroundColor={T.bg} />
+      {status === "idle" ? (
+        <IdleHome
+          onVideo={() => startExplore("video")}
+          onVoice={() => startExplore("voice")}
+        />
+      ) : (
+        <ExploreWaveBackdrop />
+      )}
+      <SafeAreaView
+        style={styles.safe}
+        edges={["top", "left", "right"]}
+        pointerEvents="box-none"
+      >
+        <StatusBar barStyle="light-content" />
         <Header
           onPrefs={() => setPrefsOpen(true)}
           prefsLabel={prefsSummary(prefs)}
         />
 
-        <View style={styles.body}>
-          {status === "idle" ? (
-            <IdleHome
-              onVideo={() => startExplore("video")}
-              onVoice={() => startExplore("voice")}
-            />
-          ) : null}
+        {status !== "idle" ? (
+          <View style={styles.body}>
+            {status === "searching" || status === "cooldown" ? (
+              <SearchingState
+                mode={mode}
+                cooldownSec={status === "cooldown" ? cooldownSec : 0}
+                onSkip={skipWithCooldown}
+                onLeave={leaveQueue}
+              />
+            ) : null}
 
-          {status === "searching" || status === "cooldown" ? (
-            <SearchingState
-              mode={mode}
-              cooldownSec={status === "cooldown" ? cooldownSec : 0}
-              onSkip={skipWithCooldown}
-              onLeave={leaveQueue}
-            />
-          ) : null}
-
-          {status === "matched" && matchedPeer ? (
-            <MatchedState peer={matchedPeer} mode={mode} />
-          ) : null}
-        </View>
+            {status === "matched" && matchedPeer ? (
+              <MatchedState peer={matchedPeer} mode={mode} />
+            ) : null}
+          </View>
+        ) : null}
 
         <ExplorePrefsSheet
           visible={prefsOpen}
@@ -286,15 +388,45 @@ function Header({
       <Text style={styles.headerTitle}>Explore</Text>
       <TouchableOpacity
         onPress={onPrefs}
-        activeOpacity={0.6}
+        activeOpacity={0.65}
         hitSlop={8}
         style={styles.headerIconBtn}
         accessibilityRole="button"
         accessibilityLabel={`Preferences: ${prefsLabel}`}
       >
-        <Ionicons name="options-outline" size={24} color={T.text} />
+        <Ionicons name="options-outline" size={23} color="#F7EEFF" />
         {filtered ? <View style={styles.headerDot} /> : null}
       </TouchableOpacity>
+    </View>
+  );
+}
+
+/** Subtle full-screen concentric 12-lobe plum waves used while searching / on call */
+function ExploreWaveBackdrop() {
+  const { width, height } = useWindowDimensions();
+  const cx = width / 2;
+  const cy = height * 0.46;
+  const baseR = Math.min(width, height) * 0.34;
+  const paths = useMemo(
+    () =>
+      [0.65, 0.82, 1.0, ...OUTER_RING_SCALES].map((s) =>
+        buildScallopPath(cx, cy, baseR * s),
+      ),
+    [cx, cy, baseR],
+  );
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Svg width={width} height={height}>
+        {paths.map((d, i) => (
+          <Path
+            key={`bg-wave-${i}`}
+            d={d}
+            fill="none"
+            stroke={HERO_OUTER_STROKE}
+            strokeWidth={1.15}
+          />
+        ))}
+      </Svg>
     </View>
   );
 }
@@ -306,81 +438,311 @@ function IdleHome({
   onVideo: () => void;
   onVoice: () => void;
 }) {
-  return (
-    <TabPadded style={styles.idle}>
-      <View style={styles.idleTop}>
-        <View style={styles.pairBanner}>
-          <View style={[styles.pairAvatar, styles.pairLeft]}>
-            <Image source={BOY_IMG} style={styles.pairPhoto} contentFit="cover" />
-          </View>
-          <View style={styles.pairAvatar}>
-            <Image source={GIRL_IMG} style={styles.pairPhoto} contentFit="cover" />
-          </View>
-        </View>
-        <Text style={styles.idleTitle}>Meet someone new</Text>
-        <Text style={styles.idleSub}>
-          Start an anonymous video or voice call with a random person.
-        </Text>
-      </View>
+  const { width: winW, height: winH } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const bottomInset = useStableBottomInset();
+  const tabClearance = getTabBarClearance(bottomInset);
+  const { reduceMotion } = useAccessibility();
+  const [selectedMode, setSelectedMode] = useState<"video" | "voice">("video");
+  const [stageLayout, setStageLayout] = useState<{ w: number; h: number }>({
+    w: 0,
+    h: 0,
+  });
 
-      <View>
-        <View style={styles.optionCard}>
-          <OptionRow
-            icon="videocam"
-            title="Video call"
-            subtitle="Face-to-face with someone new"
-            onPress={onVideo}
-          />
-          <View style={styles.optionDivider} />
-          <OptionRow
-            icon="call"
-            title="Voice call"
-            subtitle="Talk without showing your face"
-            onPress={onVoice}
-          />
-        </View>
-        <View style={styles.idleFootRow}>
-          <Ionicons name="lock-closed" size={12} color={T.muted} />
-          <Text style={styles.idleFoot}>Anonymous · Skip anytime</Text>
-        </View>
-      </View>
-    </TabPadded>
+  const floatAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduceMotion) {
+      floatAnim.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatAnim, {
+          toValue: 1,
+          duration: 3200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(floatAnim, {
+          toValue: 0,
+          duration: 3200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [floatAnim, reduceMotion]);
+
+  const stageW = stageLayout.w > 0 ? stageLayout.w : winW;
+  const stageH = stageLayout.h > 0 ? stageLayout.h : winH;
+  const topHeaderClearance = Math.max(insets.top, 12) + 52;
+  const usableH = Math.max(240, stageH - topHeaderClearance - tabClearance);
+  const isTablet = Math.min(winW, winH) >= 600;
+  const isShort = usableH < 350;
+
+  // Responsive hero diameter so the 12-lobe medallion + 8 orbiting avatars stay
+  // centered and unclipped on compact phones, tall phones, tablets, foldables & landscape.
+  const controlsReserve = isShort ? 58 : 82;
+  const maxSpan = Math.min(
+    stageW - insets.left - insets.right - (isTablet ? 56 : 20),
+    usableH - controlsReserve,
+    isTablet ? 470 : 386,
   );
-}
+  const heroSpan = Math.max(220, maxSpan);
+  const medallionR = heroSpan * 0.382;
+  const avatarSize = Math.max(40, Math.round(heroSpan * 0.162));
+  const avatarRingPad = Math.max(3, Math.round(avatarSize * 0.068));
 
-function OptionRow({
-  icon,
-  title,
-  subtitle,
-  onPress,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  title: string;
-  subtitle: string;
-  onPress: () => void;
-}) {
+  // Exact center of the medallion between the transparent top header and bottom controls
+  const cx = stageW / 2;
+  const cy =
+    topHeaderClearance +
+    Math.max(
+      heroSpan / 2 + 4,
+      (usableH - controlsReserve) / 2 + (isShort ? 0 : 4),
+    );
+
+  const svgGeometry = useMemo(() => {
+    const outer = OUTER_RING_SCALES.map((s) =>
+      buildScallopPath(cx, cy, medallionR * s),
+    );
+    const main = buildScallopPath(cx, cy, medallionR);
+    const inner = INNER_RING_SCALES.map((s) =>
+      buildScallopPath(cx, cy, medallionR * s),
+    );
+    return { outer, main, inner };
+  }, [cx, cy, medallionR]);
+
+  const headlineSize =
+    heroSpan < 270 ? 15.5 : heroSpan < 330 ? 18 : isTablet ? 24 : 20.5;
+  const headlineLine = Math.round(headlineSize * 1.24);
+  const ctaHeight = heroSpan < 270 ? 32 : isTablet ? 42 : 36;
+  const ctaFontSize = heroSpan < 270 ? 11.5 : isTablet ? 14 : 12.5;
+
+  const handleStart = () => {
+    if (selectedMode === "video") onVideo();
+    else onVoice();
+  };
+
   return (
-    <Pressable
-      onPress={onPress}
-      android_ripple={{ color: tc("rgba(0,0,0,0.06)", "fg") }}
-      style={({ pressed }) => [
-        styles.optionRow,
-        pressed && Platform.OS === "ios" && { backgroundColor: tc("#F2F2F2", "bg") },
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={`Start ${title.toLowerCase()}`}
+    <View
+      style={styles.heroStage}
+      onLayout={(e) => {
+        const w = Math.round(e.nativeEvent.layout.width);
+        const h = Math.round(e.nativeEvent.layout.height);
+        if (
+          w > 0 &&
+          h > 0 &&
+          (Math.abs(w - stageLayout.w) > 1 || Math.abs(h - stageLayout.h) > 1)
+        ) {
+          setStageLayout({ w, h });
+        }
+      }}
     >
-      <View style={styles.optionIcon}>
-        <Ionicons name={icon} size={22} color="#FFFFFF" />
+      {/* Full-bleed concentric wave lines + central lavender 12-lobe scalloped medallion */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <Svg width={stageW} height={stageH}>
+          {svgGeometry.outer.map((d, idx) => (
+            <Path
+              key={`outer-wave-${idx}`}
+              d={d}
+              fill="none"
+              stroke={HERO_OUTER_STROKE}
+              strokeWidth={1.15}
+            />
+          ))}
+          <Path d={svgGeometry.main} fill={HERO_LAVENDER} />
+          {svgGeometry.inner.map((d, idx) => (
+            <Path
+              key={`inner-wave-${idx}`}
+              d={d}
+              fill="none"
+              stroke={HERO_INNER_STROKE}
+              strokeWidth={1.1}
+            />
+          ))}
+        </Svg>
       </View>
-      <View style={styles.optionCopy}>
-        <Text style={styles.optionTitle}>{title}</Text>
-        <Text style={styles.optionSub}>{subtitle}</Text>
+
+      {/* 8 vibrant colored circular portraits around the medallion perimeter */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        {HERO_AVATARS.map((item, idx) => {
+          const rad = (item.angleDeg * Math.PI) / 180;
+          const orbitR = scallopRadiusAt(rad, medallionR);
+          const ax = cx + orbitR * Math.cos(rad) - avatarSize / 2;
+          const ay = cy + orbitR * Math.sin(rad) - avatarSize / 2;
+          const innerSize = avatarSize - avatarRingPad * 2;
+          const dir = idx % 2 === 0 ? 1 : -1;
+
+          return (
+            <Animated.View
+              key={`hero-av-${idx}`}
+              style={[
+                styles.orbitAvatar,
+                {
+                  left: ax,
+                  top: ay,
+                  width: avatarSize,
+                  height: avatarSize,
+                  borderRadius: avatarSize / 2,
+                  backgroundColor: item.bg,
+                  padding: avatarRingPad,
+                  transform: [
+                    {
+                      translateY: floatAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [-2 * dir, 2 * dir],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            >
+              <View
+                style={{
+                  width: innerSize,
+                  height: innerSize,
+                  borderRadius: innerSize / 2,
+                  overflow: "hidden",
+                  backgroundColor: item.bg,
+                }}
+              >
+                <Image
+                  source={item.source}
+                  style={styles.orbitAvatarImg}
+                  contentFit="cover"
+                />
+              </View>
+            </Animated.View>
+          );
+        })}
       </View>
-      {SHOW_ROW_CHEVRON ? (
-        <Ionicons name="chevron-forward" size={20} color={T.muted} />
-      ) : null}
-    </Pressable>
+
+      {/* Center copy + dark plum capsule CTA button inside the lavender medallion */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.medallionCenterBox,
+          {
+            left: cx - medallionR * 0.72,
+            top: cy - medallionR * 0.56,
+            width: medallionR * 1.44,
+            height: medallionR * 1.12,
+          },
+        ]}
+      >
+        <Text
+          maxFontSizeMultiplier={1.15}
+          style={[
+            styles.medallionHeadline,
+            {
+              fontSize: headlineSize,
+              lineHeight: headlineLine,
+            },
+          ]}
+        >
+          {"Meet someone new,\ntalk live instantly."}
+        </Text>
+
+        <TouchableOpacity
+          activeOpacity={0.86}
+          onPress={handleStart}
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedMode === "video" ? "Start video call" : "Start voice call"
+          }
+          style={[
+            styles.medallionCtaPill,
+            {
+              height: ctaHeight,
+              borderRadius: ctaHeight / 2,
+              paddingHorizontal: isTablet ? 24 : 18,
+              marginTop: isShort ? 10 : 14,
+            },
+          ]}
+        >
+          <Text
+            maxFontSizeMultiplier={1.15}
+            style={[styles.medallionCtaText, { fontSize: ctaFontSize }]}
+          >
+            {selectedMode === "video" ? "Start video call" : "Start voice call"}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Compact Video / Voice mode switcher anchored cleanly above the floating tab bar */}
+      <View
+        style={[
+          styles.bottomModeDock,
+          { bottom: tabClearance + (isShort ? 2 : 8) },
+        ]}
+      >
+        <View style={styles.modeSegment}>
+          <Pressable
+            onPress={() => setSelectedMode("video")}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: selectedMode === "video" }}
+            style={[
+              styles.modePillBtn,
+              selectedMode === "video" && styles.modePillBtnActive,
+            ]}
+          >
+            <Ionicons
+              name="videocam"
+              size={15}
+              color={selectedMode === "video" ? HERO_PLUM : "#F5EAFF"}
+            />
+            <Text
+              maxFontSizeMultiplier={1.2}
+              style={[
+                styles.modePillText,
+                selectedMode === "video" && styles.modePillTextActive,
+              ]}
+            >
+              Video
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setSelectedMode("voice")}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: selectedMode === "voice" }}
+            style={[
+              styles.modePillBtn,
+              selectedMode === "voice" && styles.modePillBtnActive,
+            ]}
+          >
+            <Ionicons
+              name="call"
+              size={14}
+              color={selectedMode === "voice" ? HERO_PLUM : "#F5EAFF"}
+            />
+            <Text
+              maxFontSizeMultiplier={1.2}
+              style={[
+                styles.modePillText,
+                selectedMode === "voice" && styles.modePillTextActive,
+              ]}
+            >
+              Voice
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.idleFootRow}>
+          <Ionicons
+            name="lock-closed"
+            size={11}
+            color="rgba(226, 200, 255, 0.72)"
+          />
+          <Text maxFontSizeMultiplier={1.2} style={styles.idleFoot}>
+            Anonymous · Skip anytime
+          </Text>
+        </View>
+      </View>
+    </View>
   );
 }
 
@@ -397,7 +759,7 @@ function ExplorePrefsSheet({
 }) {
   const { user } = useAuth();
   const { showAlert } = useAppAlert();
-  const tabClearance = useTabBarOverlayInset();
+  const bottomInset = useStableBottomInset();
   const [showMe, setShowMe] = useState<ShowMeValue>(initial.showMe);
   const [verifiedOnly, setVerifiedOnly] = useState(initial.verifiedOnly);
   const [hasExplorePrefs, setHasExplorePrefs] = useState(false);
@@ -488,23 +850,22 @@ function ExplorePrefsSheet({
 
   const locked = !hasExplorePrefs;
 
-  if (!visible) return null;
-
   return (
-    <View style={styles.sheetHost} pointerEvents="box-none">
-      <Pressable
-        style={[styles.sheetDim, { bottom: tabClearance }]}
-        onPress={onClose}
-      />
-      <View style={[styles.sheet, { marginBottom: tabClearance }]}>
+    <SmoothBottomSheet visible={visible} onClose={onClose}>
+      <View
+        style={[
+          styles.sheet,
+          { paddingBottom: Math.max(24, bottomInset + 16) },
+        ]}
+      >
         <View style={styles.sheetHandle} />
         <Text style={styles.sheetTitle}>Preferences</Text>
-        <Text style={styles.sheetSub}>
-          Who you want to meet on Explore
-        </Text>
+        <Text style={styles.sheetSub}>Who you want to meet on Explore</Text>
 
         {/* Explore Plus — ₹99 / month */}
-        <View style={[styles.subCard, hasExplorePrefs && styles.subCardActive]}>
+        <SettingsCard
+          style={[styles.subCard, hasExplorePrefs && styles.subCardActive]}
+        >
           <View style={styles.subCardTop}>
             <View style={{ flex: 1 }}>
               <Text style={styles.subCardTitle}>Explore Plus</Text>
@@ -524,72 +885,71 @@ function ExplorePrefsSheet({
                 style={styles.subBuyBtn}
               >
                 {buying ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={btnFg()} />
                 ) : (
                   <Text style={styles.subBuyBtnText}>Subscribe</Text>
                 )}
               </TouchableOpacity>
             )}
           </View>
-        </View>
+        </SettingsCard>
 
-        <Text style={styles.sheetSection}>
-          Show me{locked ? "  ·  Plus" : ""}
-        </Text>
-        <View style={styles.chipRow}>
-          {SHOW_ME_OPTIONS.filter((opt) => opt.value !== "All").map((opt) => {
-            const on = showMe === opt.value;
-            const disabled = locked;
-            return (
-              <TouchableOpacity
-                key={opt.value}
-                activeOpacity={0.8}
-                disabled={disabled || buying}
-                onPress={() => {
-                  if (disabled || buying) return;
-                  // Tap again to clear back to all genders (no "Everyone" chip)
-                  setShowMe(on ? "All" : opt.value);
-                }}
-                style={[
-                  styles.chip,
-                  on && styles.chipOn,
-                  disabled && styles.chipLocked,
-                ]}
-              >
-                <Text
+        <SettingsSectionHeader title={locked ? "Show me · Plus" : "Show me"} />
+        <SettingsCard style={styles.chipCard}>
+          <View style={styles.chipRow}>
+            {SHOW_ME_OPTIONS.filter((opt) => opt.value !== "All").map((opt) => {
+              const on = showMe === opt.value;
+              const disabled = locked;
+              return (
+                <TouchableOpacity
+                  key={opt.value}
+                  activeOpacity={0.8}
+                  disabled={disabled || buying}
+                  onPress={() => {
+                    if (disabled || buying) return;
+                    // Tap again to clear back to all genders (no "Everyone" chip)
+                    setShowMe(on ? "All" : opt.value);
+                  }}
                   style={[
-                    styles.chipText,
-                    on && styles.chipTextOn,
-                    disabled && styles.chipTextLocked,
+                    styles.chip,
+                    on && styles.chipOn,
+                    disabled && styles.chipLocked,
                   ]}
                 >
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        <View style={[styles.toggleRow, locked && { opacity: 0.55 }]}>
-          <View style={styles.toggleCopy}>
-            <Text style={styles.toggleTitle}>Verified only</Text>
-            <Text style={styles.toggleSub}>
-              {locked
-                ? "Unlock with Explore Plus · ₹99/mo"
-                : "Match with photo-verified profiles"}
-            </Text>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      on && styles.chipTextOn,
+                      disabled && styles.chipTextLocked,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
-          <Switch
-            value={locked ? false : verifiedOnly}
-            disabled={locked || buying || loadingStatus}
-            onValueChange={(v) => {
-              if (locked || buying) return;
-              setVerifiedOnly(v);
-            }}
-            trackColor={{ false: T.border, true: "#5A3A8A" }}
-            thumbColor={!locked && verifiedOnly ? T.primary : "#f4f3f4"}
-          />
-        </View>
+        </SettingsCard>
+
+        <SettingsCard style={styles.toggleCard}>
+          <View style={[styles.toggleRow, locked && { opacity: 0.55 }]}>
+            <Text style={styles.toggleTitle}>Verified only</Text>
+            <SettingsSwitch
+              value={locked ? false : verifiedOnly}
+              disabled={locked || buying || loadingStatus}
+              onValueChange={(v) => {
+                if (locked || buying) return;
+                setVerifiedOnly(v);
+              }}
+              accessibilityLabel="Verified only"
+            />
+          </View>
+        </SettingsCard>
+        <SettingsFootnote style={styles.prefsFootnote}>
+          {locked
+            ? "Unlock with Explore Plus · ₹99/mo."
+            : "Match with photo-verified profiles."}
+        </SettingsFootnote>
 
         <TouchableOpacity
           activeOpacity={0.85}
@@ -599,13 +959,12 @@ function ExplorePrefsSheet({
               verifiedOnly: locked ? false : verifiedOnly,
             })
           }
+          style={styles.saveBtn}
         >
-          <View style={styles.saveBtn}>
-            <Text style={styles.saveBtnText}>Save</Text>
-          </View>
+          <Text style={styles.saveBtnText}>Save</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </SmoothBottomSheet>
   );
 }
 
@@ -638,7 +997,7 @@ function SearchingState({
   return (
     <TabPadded style={styles.searchScreen}>
       <View style={styles.searchNote}>
-        <Ionicons name="lock-closed" size={12} color={T.muted} />
+        <Ionicons name="lock-closed" size={12} color="rgba(226, 200, 255, 0.75)" />
         <Text style={styles.searchNoteText}>
           Anonymous · only your ID is shown
         </Text>
@@ -646,7 +1005,7 @@ function SearchingState({
 
       <View style={styles.searchCenter}>
         <View style={styles.searchAvatar}>
-          <Ionicons name="person" size={68} color="#FFFFFF" />
+          <Ionicons name="person" size={64} color={HERO_PLUM} />
         </View>
         <Text style={styles.searchTitle}>Finding someone</Text>
         <Text style={styles.searchStatus}>
@@ -724,7 +1083,7 @@ function MatchedState({
   return (
     <TabPadded style={styles.callScreen}>
       <View style={styles.searchNote}>
-        <Ionicons name="lock-closed" size={12} color={T.muted} />
+        <Ionicons name="lock-closed" size={12} color="rgba(226, 200, 255, 0.75)" />
         <Text style={styles.searchNoteText}>Name hidden · ID only</Text>
       </View>
       <View style={styles.searchCenter}>
@@ -763,7 +1122,7 @@ function LiveCallState({
   return (
     <TabPadded style={styles.callScreen}>
       <View style={styles.searchNote}>
-        <Ionicons name="lock-closed" size={12} color={T.muted} />
+        <Ionicons name="lock-closed" size={12} color="rgba(226, 200, 255, 0.75)" />
         <Text style={styles.searchNoteText}>Name hidden · ID only</Text>
       </View>
       <View style={styles.searchCenter}>
@@ -799,11 +1158,11 @@ const styles = themedStyles(() =>
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: T.primary,
+    backgroundColor: HERO_LAVENDER,
   },
   optionCard: {
     backgroundColor: T.surface,
-    borderRadius: 16,
+    borderRadius: 24,
     overflow: "hidden",
   },
   optionRow: {
@@ -811,13 +1170,13 @@ const styles = themedStyles(() =>
     alignItems: "center",
     gap: 14,
     paddingVertical: 14,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
   },
   optionIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: T.primary,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: tc("#6750A4", "bg"),
     alignItems: "center",
     justifyContent: "center",
   },
@@ -825,8 +1184,8 @@ const styles = themedStyles(() =>
     flex: 1,
   },
   optionTitle: {
-    fontSize: 16,
-    fontWeight: "600",
+    fontSize: 16.5,
+    fontWeight: "500",
     color: T.text,
   },
   optionSub: {
@@ -837,7 +1196,7 @@ const styles = themedStyles(() =>
   optionDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: T.border,
-    marginLeft: 76,
+    marginLeft: 74,
   },
   callScreen: {
     flex: 1,
@@ -857,7 +1216,7 @@ const styles = themedStyles(() =>
   },
   root: {
     flex: 1,
-    backgroundColor: T.bg,
+    backgroundColor: HERO_PLUM,
   },
   safe: {
     flex: 1,
@@ -870,98 +1229,123 @@ const styles = themedStyles(() =>
     paddingLeft: 16,
     paddingRight: 8,
     paddingTop: 4,
-    paddingBottom: 8,
+    paddingBottom: 6,
+    backgroundColor: "transparent",
+    zIndex: 10,
   },
   headerTitle: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "700",
-    color: T.text,
-    letterSpacing: -0.3,
+    color: "#F8F0FF",
+    letterSpacing: -0.4,
   },
   body: {
     flex: 1,
   },
-  idle: {
-    flex: 1,
-    paddingHorizontal: 16,
-    justifyContent: "space-between",
+  heroStage: {
+    ...StyleSheet.absoluteFill,
+    overflow: "hidden",
   },
-  idleTop: {
-    flex: 1,
+  orbitAvatar: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#14000E",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.34,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  orbitAvatarImg: {
+    width: "100%",
+    height: "100%",
+  },
+  medallionCenterBox: {
+    position: "absolute",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 8,
   },
-  pairBanner: {
+  medallionHeadline: {
+    color: HERO_PLUM,
+    fontWeight: "800",
+    textAlign: "center",
+    letterSpacing: -0.5,
+  },
+  medallionCtaPill: {
+    backgroundColor: HERO_PLUM,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#1E0116",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.24,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  medallionCtaText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+    letterSpacing: -0.1,
+  },
+  bottomModeDock: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    zIndex: 8,
+  },
+  modeSegment: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(226, 200, 255, 0.14)",
+    borderRadius: 999,
+    padding: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(226, 200, 255, 0.24)",
+    gap: 4,
+  },
+  modePillBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 18,
+    borderRadius: 17,
   },
-  pairAvatar: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    overflow: "hidden",
-    borderWidth: 3,
-    borderColor: T.bg,
-    backgroundColor: "#CFD8DC",
+  modePillBtnActive: {
+    backgroundColor: HERO_LAVENDER,
   },
-  pairLeft: {
-    marginRight: -24,
-    zIndex: 1,
-  },
-  pairPhoto: {
-    width: "100%",
-    height: "100%",
-  },
-  idleTitle: {
-    marginTop: 22,
-    fontSize: 22,
+  modePillText: {
+    fontSize: 13.5,
     fontWeight: "600",
-    color: T.text,
-    textAlign: "center",
+    color: "#F5EAFF",
   },
-  idleSub: {
-    marginTop: 6,
-    fontSize: 14,
-    lineHeight: 20,
-    color: T.muted,
-    textAlign: "center",
-    maxWidth: 300,
+  modePillTextActive: {
+    color: HERO_PLUM,
+    fontWeight: "700",
   },
   idleFootRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingTop: 12,
-    paddingBottom: 4,
+    gap: 5,
+    paddingTop: 8,
   },
   idleFoot: {
-    fontSize: 12,
-    color: T.muted,
+    fontSize: 11.5,
+    color: "rgba(226, 200, 255, 0.72)",
   },
-  /* Prefs sheet — in-tree so footer tabs stay visible */
-  sheetHost: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 2000,
-    elevation: 2000,
-    justifyContent: "flex-end",
-  },
-  sheetDim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: "rgba(26, 10, 46, 0.45)",
-  },
+  /* Prefs sheet — smooth in-tree sheet so footer tabs stay visible */
   sheet: {
-    backgroundColor: T.surface,
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    backgroundColor: SETTINGS_UI.bg,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: Platform.OS === "ios" ? 16 : 12,
+    paddingBottom: Platform.OS === "ios" ? 18 : 14,
     zIndex: 1,
     elevation: 8,
   },
@@ -970,32 +1354,29 @@ const styles = themedStyles(() =>
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "rgba(0,0,0,0.12)",
+    backgroundColor: SETTINGS_UI.chevron,
     marginBottom: 14,
   },
   sheetTitle: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: "700",
-    color: T.text,
+    color: SETTINGS_UI.text,
+    textAlign: "center",
     letterSpacing: -0.3,
   },
   sheetSub: {
     marginTop: 4,
     marginBottom: 16,
-    fontSize: 14,
-    color: T.secondary,
+    fontSize: 14.5,
+    color: SETTINGS_UI.secondary,
+    textAlign: "center",
   },
   subCard: {
-    backgroundColor: T.primarySoft,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: T.border,
+    padding: 16,
   },
   subCardActive: {
-    borderColor: T.primary,
-    backgroundColor: T.primarySoft,
+    borderWidth: 1.5,
+    borderColor: tc("#6750A4", "line"),
   },
   subCardTop: {
     flexDirection: "row",
@@ -1003,113 +1384,113 @@ const styles = themedStyles(() =>
     gap: 12,
   },
   subCardTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: T.text,
+    fontSize: 17.5,
+    fontWeight: "600",
+    color: SETTINGS_UI.text,
   },
   subCardPrice: {
     marginTop: 2,
-    fontSize: 14,
-    fontWeight: "600",
-    color: T.text,
+    fontSize: 15,
+    fontWeight: "500",
+    color: SETTINGS_UI.secondary,
   },
   subBuyBtn: {
-    backgroundColor: T.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
+    backgroundColor: btnBg(),
+    paddingHorizontal: 16,
+    minHeight: 38,
+    justifyContent: "center",
+    borderRadius: 19,
     minWidth: 96,
     alignItems: "center",
   },
   subBuyBtnText: {
-    color: "#fff",
-    fontSize: 14,
+    color: btnFg(),
+    fontSize: 14.5,
     fontWeight: "700",
   },
   subActivePill: {
-    backgroundColor: T.primary,
-    paddingHorizontal: 10,
+    backgroundColor: SETTINGS_UI.primarySoft,
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 12,
+    borderRadius: 14,
   },
   subActivePillText: {
-    color: "#fff",
-    fontSize: 12,
+    color: SETTINGS_UI.primary,
+    fontSize: 12.5,
     fontWeight: "700",
   },
-  sheetSection: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: T.muted,
-    marginBottom: 10,
+  chipCard: {
+    padding: 12,
   },
   chipRow: {
     flexDirection: "row",
     alignItems: "stretch",
     gap: 8,
-    marginBottom: 22,
     width: "100%",
   },
   chip: {
     flex: 1,
     minWidth: 0,
-    paddingVertical: 12,
+    minHeight: 42,
+    paddingVertical: 10,
     paddingHorizontal: 8,
-    borderRadius: 20,
-    backgroundColor: T.primarySoft,
+    borderRadius: 16,
+    backgroundColor: SETTINGS_UI.bg,
     alignItems: "center",
     justifyContent: "center",
   },
   chipOn: {
-    backgroundColor: T.primary,
+    backgroundColor: btnBg(),
   },
   chipLocked: {
-    opacity: 0.55,
+    opacity: 0.5,
   },
   chipText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "600",
-    color: T.text,
+    color: SETTINGS_UI.text,
     textAlign: "center",
   },
   chipTextOn: {
-    color: "#fff",
+    color: btnFg(),
   },
   chipTextLocked: {
-    color: T.muted,
+    color: SETTINGS_UI.secondary,
+  },
+  toggleCard: {
+    marginTop: 14,
   },
   toggleRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 16,
-    paddingVertical: 8,
-    marginBottom: 24,
-  },
-  toggleCopy: {
-    flex: 1,
+    minHeight: 54,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
   },
   toggleTitle: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: T.text,
+    fontSize: 17.5,
+    fontWeight: "400",
+    color: SETTINGS_UI.text,
   },
-  toggleSub: {
-    marginTop: 3,
-    fontSize: 13,
-    color: T.muted,
+  prefsFootnote: {
+    marginBottom: 4,
   },
   saveBtn: {
+    marginHorizontal: 16,
+    marginTop: 14,
+    minHeight: 52,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 15,
-    borderRadius: 14,
-    backgroundColor: T.primary,
+    paddingVertical: 14,
+    borderRadius: 24,
+    backgroundColor: btnBg(),
   },
   saveBtnText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
+    color: btnFg(),
+    fontSize: 17,
+    fontWeight: "700",
   },
   searchScreen: {
     flex: 1,
@@ -1124,7 +1505,7 @@ const styles = themedStyles(() =>
   },
   searchNoteText: {
     fontSize: 12,
-    color: T.muted,
+    color: "rgba(226, 200, 255, 0.78)",
   },
   searchCenter: {
     flex: 1,
@@ -1133,25 +1514,27 @@ const styles = themedStyles(() =>
     paddingBottom: 40,
   },
   searchAvatar: {
-    width: 128,
-    height: 128,
-    borderRadius: 64,
-    backgroundColor: "#CFD8DC",
+    width: 124,
+    height: 124,
+    borderRadius: 62,
+    backgroundColor: HERO_LAVENDER,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
+    borderWidth: 3,
+    borderColor: "rgba(226, 200, 255, 0.35)",
   },
   searchTitle: {
     marginTop: 22,
-    fontSize: 24,
-    fontWeight: "600",
-    color: T.text,
+    fontSize: 25,
+    fontWeight: "700",
+    color: "#F8F0FF",
     textAlign: "center",
   },
   searchStatus: {
     marginTop: 6,
-    fontSize: 15,
-    color: T.secondary,
+    fontSize: 16,
+    color: "rgba(226, 200, 255, 0.8)",
     textAlign: "center",
     fontVariant: ["tabular-nums"],
   },
@@ -1169,23 +1552,19 @@ const styles = themedStyles(() =>
     width: 62,
     height: 62,
     borderRadius: 31,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: HERO_LAVENDER,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(0,0,0,0.12)",
   },
   searchActionPrimary: {
-    backgroundColor: T.primary,
-    borderColor: T.primary,
+    backgroundColor: "#8E44EC",
   },
   searchActionDanger: {
     backgroundColor: "#EA0038",
-    borderColor: "#EA0038",
   },
   searchActionLabel: {
     fontSize: 13,
-    color: T.secondary,
+    color: "rgba(226, 200, 255, 0.85)",
   },
 }),
 );

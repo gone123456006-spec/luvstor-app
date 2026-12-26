@@ -140,7 +140,7 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test('welcome 50 tokens once on first profile complete', async (t) => {
+test('welcome 10 tokens once on first profile complete', async (t) => {
   if (!available) return t.skip('no MongoDB');
 
   const user = await User.create({
@@ -160,8 +160,8 @@ test('welcome 50 tokens once on first profile complete', async (t) => {
   };
 
   const first = await completeProfileAndGrantWelcome(user._id, completeFields);
-  assert.equal(first.welcomeTokensGranted, 50);
-  assert.equal(first.tokenBalance, 50);
+  assert.equal(first.welcomeTokensGranted, 10);
+  assert.equal(first.tokenBalance, 10);
   assert.ok(first.welcomeTokensGrantedAt);
 
   // Already complete — no second grant
@@ -169,7 +169,7 @@ test('welcome 50 tokens once on first profile complete', async (t) => {
     bio: 'Updated bio again',
   });
   assert.equal(second.welcomeTokensGranted, 0);
-  assert.equal(second.tokenBalance, 50);
+  assert.equal(second.tokenBalance, 10);
 });
 
 test('photo verification 30 tokens once on approve', async (t) => {
@@ -184,7 +184,7 @@ test('photo verification 30 tokens once on approve', async (t) => {
     bio: 'Bio text here',
     interests: ['Art'],
     relationshipGoal: 'Friends',
-    tokenBalance: 50,
+    tokenBalance: 10,
     welcomeTokensGrantedAt: new Date(),
     photoVerification: {
       status: 'pending',
@@ -196,7 +196,7 @@ test('photo verification 30 tokens once on approve', async (t) => {
   const first = await approvePhotoAndGrant(user._id);
   assert.equal(first.status, 'approved');
   assert.equal(first.verificationTokensGranted, 30);
-  assert.equal(first.tokenBalance, 80);
+  assert.equal(first.tokenBalance, 40);
 
   // Re-run grant guard with already-set timestamp
   const again = await User.findOneAndUpdate(
@@ -216,11 +216,11 @@ test('photo verification 30 tokens once on approve', async (t) => {
   assert.equal(again, null);
 
   const final = await User.findById(user._id).select('tokenBalance').lean();
-  assert.equal(final.tokenBalance, 80);
+  assert.equal(final.tokenBalance, 40);
 });
 
-test('constants are 50 and 30', async (t) => {
+test('constants are 10 and 30', async (t) => {
   if (!available) return t.skip('no MongoDB');
-  assert.equal(WELCOME_PROFILE_TOKENS, 50);
+  assert.equal(WELCOME_PROFILE_TOKENS, 10);
   assert.equal(PHOTO_VERIFICATION_TOKENS, 30);
 });

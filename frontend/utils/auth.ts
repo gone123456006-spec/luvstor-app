@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
     clearLegacyGlobalStorage,
     migrateAllGlobalsForAccount,
+    purgeAccountChatDiskCaches,
 } from './accountStorage';
 import {
     apiLogout,
@@ -69,9 +70,7 @@ export function isLocalProfileComplete(profile: StoredProfile | null | undefined
   if (!profile) return false;
   const name = String(profile.name || '').trim();
   const gender = String(profile.gender || '').trim();
-  const photo = String(
-    profile.photo || (Array.isArray(profile.photos) && profile.photos[0]) || '',
-  ).trim();
+  const photo = String(profile.photo || '').trim();
   const age = Number(profile.age);
   const ageOk = Number.isFinite(age) && age >= 18;
   const bio = String(profile.bio || '').trim();
@@ -128,9 +127,12 @@ export async function getCurrentAuthUser(): Promise<AuthUser | null> {
   try {
     const raw = await AsyncStorage.getItem(AUTH_USER_KEY);
     if (!raw) return null;
-    const user = JSON.parse(raw) as AuthUser;
+    const user = JSON.parse(raw) as AuthUser & { _id?: string };
     if (!user?.email) return null;
     user.email = normalizeEmail(user.email);
+    const normalizedId = String(user.id || user._id || '').trim();
+    if (!normalizedId) return null;
+    user.id = normalizedId;
 
     const token = await getAuthToken();
     if (!token) {
@@ -315,6 +317,21 @@ export async function hydrateAccountFromServer(
   };
 }
 
+async function clearAllInMemoryUserCaches(): Promise<void> {
+  try {
+    const { clearAllThreadMemoryCache } = await import('./threadCache');
+    clearAllThreadMemoryCache();
+    const { clearChatListCache } = await import('./chatListCache');
+    clearChatListCache();
+    const { clearPeerProfileMemory } = await import('./peerProfile');
+    clearPeerProfileMemory();
+    const { clearProfileCache } = await import('./profileCache');
+    clearProfileCache();
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * Before saving a new session: clear shared global cache so prior account data
  * cannot leak. Per-account archives (user_profile:email, etc.) are kept.
@@ -324,6 +341,7 @@ export async function prepareAccountSwitch(newEmail: string): Promise<string | n
   const prevEmail = previous?.email ? normalizeEmail(previous.email) : null;
   const nextEmail = normalizeEmail(newEmail);
 
+  await clearAllInMemoryUserCaches();
   await clearLegacyGlobalStorage();
 
   if (prevEmail && prevEmail !== nextEmail) {
@@ -447,6 +465,16 @@ export async function routeAfterSignIn(
 
 /** Logout: notify server (clears device lock) + clear all local session data */
 export async function logout(): Promise<void> {
+  let currentEmail: string | null = null;
+  try {
+    const rawUser = await AsyncStorage.getItem(AUTH_USER_KEY);
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser) as Partial<AuthUser>;
+      currentEmail = parsed?.email ? normalizeEmail(parsed.email) : null;
+    }
+  } catch {
+    /* ignore */
+  }
   try {
     const token = await readAuthToken();
     if (token) {
@@ -464,16 +492,7 @@ export async function logout(): Promise<void> {
       }
     }
   } finally {
-    try {
-      const { clearChatListCache } = await import('./chatListCache');
-      clearChatListCache();
-      const { clearPeerProfileMemory } = await import('./peerProfile');
-      clearPeerProfileMemory();
-      const { clearProfileCache } = await import('./profileCache');
-      clearProfileCache();
-    } catch {
-      /* ignore */
-    }
+    await clearAllInMemoryUserCaches();
     try {
       const { signOutGoogle } = await import('../hooks/useGoogleAuth');
       await signOutGoogle();
@@ -482,6 +501,7 @@ export async function logout(): Promise<void> {
     }
     await clearAuthToken();
     await AsyncStorage.multiRemove([AUTH_USER_KEY, ACTIVE_ACCOUNT_EMAIL_KEY]);
+    await purgeAccountChatDiskCaches(currentEmail);
     await clearLegacyGlobalStorage();
   }
 }

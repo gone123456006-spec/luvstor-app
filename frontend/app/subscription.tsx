@@ -46,12 +46,12 @@ import {
 import { NAV_ICON } from "../utils/platformIcons";
 
 const PAGE = {
-  bg: "#000000",
-  surface: "#1C1C1E",
-  surfaceAlt: "#2C2C2E",
-  text: "#FFFFFF",
-  secondary: "#8E8E93",
-  border: "#3A3A3C",
+  bg: "#0F0F0F",
+  surface: "#212121",
+  surfaceAlt: "#272727",
+  text: "#F1F1F1",
+  secondary: "#AAAAAA",
+  border: "#303030",
 };
 
 const WA = {

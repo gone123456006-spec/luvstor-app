@@ -14,6 +14,8 @@ const LEGACY_GLOBAL_KEYS = [
   TEMP_USER_ID_KEY,
   'profile_setup_complete',
   'active_account_email',
+  'recent_searches_home_v2',
+  'recent_searches_chat_v2',
 ];
 
 export function scopedKey(baseKey: string, email: string): string {
@@ -77,6 +79,37 @@ export async function clearLegacyGlobalStorage(): Promise<void> {
     await AsyncStorage.removeItem(key);
   }
   await purgeLegacyChatHistoryKeys();
+}
+
+/**
+ * Remove persisted chat list, thread histories, and recent searches for the
+ * logging-out account (plus legacy unscoped recent search keys) so no old
+ * messages or contacts stay on disk on a shared device.
+ */
+export async function purgeAccountChatDiskCaches(
+  email?: string | null,
+): Promise<void> {
+  try {
+    const normalized = email ? normalizeEmail(email) : '';
+    const keys = await AsyncStorage.getAllKeys();
+    const toRemove = keys.filter((k) => {
+      if (k === 'recent_searches_chat_v2' || k === 'recent_searches_home_v2') {
+        return true;
+      }
+      if (!normalized) return false;
+      return (
+        k === `chat_list_cache:${normalized}` ||
+        k.startsWith(`${CHAT_HISTORY_PREFIX}:${normalized}:`) ||
+        k === `recent_searches_chat_v2:${normalized}` ||
+        k === `recent_searches_home_v2:${normalized}`
+      );
+    });
+    if (toRemove.length) {
+      await AsyncStorage.multiRemove(toRemove);
+    }
+  } catch {
+    /* best-effort cleanup */
+  }
 }
 
 export async function migrateAllGlobalsForAccount(email: string): Promise<void> {

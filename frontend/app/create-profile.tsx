@@ -37,6 +37,7 @@ import {
     userToLocalProfile,
 } from "../utils/auth";
 import { useAuth } from "../contexts/AuthContext";
+import FooterTransparentFade from "../components/FooterTransparentFade";
 import { needsLocationSetup } from "../utils/locationSetup";
 import {
     followGenderChange,
@@ -771,7 +772,10 @@ export default function CreateProfileScreen() {
         >
           <ScrollView
             style={{ flex: 1 }}
-            contentContainerStyle={s.scroll}
+            contentContainerStyle={[
+              s.scroll,
+              { paddingBottom: 92 + Math.max(insets.bottom, 12) },
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
@@ -785,10 +789,15 @@ export default function CreateProfileScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
 
-        <SafeAreaView
-          edges={["bottom"]}
+        <View
+          pointerEvents="box-none"
           style={[s.bottomBar, { paddingBottom: Math.max(insets.bottom, 12) }]}
         >
+          <FooterTransparentFade
+            lightRgb="255, 255, 255"
+            darkRgb="33, 33, 33"
+            topExtend={22}
+          />
           <TouchableOpacity
             onPress={step === STEPS.length - 1 ? handleComplete : handleNext}
             disabled={!canNext() || saving}
@@ -808,7 +817,7 @@ export default function CreateProfileScreen() {
               </Text>
             )}
           </TouchableOpacity>
-        </SafeAreaView>
+        </View>
       </View>
     </TouchableWithoutFeedback>
   );
@@ -1052,9 +1061,11 @@ const s = themedStyles(() =>
   },
 
   bottomBar: {
-    backgroundColor: C.white,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: C.border,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "transparent",
     paddingHorizontal: 16,
     paddingTop: 12,
   },

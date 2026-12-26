@@ -4,7 +4,9 @@ import React from "react";
 import {
     ActivityIndicator,
     AppState,
+    BackHandler,
     FlatList,
+    Keyboard,
     Platform,
     RefreshControl,
     ScrollView,
@@ -16,8 +18,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppAlert } from "../../components/AppAlert";
+import { useResponsive } from "../../hooks/useResponsive";
 import { ListRowSkeleton } from "../../components/ScreenSkeleton";
-import SearchModeOverlay from "../../components/SearchModeOverlay";
+import MoodMascot from "../../components/MoodMascot";
+import SearchModeOverlay, {
+  type SearchBarRect,
+} from "../../components/SearchModeOverlay";
+import DiscoverPremiumModal from "../../components/DiscoverPremiumModal";
 import UserProfileModal from "../../components/UserProfileModal";
 import WhatsAppAvatar, {
     getDisplayName,
@@ -71,6 +78,7 @@ import {
     NearbyUser,
     uploadMyLocation,
 } from "../../utils/nearby";
+import { scopedKey } from "../../utils/accountStorage";
 import {
     addRecentSearch,
     clearRecentSearches,
@@ -85,7 +93,7 @@ import {
     warmThreadsFromDisk,
 } from "../../utils/threadCache";
 import { formatChatListTime } from "../../utils/timeFormat";
-import { tc, themedPalette, themedStyles } from "../../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../../utils/theme";
 
 /** Discover-matched theme — deep purple + black */
 const C = themedPalette({
@@ -159,6 +167,8 @@ function mapNearbyToOnlineRows(
         iLiked: !!person.iLiked,
         theyLiked: !!person.theyLiked,
         requestType: person.theyLiked ? "incoming_like" : undefined,
+        discoverPremiumLocked:
+          !person.areFriends && !!person.discoverPremiumLocked,
       };
     });
 }
@@ -273,13 +283,20 @@ type FilterKey = ChatFilterKey;
 function apiConversationToItem(c: any, myId: string): ConversationItem | null {
   const msg = c.lastMessage;
   if (!msg) return null;
+  if (
+    myId &&
+    String(msg.senderId) !== myId &&
+    String(msg.receiverId) !== myId
+  ) {
+    return null;
+  }
   const other = c.otherUser || {};
   // Conversation participant = other party on the last message
   const otherId =
     String(msg.senderId) === myId
       ? String(msg.receiverId)
       : String(msg.senderId);
-  if (!otherId) return null;
+  if (!otherId || (myId && otherId === myId)) return null;
   // Only use otherUser fields when they belong to this participant
   const profileId = String(other.id || other._id || "");
   const safeOther =
@@ -353,11 +370,160 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
   };
 }
 
+type ChatRowItemProps = {
+  item: ConversationItem;
+  activeFilter: FilterKey;
+  updating: boolean;
+  onPress: (item: ConversationItem) => void;
+  onPressIn: (otherId: string) => void;
+  onLongPress: (item: ConversationItem) => void;
+  onAvatarPress: (item: ConversationItem) => void;
+  onDecline: (item: ConversationItem) => void;
+  onAccept: (item: ConversationItem) => void;
+};
+
+const ChatRowItem = React.memo(function ChatRowItem({
+  item,
+  activeFilter,
+  updating,
+  onPress,
+  onPressIn,
+  onLongPress,
+  onAvatarPress,
+  onDecline,
+  onAccept,
+}: ChatRowItemProps) {
+  const badge =
+    item.unread && item.unread > 0 ? (
+      <View style={styles.badge}>
+        <Text style={styles.badgeText}>
+          {item.unread > 99 ? "99+" : item.unread}
+        </Text>
+      </View>
+    ) : null;
+
+  const requestActions = (
+    <View style={styles.requestActions}>
+      <TouchableOpacity
+        style={styles.declineButton}
+        onPress={() => onDecline(item)}
+        disabled={updating}
+        activeOpacity={0.7}
+      >
+        <Ionicons name="close" size={16} color={C.muted} />
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.likeBackButton}
+        onPress={() => onAccept(item)}
+        disabled={updating}
+        activeOpacity={0.75}
+      >
+        {updating ? (
+          <ActivityIndicator size="small" color={C.purple} />
+        ) : (
+          <>
+            <Ionicons name="heart-outline" size={14} color={C.purple} />
+            <Text style={styles.likeBackText}>
+              {item.requestType === "mutual_match" ? "Accept" : "Like back"}
+            </Text>
+          </>
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+
+  const trailing =
+    activeFilter === "Request" ? (
+      requestActions
+    ) : activeFilter === "Archive" ? (
+      <View style={styles.trailingMeta}>
+        {badge || <Ionicons name="archive-outline" size={16} color={C.muted} />}
+      </View>
+    ) : (
+      badge
+    );
+
+  return (
+    <TouchableOpacity
+      style={styles.chatItem}
+      activeOpacity={0.55}
+      onPressIn={() => onPressIn(item.otherId)}
+      onPress={() => onPress(item)}
+      onLongPress={() => onLongPress(item)}
+      delayLongPress={320}
+    >
+      <TouchableOpacity
+        style={styles.avatarWrap}
+        activeOpacity={0.85}
+        onPress={() => onAvatarPress(item)}
+      >
+        <WhatsAppAvatar
+          photo={item.photo}
+          name={item.name}
+          gender={item.gender}
+          size={52}
+          recyclingKey={item.otherId}
+          online={
+            !!item.isOnline &&
+            !item.privacyHidden &&
+            !item.theyBlocked &&
+            !item.iBlocked
+          }
+          privacyHidden={!!item.privacyHidden || !!item.theyBlocked}
+        />
+      </TouchableOpacity>
+
+      <View style={styles.chatInfo}>
+        <View style={styles.chatRow}>
+          <View style={styles.nameRow}>
+            <Text style={styles.chatName} numberOfLines={1}>
+              {getDisplayName(item.name)}
+            </Text>
+            {item.category === "request" && activeFilter !== "Request" && (
+              <View style={styles.requestTag}>
+                <Text style={styles.requestTagText}>Request</Text>
+              </View>
+            )}
+          </View>
+          {activeFilter !== "Request" ? (
+            <Text
+              style={[
+                styles.chatTime,
+                item.unread > 0 && styles.chatTimeUnread,
+              ]}
+            >
+              {formatChatListTime(item.lastMessageAt)}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.chatRow}>
+          <Text
+            style={[
+              styles.lastMessage,
+              item.unread > 0 && styles.lastMessageUnread,
+            ]}
+            numberOfLines={1}
+          >
+            {item.lastMessage}
+          </Text>
+          {activeFilter !== "Request" ? trailing : null}
+        </View>
+      </View>
+
+      {activeFilter === "Request" ? (
+        <View style={styles.requestActionsCenter}>{requestActions}</View>
+      ) : null}
+    </TouchableOpacity>
+  );
+});
+
 export default function ChatScreen() {
   const router = useRouter();
+  const { isTablet, tabBarClearance } = useResponsive();
   const { showAlert } = useAppAlert();
   const { sessionVersion, user } = useAuth();
   const {
+    unreadCount: globalUnreadCount,
     chatListTick,
     chatPreviewTick,
     lastChatListPreview,
@@ -366,7 +532,9 @@ export default function ChatScreen() {
     conversationDeletedTick,
     lastConversationDeleted,
     refreshUnread,
+    subscribeChatPreview,
     subscribePresence,
+    syncUnreadFromChats,
     profileTick,
     lastProfileUpdate,
   } = useSocket();
@@ -396,31 +564,117 @@ export default function ChatScreen() {
   activeFilterRef.current = activeFilter;
   const [searchQuery, setSearchQuery] = React.useState("");
   const [searchMode, setSearchMode] = React.useState(false);
+  const [searchInstantClose, setSearchInstantClose] = React.useState(false);
   /** Own bar stays hidden until the overlay pill has flown back into it */
   const [searchBarHidden, setSearchBarHidden] = React.useState(false);
-  const [searchBarY, setSearchBarY] = React.useState(0);
+  const [chatPremiumGateUser, setChatPremiumGateUser] =
+    React.useState<NearbyUser | null>(null);
+  const [chatSearchPremiumGateUser, setChatSearchPremiumGateUser] =
+    React.useState<NearbyUser | null>(null);
+  const [chatPremiumUnlocked, setChatPremiumUnlocked] = React.useState(false);
+  const [searchBarRect, setSearchBarRect] =
+    React.useState<SearchBarRect | null>(null);
   const [recentSearches, setRecentSearches] = React.useState<
     RecentSearchPerson[]
   >([]);
   const searchInputRef = React.useRef<TextInput>(null);
-  const searchBarRef = React.useRef<View>(null);
+  const searchBarRef = React.useRef<any>(null);
 
-  const rememberPerson = React.useCallback(
-    async (person: RecentSearchPerson) => {
-      const next = await addRecentSearch(RECENT_SEARCH_CHAT, person);
-      setRecentSearches(next);
+  const measureSearchBar = React.useCallback(
+    (after?: (rect: SearchBarRect | null) => void) => {
+      const node = searchBarRef.current as any;
+      if (!node?.measureInWindow) {
+        after?.(null);
+        return;
+      }
+      node.measureInWindow(
+        (x: number, y: number, width: number, height: number) => {
+          if (typeof y === "number" && y > 0 && width > 0) {
+            const rect = { x, y, width, height };
+            setSearchBarRect((prev) =>
+              prev &&
+              Math.abs(prev.x - x) < 0.5 &&
+              Math.abs(prev.y - y) < 0.5 &&
+              Math.abs(prev.width - width) < 0.5 &&
+              Math.abs(prev.height - height) < 0.5
+                ? prev
+                : rect,
+            );
+            after?.(rect);
+          } else {
+            after?.(null);
+          }
+        },
+      );
     },
     [],
   );
 
+  const recentSearchKey = user?.email
+    ? scopedKey(RECENT_SEARCH_CHAT, user.email)
+    : null;
+
+  const rememberPerson = React.useCallback(
+    async (person: RecentSearchPerson) => {
+      if (!recentSearchKey) return;
+      const next = await addRecentSearch(recentSearchKey, person);
+      setRecentSearches(next);
+    },
+    [recentSearchKey],
+  );
+
   React.useEffect(() => {
-    void getRecentSearches(RECENT_SEARCH_CHAT).then(setRecentSearches);
-  }, []);
+    if (!recentSearchKey) {
+      setRecentSearches([]);
+      return;
+    }
+    let cancelled = false;
+    setRecentSearches([]);
+    void getRecentSearches(recentSearchKey).then((rows) => {
+      if (!cancelled) setRecentSearches(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [recentSearchKey]);
 
   const closeSearchMode = React.useCallback(() => {
+    setChatSearchPremiumGateUser(null);
+    setSearchInstantClose(false);
     setSearchMode(false);
-    setSearchQuery("");
+    Keyboard.dismiss();
   }, []);
+
+  const closeSearchImmediate = React.useCallback(() => {
+    setChatSearchPremiumGateUser(null);
+    setSearchInstantClose(true);
+    setSearchMode(false);
+    setSearchBarHidden(false);
+    Keyboard.dismiss();
+  }, []);
+
+  const unlockChatDiscoverPremium = React.useCallback(() => {
+    setChatPremiumUnlocked(true);
+    setOnlineRows((prev) =>
+      prev.map((r) =>
+        r.discoverPremiumLocked ? { ...r, discoverPremiumLocked: false } : r,
+      ),
+    );
+    setProfileUser((prev) =>
+      prev ? { ...prev, discoverPremiumLocked: false } : prev,
+    );
+    setChatSearchPremiumGateUser(null);
+    setChatPremiumGateUser(null);
+  }, []);
+
+  React.useEffect(() => {
+    if (!searchMode) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeSearchMode();
+      return true;
+    });
+    return () => sub.remove();
+  }, [searchMode, closeSearchMode]);
 
   const hasLoadedOnce = React.useRef(cached.loaded);
   const lastLoadTime = React.useRef(cached.at);
@@ -576,9 +830,30 @@ export default function ChatScreen() {
   }, [user?.email]);
   React.useEffect(() => {
     let cancelled = false;
+    locallyRemovedIdsRef.current.clear();
+    locallyArchivedIdsRef.current.clear();
+    pendingDeletedRef.current.clear();
     (async () => {
       const email = user?.email;
-      if (!email) return;
+      if (!email) {
+        if (cancelled) return;
+        listSnapshotRef.current = {
+          conversations: [],
+          friendRows: [],
+          requestRows: [],
+          onlineRows: [],
+          archiveRows: [],
+        };
+        setConversations([]);
+        setFriendRows([]);
+        setRequestRows([]);
+        setOnlineRows([]);
+        setArchiveRows([]);
+        hasLoadedOnce.current = false;
+        lastLoadTime.current = 0;
+        setLoading(true);
+        return;
+      }
       const hydrated = await hydrateChatListCache(email, sessionVersion);
       if (cancelled) return;
       if (hydrated.loaded) {
@@ -623,6 +898,23 @@ export default function ChatScreen() {
           onlineRows: [],
           archiveRows: fix(hydrated.archiveRows || []),
         };
+      } else {
+        listSnapshotRef.current = {
+          conversations: [],
+          friendRows: [],
+          requestRows: [],
+          onlineRows: [],
+          archiveRows: [],
+        };
+        setConversations([]);
+        setFriendRows([]);
+        setRequestRows([]);
+        setOnlineRows([]);
+        setArchiveRows([]);
+        setActiveFilter("All");
+        hasLoadedOnce.current = false;
+        lastLoadTime.current = 0;
+        setLoading(true);
       }
     })();
     return () => {
@@ -632,7 +924,7 @@ export default function ChatScreen() {
 
   // ── Load real conversations from backend ────────────────────────
   const loadConversations = React.useCallback(
-    async (silent = false, opts?: { includeNearby?: boolean }) => {
+    async (silent = false, opts?: { includeNearby?: boolean; fresh?: boolean }) => {
       if (loadInFlightRef.current) return loadInFlightRef.current;
 
       const run = (async () => {
@@ -653,11 +945,14 @@ export default function ChatScreen() {
           return;
         }
 
+        const convUrl = opts?.fresh
+          ? "/api/chat/conversations?fresh=1"
+          : "/api/chat/conversations";
         // Each source is independent — one failure must not wipe chats/friends.
         // Nearby/GPS is expensive and not needed for All/Unread silent syncs.
         const [convRes, reqRes, friendsRes, likesRes, nearbyRes, archivedRes] =
           await Promise.allSettled([
-            apiRequest("/api/chat/conversations", token),
+            apiRequest(convUrl, token),
             getFriendRequests(token),
             getFriendsList(token),
             apiRequest("/api/friends/likes", token),
@@ -938,8 +1233,31 @@ export default function ChatScreen() {
           apiFriends,
         );
         const requestIds = new Set(nextRequests.map((r) => r.otherId));
+        // Union listSnapshotRef with latest chatListCache so live socket patches arriving during this API call are never overwritten
+        const latestCache = getChatListCache(sessionVersion);
+        const mergedLocalConvs = [
+          ...hideArchived(live.conversations),
+          ...hideArchived(latestCache.conversations || []).filter(
+            (r) => !live.conversations.some((x) => x.otherId === r.otherId),
+          ),
+        ].map((r) => {
+          const cachedRow = (latestCache.conversations || []).find(
+            (c) => c.otherId === r.otherId,
+          );
+          if (
+            cachedRow &&
+            (cachedRow.lastMessageAt || 0) > (r.lastMessageAt || 0)
+          ) {
+            return {
+              ...r,
+              ...cachedRow,
+              unread: Math.max(r.unread || 0, cachedRow.unread || 0),
+            };
+          }
+          return r;
+        });
         const nextConversations = mergeKeepLocalRows(
-          hideArchived(live.conversations),
+          mergedLocalConvs,
           hideArchived(mergedRaw),
         ).map((row): ConversationItem => {
           if (row.areFriends) return row;
@@ -1001,6 +1319,13 @@ export default function ChatScreen() {
           sessionVersion,
           loaded: true,
         });
+        // Keep bottom nav badge strictly derived from the reconciled Chats list
+        syncUnreadFromChats(
+          nextConversations.reduce(
+            (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
+            0,
+          ),
+        );
 
         // DPs on disk ahead of time → rows show photos instantly and offline.
         runWhenIdle(() => {
@@ -1023,7 +1348,7 @@ export default function ChatScreen() {
             // parallel history fetches during paint starved the UI.
             const warmIds = nextConversations.slice(0, 3).map((c) => c.otherId);
             runWhenIdle(() => {
-              void preloadRecentThreads(email, warmIds, token, 3);
+              void preloadRecentThreads(email, warmIds, token, 3, myId);
             });
           }
         }
@@ -1147,8 +1472,8 @@ export default function ChatScreen() {
         setLoading(false);
       }
 
-      // WhatsApp-style: show cached list instantly; only refetch if stale
-      const stale = Date.now() - lastLoadTime.current > 60_000;
+      // Show cached list instantly; silently refetch if stale (> 3s) so nav badge & list stay locked in sync
+      const stale = Date.now() - lastLoadTime.current > 3_000;
       if (!hasLoadedOnce.current || stale) {
         loadConversations(hasLoadedOnce.current);
       }
@@ -1167,11 +1492,11 @@ export default function ChatScreen() {
     }, [loadConversations, sessionVersion]),
   );
 
-  // App returned to foreground — silent sync only if list is stale
+  // App returned to foreground — silent sync if list is more than 10s old
   React.useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      const stale = Date.now() - lastLoadTime.current > 60_000;
+      const stale = Date.now() - lastLoadTime.current > 10_000;
       if (stale) loadConversations(true);
     });
     return () => sub.remove();
@@ -1248,9 +1573,53 @@ export default function ChatScreen() {
     applyLocalFriendPatch,
   ]);
 
-  // Instant preview/unread — hydrate from cache (already patched in SocketContext).
-  // Do NOT re-apply lastChatListPreview: batched events left only the last patch
-  // (often chat:notification with incrementUnread:false) and wiped badges.
+  // Synchronous real-time preview/unread updates (single writer = SocketContext, zero double-increment)
+  React.useEffect(
+    () =>
+      subscribeChatPreview((next, payload) => {
+        const otherId = String(payload?.otherUserId || "");
+        if (otherId) {
+          pendingDeletedRef.current.delete(otherId);
+          locallyRemovedIdsRef.current.delete(otherId);
+        }
+        const liveOnline = buildOnlineFromLiveLists(
+          [next.conversations, next.friendRows, next.requestRows],
+          locallyRemovedIdsRef.current,
+        );
+        const existedBefore =
+          !!otherId &&
+          (listSnapshotRef.current.conversations.some((r) => r.otherId === otherId) ||
+            (listSnapshotRef.current.archiveRows || []).some((r) => r.otherId === otherId));
+        listSnapshotRef.current = {
+          conversations: next.conversations,
+          friendRows: next.friendRows,
+          requestRows: next.requestRows,
+          onlineRows: liveOnline,
+          archiveRows: next.archiveRows || [],
+        };
+        setConversations(next.conversations);
+        setFriendRows(next.friendRows);
+        setRequestRows(next.requestRows);
+        setOnlineRows(liveOnline);
+        setArchiveRows(next.archiveRows || []);
+        if (
+          next.conversations.length > 0 ||
+          next.friendRows.length > 0 ||
+          next.requestRows.length > 0 ||
+          (next.archiveRows || []).length > 0
+        ) {
+          hasLoadedOnce.current = true;
+          setLoading(false);
+        }
+        // Brand-new or reopened conversation → fetch full metadata/category bypassing cache
+        if (otherId && !existedBefore && payload.lastMessage !== undefined) {
+          void loadConversations(true, { fresh: true });
+        }
+      }),
+    [subscribeChatPreview, loadConversations],
+  );
+
+  // Instant preview/unread fallback — hydrate from cache when tick advances
   React.useEffect(() => {
     if (chatPreviewTick === 0) return;
     const otherId = String(lastChatListPreview?.otherUserId || "");
@@ -1276,15 +1645,24 @@ export default function ChatScreen() {
     setRequestRows(cached.requestRows);
     setOnlineRows(liveOnline);
     setArchiveRows(cached.archiveRows || []);
+    if (
+      cached.conversations.length > 0 ||
+      cached.friendRows.length > 0 ||
+      cached.requestRows.length > 0 ||
+      (cached.archiveRows || []).length > 0
+    ) {
+      hasLoadedOnce.current = true;
+      setLoading(false);
+    }
   }, [chatPreviewTick, lastChatListPreview, sessionVersion]);
 
-  // Rare background reconcile only (realtime is socket patches)
+  // Reconcile immediately on socket reconnect (2s debounce avoids storms)
   React.useEffect(() => {
     if (chatListTick === 0) return;
     const now = Date.now();
-    if (now - lastFullSyncRef.current < 60000) return;
+    if (now - lastFullSyncRef.current < 2_000) return;
     lastFullSyncRef.current = now;
-    loadConversations(true);
+    loadConversations(true, { fresh: true });
   }, [chatListTick, loadConversations]);
 
   // Instant DP / name updates across All · Unread · Friend · Request · Online · Archive
@@ -1315,7 +1693,9 @@ export default function ChatScreen() {
         gender: peer.gender || item.gender,
       };
     };
-    const snap = listSnapshotRef.current;
+    // Always merge presence onto the latest chatListCache so online ticks never clobber newer chat:message rows
+    const latestCached = getChatListCache(sessionVersion);
+    const snap = latestCached.loaded ? latestCached : listSnapshotRef.current;
     const next = {
       conversations: snap.conversations.map(patch),
       friendRows: snap.friendRows.map(patch),
@@ -1366,7 +1746,9 @@ export default function ChatScreen() {
           }
         : item;
 
-    const snap = listSnapshotRef.current;
+    // Always merge presence onto the latest chatListCache so online ticks never clobber newer chat:message rows
+    const latestCached = getChatListCache(sessionVersion);
+    const snap = latestCached.loaded ? latestCached : listSnapshotRef.current;
     const already = [
       ...snap.conversations,
       ...snap.friendRows,
@@ -1452,8 +1834,32 @@ export default function ChatScreen() {
     });
   };
 
+  const openPremiumFromRow = (item: ConversationItem) => {
+    Keyboard.dismiss();
+    const target: NearbyUser = {
+      id: item.otherId,
+      name: item.name || "User",
+      age: 0,
+      bio: "",
+      photo: item.photo || "",
+      gender: item.gender || "",
+      interests: [],
+      isOnline: !!item.isOnline,
+      discoverPremiumLocked: true,
+    };
+    if (searchMode) {
+      setChatSearchPremiumGateUser(target);
+    } else {
+      setChatPremiumGateUser(target);
+    }
+  };
+
   const openUserProfile = async (item: ConversationItem) => {
     const seedPhoto = item.photo || "";
+    const wasInSearch = searchMode;
+    if (wasInSearch) {
+      closeSearchImmediate();
+    }
     // Only the most recent open may apply its late fetch result
     const requestId = ++profileRequestIdRef.current;
     // Last full profile seen → gallery / bio show instantly (and offline).
@@ -1466,11 +1872,7 @@ export default function ChatScreen() {
       bio: saved?.bio || "",
       photo: seedPhoto || saved?.photo || "",
       coverPhoto: saved?.coverPhoto || "",
-      photos: saved?.photos?.length
-        ? saved.photos
-        : seedPhoto
-          ? [seedPhoto]
-          : [],
+      photos: Array.isArray(saved?.photos) ? saved.photos : [],
       gender: item.gender || saved?.gender || "",
       interests: saved?.interests || [],
       isOnline: item.isOnline,
@@ -1478,8 +1880,16 @@ export default function ChatScreen() {
       iLiked: item.iLiked,
       theyLiked: item.theyLiked,
       friendshipStatus: item.relationshipStatus,
+      discoverPremiumLocked:
+        !chatPremiumUnlocked &&
+        !item.areFriends &&
+        Boolean(item.discoverPremiumLocked || saved?.discoverPremiumLocked),
     });
-    setProfileModalVisible(true);
+    if (wasInSearch) {
+      requestAnimationFrame(() => setProfileModalVisible(true));
+    } else {
+      setProfileModalVisible(true);
+    }
 
     try {
       const token = await getAuthToken();
@@ -1501,7 +1911,7 @@ export default function ChatScreen() {
   };
 
   const handleProfileMessage = () => {
-    if (!profileUser) return;
+    if (!profileUser || profileUser.discoverPremiumLocked) return;
     setProfileModalVisible(false);
     goToChat(
       profileUser.id,
@@ -1603,6 +2013,29 @@ export default function ChatScreen() {
     (sum, row) => sum + (row.unread > 0 ? row.unread : 0),
     0,
   );
+
+  // Self-heal: if bottom nav badge differs from visible Chats list unread, reconcile immediately
+  const driftTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => {
+    if (globalUnreadCount <= 0 || globalUnreadCount === unreadCount) {
+      if (driftTimerRef.current) {
+        clearTimeout(driftTimerRef.current);
+        driftTimerRef.current = null;
+      }
+      return;
+    }
+    if (driftTimerRef.current) return;
+    driftTimerRef.current = setTimeout(() => {
+      driftTimerRef.current = null;
+      void loadConversations(true, { fresh: true });
+    }, 1_500);
+    return () => {
+      if (driftTimerRef.current) {
+        clearTimeout(driftTimerRef.current);
+        driftTimerRef.current = null;
+      }
+    };
+  }, [globalUnreadCount, unreadCount, loadConversations]);
   const archiveUnread = archiveRows.reduce(
     (sum, row) => sum + (row.unread > 0 ? row.unread : 0),
     0,
@@ -1846,7 +2279,6 @@ export default function ChatScreen() {
   }, [source, searchQuery]);
 
   const emptyCopy = () => {
-    if (searchQuery) return { title: "No results", text: "" };
     if (activeFilter === "Online") return { title: "No one online", text: "" };
     if (activeFilter === "Unread") {
       return {
@@ -1994,104 +2426,97 @@ export default function ChatScreen() {
     return renderUnreadBadge(item);
   };
 
+  const rowHandlersRef = React.useRef({
+    goToChat,
+    openPremiumFromRow,
+    closeSearchImmediate,
+    searchMode,
+    chatPremiumUnlocked,
+    showChatActions,
+    openUserProfile,
+    handleDecline,
+    handleRequestAction,
+    email: user?.email,
+  });
+  rowHandlersRef.current = {
+    goToChat,
+    openPremiumFromRow,
+    closeSearchImmediate,
+    searchMode,
+    chatPremiumUnlocked,
+    showChatActions,
+    openUserProfile,
+    handleDecline,
+    handleRequestAction,
+    email: user?.email,
+  };
+
+  const handleRowPress = React.useCallback((item: ConversationItem) => {
+    if (
+      !rowHandlersRef.current.chatPremiumUnlocked &&
+      !item.areFriends &&
+      item.discoverPremiumLocked
+    ) {
+      rowHandlersRef.current.openPremiumFromRow(item);
+      return;
+    }
+    if (rowHandlersRef.current.searchMode) {
+      rowHandlersRef.current.closeSearchImmediate();
+    }
+    rowHandlersRef.current.goToChat(
+      item.otherId,
+      item.name,
+      item.photo,
+      item.gender,
+      item.isOnline,
+      !!item.privacyHidden || !!item.theyBlocked,
+      {
+        areFriends: item.areFriends,
+        iLiked: item.iLiked,
+        theyLiked: item.theyLiked,
+        relationshipStatus: item.relationshipStatus,
+      },
+    );
+  }, []);
+  const handleRowPressIn = React.useCallback((otherId: string) => {
+    void warmThreadsFromDisk(rowHandlersRef.current.email, [otherId]);
+  }, []);
+  const handleRowLongPress = React.useCallback((item: ConversationItem) => {
+    rowHandlersRef.current.showChatActions(item);
+  }, []);
+  const handleRowAvatarPress = React.useCallback((item: ConversationItem) => {
+    rowHandlersRef.current.openUserProfile(item);
+  }, []);
+  const handleRowDecline = React.useCallback((item: ConversationItem) => {
+    void rowHandlersRef.current.handleDecline(item);
+  }, []);
+  const handleRowAccept = React.useCallback((item: ConversationItem) => {
+    void rowHandlersRef.current.handleRequestAction(item);
+  }, []);
+
   const renderConversation = React.useCallback(
     (item: ConversationItem) => (
-    <TouchableOpacity
-      style={styles.chatItem}
-      activeOpacity={0.55}
-      onPressIn={() => void warmThreadsFromDisk(user?.email, [item.otherId])}
-      onPress={() =>
-        goToChat(
-          item.otherId,
-          item.name,
-          item.photo,
-          item.gender,
-          item.isOnline,
-          !!item.privacyHidden || !!item.theyBlocked,
-          {
-            areFriends: item.areFriends,
-            iLiked: item.iLiked,
-            theyLiked: item.theyLiked,
-            relationshipStatus: item.relationshipStatus,
-          },
-        )
-      }
-      onLongPress={() => showChatActions(item)}
-      delayLongPress={320}
-    >
-      <TouchableOpacity
-        style={styles.avatarWrap}
-        activeOpacity={0.85}
-        onPress={() => openUserProfile(item)}
-      >
-        <WhatsAppAvatar
-          photo={item.photo}
-          name={item.name}
-          gender={item.gender}
-          size={52}
-          recyclingKey={item.otherId}
-          online={
-            !!item.isOnline &&
-            !item.privacyHidden &&
-            !item.theyBlocked &&
-            !item.iBlocked
-          }
-          privacyHidden={!!item.privacyHidden || !!item.theyBlocked}
-        />
-      </TouchableOpacity>
-
-      <View style={styles.chatInfo}>
-        <View style={styles.chatRow}>
-          <View style={styles.nameRow}>
-            <Text style={styles.chatName} numberOfLines={1}>
-              {getDisplayName(item.name)}
-            </Text>
-            {item.category === "request" && activeFilter !== "Request" && (
-              <View style={styles.requestTag}>
-                <Text style={styles.requestTagText}>Request</Text>
-              </View>
-            )}
-          </View>
-          {activeFilter !== "Request" ? (
-            <Text
-              style={[
-                styles.chatTime,
-                item.unread > 0 && styles.chatTimeUnread,
-              ]}
-            >
-            {formatChatListTime(item.lastMessageAt)}
-          </Text>
-          ) : null}
-        </View>
-        <View style={styles.chatRow}>
-          <Text
-            style={[
-              styles.lastMessage,
-              item.unread > 0 && styles.lastMessageUnread,
-            ]}
-            numberOfLines={1}
-          >
-            {item.lastMessage}
-          </Text>
-          {activeFilter !== "Request" ? renderTrailing(item) : null}
-            </View>
-        </View>
-
-      {activeFilter === "Request" ? (
-        <View style={styles.requestActionsCenter}>
-          {renderRequestActions(item)}
-      </View>
-      ) : null}
-    </TouchableOpacity>
+      <ChatRowItem
+        item={item}
+        activeFilter={activeFilter}
+        updating={updatingId === item.otherId}
+        onPress={handleRowPress}
+        onPressIn={handleRowPressIn}
+        onLongPress={handleRowLongPress}
+        onAvatarPress={handleRowAvatarPress}
+        onDecline={handleRowDecline}
+        onAccept={handleRowAccept}
+      />
     ),
     [
       activeFilter,
-      goToChat,
-      showChatActions,
-      openUserProfile,
-      renderTrailing,
-      renderRequestActions,
-      user?.email,
+      updatingId,
+      handleRowPress,
+      handleRowPressIn,
+      handleRowLongPress,
+      handleRowAvatarPress,
+      handleRowDecline,
+      handleRowAccept,
     ],
   );
 
@@ -2103,11 +2528,11 @@ export default function ChatScreen() {
   /** Remount rows only when list identity / unread / preview change — not every presence tick */
   const listExtraData = React.useMemo(
     () =>
-      `${activeFilter}:${filtered.length}:${chatPreviewTick}:${archiveUnread}:${filtered.reduce(
+      `${activeFilter}:${source.length}:${chatPreviewTick}:${archiveUnread}:${source.reduce(
         (s, r) => s + (r.unread || 0),
         0,
-      )}:${filtered[0]?.otherId || ""}:${filtered[0]?.lastMessageAt || 0}:${filtered[0]?.isOnline ? 1 : 0}`,
-    [activeFilter, filtered, chatPreviewTick, archiveUnread],
+      )}:${source[0]?.otherId || ""}:${source[0]?.lastMessageAt || 0}:${source[0]?.isOnline ? 1 : 0}`,
+    [activeFilter, source, chatPreviewTick, archiveUnread],
   );
 
   const keyExtractConversation = React.useCallback(
@@ -2118,52 +2543,86 @@ export default function ChatScreen() {
   const empty = emptyCopy();
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top"]}>
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <View style={[styles.responsiveShell, isTablet && styles.responsiveShellWide]}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Chats</Text>
         </View>
       <View style={styles.container}>
         {/* ── Search (opens search page) ── */}
-        <View ref={searchBarRef} collapsable={false}>
-          <TouchableOpacity
-            style={[
-              styles.searchContainer,
-              (searchMode || searchBarHidden) && styles.searchContainerHidden,
-            ]}
-            activeOpacity={0.85}
-            onPress={() => {
-              setSearchQuery("");
-              setSearchBarHidden(true);
-              searchBarRef.current?.measureInWindow((_x, y) => {
-                if (typeof y === "number" && y > 0) setSearchBarY(y);
-                setSearchMode(true);
-              });
-            }}
+        <View style={styles.searchOuter}>
+          <View
+            ref={searchBarRef}
+            collapsable={false}
+            style={styles.searchMeasureWrap}
+            onLayout={() => measureSearchBar()}
           >
-            <Ionicons
-              name="search"
-              size={18}
-              color={tc("#65676B", "fg")}
-              style={styles.searchIcon}
-            />
-            <Text style={styles.searchPlaceholder}>Search</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.searchContainer,
+                searchBarHidden && styles.searchContainerHidden,
+              ]}
+              activeOpacity={0.85}
+              onPress={() => {
+                setSearchQuery("");
+                setSearchInstantClose(false);
+                if (searchBarRect) {
+                  setSearchMode(true);
+                  measureSearchBar();
+                } else {
+                  measureSearchBar(() => setSearchMode(true));
+                }
+              }}
+            >
+              <Ionicons
+                name="search"
+                size={18}
+                color={tc("#65676B", "fg")}
+                style={styles.searchIcon}
+              />
+              <Text style={styles.searchPlaceholder}>Search</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <SearchModeOverlay
           visible={searchMode}
+          instantClose={searchInstantClose}
           query={searchQuery}
           onChangeQuery={setSearchQuery}
           onClose={closeSearchMode}
           placeholder="Search"
           recent={recentSearches}
           backgroundColor={C.bg}
-          fromY={searchBarY}
-          onClosed={() => setSearchBarHidden(false)}
+          fromY={searchBarRect?.y}
+          fromRect={searchBarRect}
+          onOpened={() => setSearchBarHidden(true)}
+          onRevealBar={() => setSearchBarHidden(false)}
+          onInterceptBack={() => {
+            if (chatSearchPremiumGateUser) {
+              setChatSearchPremiumGateUser(null);
+              return true;
+            }
+            return false;
+          }}
+          overlaySlot={
+            <DiscoverPremiumModal
+              inTree
+              visible={!!chatSearchPremiumGateUser}
+              targetUser={chatSearchPremiumGateUser}
+              onClose={() => setChatSearchPremiumGateUser(null)}
+              onUnlocked={unlockChatDiscoverPremium}
+            />
+          }
+          onClosed={() => {
+            setSearchInstantClose(false);
+            setChatSearchPremiumGateUser(null);
+            setSearchBarHidden(false);
+            setSearchQuery("");
+          }}
           onClearAll={() => {
-            void clearRecentSearches(RECENT_SEARCH_CHAT).then(
-              setRecentSearches,
-            );
+            if (!recentSearchKey) return;
+            void clearRecentSearches(recentSearchKey).then(setRecentSearches);
           }}
           onSelectRecent={(person) => {
             const match =
@@ -2173,6 +2632,15 @@ export default function ChatScreen() {
               archiveRows.find((c) => c.otherId === person.id) ||
               requestRows.find((c) => c.otherId === person.id);
             if (match) {
+              if (
+                !chatPremiumUnlocked &&
+                !match.areFriends &&
+                match.discoverPremiumLocked
+              ) {
+                openPremiumFromRow(match);
+                return;
+              }
+              closeSearchImmediate();
               goToChat(
                 match.otherId,
                 match.name,
@@ -2194,6 +2662,7 @@ export default function ChatScreen() {
         >
           {filtered.length === 0 ? (
             <View style={styles.emptyWrap}>
+              <MoodMascot mood="search" size={116} />
               <Text style={styles.emptyTitle}>No results</Text>
             </View>
           ) : (
@@ -2248,6 +2717,7 @@ export default function ChatScreen() {
               <TouchableOpacity
                 key={f}
                 style={[styles.filterPill, active && styles.filterPillActive]}
+                hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                 onPress={() => {
                   setActiveFilter(f);
                   if (f === "Online") {
@@ -2260,6 +2730,7 @@ export default function ChatScreen() {
                 <Text
                   style={[styles.filterText, active && styles.filterTextActive]}
                   numberOfLines={1}
+                  maxFontSizeMultiplier={1.25}
                 >
                   {showCount ? `${f} ${count > 99 ? "99+" : count}` : f}
                 </Text>
@@ -2274,34 +2745,35 @@ export default function ChatScreen() {
         friendRows.length === 0 &&
         requestRows.length === 0 ? (
           <ListRowSkeleton count={7} />
-        ) : filtered.length === 0 ? (
+        ) : source.length === 0 ? (
           <View style={styles.centered}>
-            <Ionicons
-              name={
-                activeFilter === "Request"
-                  ? "mail-unread-outline"
-                  : activeFilter === "Friend"
-                    ? "people-outline"
-                    : activeFilter === "Unread"
-                      ? "chatbubble-ellipses-outline"
-                      : activeFilter === "Archive"
-                        ? "archive-outline"
-                        : "chatbubbles-outline"
+            <MoodMascot
+              mood={
+                activeFilter === "Online"
+                  ? "online"
+                  : activeFilter === "Unread"
+                    ? "caught_up"
+                    : activeFilter === "Friend"
+                      ? "friends"
+                      : activeFilter === "Request"
+                        ? "requests"
+                        : activeFilter === "Archive"
+                          ? "archive"
+                          : "chat"
               }
-              size={48}
-              color={C.muted}
+              size={132}
             />
             <Text style={styles.emptyTitle}>{empty.title}</Text>
             {!!empty.text && <Text style={styles.emptyText}>{empty.text}</Text>}
           </View>
         ) : (
           <FlatList
-            data={filtered}
+            data={source}
             keyExtractor={keyExtractConversation}
             extraData={listExtraData}
             renderItem={renderConversationItem}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: 110 }}
+            contentContainerStyle={{ paddingBottom: tabBarClearance }}
             initialNumToRender={14}
             maxToRenderPerBatch={12}
             windowSize={9}
@@ -2317,6 +2789,7 @@ export default function ChatScreen() {
           />
         )}
       </View>
+      </View>
 
       <UserProfileModal
         visible={profileModalVisible}
@@ -2329,10 +2802,18 @@ export default function ChatScreen() {
         onUnlike={handleProfileLikeToggle}
         onMessage={handleProfileMessage}
         likingInProgress={profileLiking}
+        onDiscoverPremiumUnlocked={unlockChatDiscoverPremium}
         onBlocked={() => {
           setProfileModalVisible(false);
           setProfileUser(null);
         }}
+      />
+
+      <DiscoverPremiumModal
+        visible={!!chatPremiumGateUser}
+        targetUser={chatPremiumGateUser}
+        onClose={() => setChatPremiumGateUser(null)}
+        onUnlocked={unlockChatDiscoverPremium}
       />
     </SafeAreaView>
   );
@@ -2341,6 +2822,8 @@ export default function ChatScreen() {
 const styles = themedStyles(() =>
   StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
+  responsiveShell: { flex: 1, width: "100%" },
+  responsiveShellWide: { maxWidth: 760, alignSelf: "center" },
   container: { flex: 1, backgroundColor: C.bg },
   header: {
     paddingHorizontal: 16,
@@ -2349,18 +2832,23 @@ const styles = themedStyles(() =>
     backgroundColor: C.bg,
   },
   headerTitle: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "700",
     color: C.black,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
+  },
+  searchOuter: {
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  searchMeasureWrap: {
+    width: "100%",
   },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#E4E6EB",
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 10,
     paddingHorizontal: 14,
     height: 40,
     borderRadius: 20,
@@ -2371,46 +2859,50 @@ const styles = themedStyles(() =>
   searchIcon: { marginRight: 10 },
   searchInput: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 16.5,
     color: "#050505",
     paddingVertical: 0,
   },
   searchPlaceholder: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 16.5,
     color: "#65676B",
   },
   filtersScroll: {
     flexGrow: 0,
+    flexShrink: 0,
+    marginBottom: 6,
   },
   filtersRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
-    marginBottom: 8,
+    paddingVertical: 2,
     gap: 8,
   },
   filterPill: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 6,
+    minHeight: 38,
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 16,
+    paddingVertical: 8,
+    borderRadius: 19,
     backgroundColor: C.pill,
     flexShrink: 0,
   },
   filterPillActive: {
-    backgroundColor: C.pillActive,
+    backgroundColor: btnBg(),
   },
   filterText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
     color: C.muted,
     includeFontPadding: false,
   },
   filterTextActive: {
-    color: "#FFFFFF",
+    color: btnFg(),
   },
   centered: {
     flex: 1,
@@ -2426,17 +2918,17 @@ const styles = themedStyles(() =>
     paddingTop: 48,
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: "600",
     color: C.secondary,
     marginTop: 8,
   },
   emptyText: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     color: C.muted,
     textAlign: "center",
     paddingHorizontal: 40,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   chatItem: {
     flexDirection: "row",
@@ -2447,9 +2939,9 @@ const styles = themedStyles(() =>
   },
   avatarWrap: { position: "relative" },
   avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     backgroundColor: C.purpleSoft,
   },
   onlineStatusDot: {
@@ -2486,8 +2978,8 @@ const styles = themedStyles(() =>
     marginRight: 8,
   },
   chatName: {
-    fontSize: 16,
-    fontWeight: "500",
+    fontSize: 17.5,
+    fontWeight: "600",
     color: C.black,
     flexShrink: 1,
   },
@@ -2579,7 +3071,7 @@ const styles = themedStyles(() =>
     fontWeight: "600",
   },
   chatTime: {
-    fontSize: 11.5,
+    fontSize: 13,
     color: C.muted,
     fontWeight: "400",
   },
@@ -2588,7 +3080,7 @@ const styles = themedStyles(() =>
     fontWeight: "600",
   },
   lastMessage: {
-    fontSize: 13.5,
+    fontSize: 15,
     color: C.muted,
     flex: 1,
     marginRight: 10,
@@ -2599,17 +3091,17 @@ const styles = themedStyles(() =>
   },
   badge: {
     backgroundColor: C.purple,
-    borderRadius: 10,
-    minWidth: 20,
-    height: 20,
+    borderRadius: 11,
+    minWidth: 22,
+    height: 22,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     marginLeft: 8,
   },
   badgeText: {
     color: "#fff",
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: "700",
   },
 }),

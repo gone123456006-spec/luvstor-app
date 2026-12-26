@@ -6,7 +6,7 @@
  *
  * MEDIA_URL_SECRET       HMAC key (falls back to JWT_SECRET)
  * MEDIA_URL_TTL_HOURS    window length (default 72); links stay valid 1–2 windows
- * MEDIA_PRIVATE_ENFORCE  off | log | on   (default log)
+ * MEDIA_PRIVATE_ENFORCE  off | log | on   (default on)
  *   off — private media served to anyone (old behaviour)
  *   log — served, but unsigned requests are counted and logged
  *   on  — unsigned / expired requests get 403
@@ -25,8 +25,8 @@ function windowMs() {
 }
 
 function enforceMode() {
-  const v = String(process.env.MEDIA_PRIVATE_ENFORCE || 'log').toLowerCase();
-  return v === 'on' || v === 'off' ? v : 'log';
+  const v = String(process.env.MEDIA_PRIVATE_ENFORCE || 'on').toLowerCase();
+  return v === 'off' || v === 'log' ? v : 'on';
 }
 
 function sign(id, exp) {

@@ -11,18 +11,27 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { isValidPublicId } from "../utils/auth";
+import { NAV_ICON } from "../utils/platformIcons";
+import { btnBg, btnFg, tc, themedStyles } from "../utils/theme";
 import CopyablePublicId from "./CopyablePublicId";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+  settingsLayout,
+  SettingsRow,
+} from "./SettingsGroupedUI";
+import { SmoothBottomSheet } from "./SmoothPopup";
+import FooterTransparentFade from "./FooterTransparentFade";
 import WhatsAppAvatar, {
   getDisplayName,
   PhotoVerifiedBadge,
 } from "./WhatsAppAvatar";
-import { isValidPublicId } from "../utils/auth";
-import { NAV_ICON } from "../utils/platformIcons";
-import { tc, themedStyles } from "../utils/theme";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 const SHEET_HEIGHT = Math.round(SCREEN_HEIGHT * 0.92);
-const SHEET_RADIUS = 18;
 
 const INTEREST_EMOJIS: Record<string, string> = {
   Travel: "✈️",
@@ -81,36 +90,6 @@ type Props = {
   showShareId?: boolean;
 };
 
-function InfoRow({
-  icon,
-  iconColor,
-  title,
-  value,
-  emptyLabel = "Not set",
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  iconColor: string;
-  title: string;
-  value?: string;
-  emptyLabel?: string;
-}) {
-  const display = value?.trim() || emptyLabel;
-  const isEmpty = !value?.trim() || value === "Not specified";
-  return (
-    <View style={styles.infoRow}>
-      <View style={[styles.infoIcon, { backgroundColor: iconColor }]}>
-        <Ionicons name={icon} size={20} color="#fff" />
-      </View>
-      <View style={styles.infoContent}>
-        <Text style={styles.infoTitle}>{title}</Text>
-        <Text style={[styles.infoValue, isEmpty && styles.infoValueEmpty]}>
-          {display}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
 export default function ProfileInfoModal({
   visible,
   onClose,
@@ -122,6 +101,7 @@ export default function ProfileInfoModal({
   const displayName = getDisplayName(info.name, info.publicId);
   const hasPhotoVerified = !!info.photoVerified;
   const interests = info.interests?.filter(Boolean) ?? [];
+  const brandBg = tc("#6750A4", "bg");
 
   const rows = [
     {
@@ -132,7 +112,7 @@ export default function ProfileInfoModal({
     },
     {
       icon: "resize" as const,
-      color: "#FF9800",
+      color: "#FF9500",
       title: "Height",
       value: info.height ? `${info.height} cm` : undefined,
     },
@@ -146,13 +126,13 @@ export default function ProfileInfoModal({
     },
     {
       icon: "people" as const,
-      color: "#2196F3",
+      color: "#0A84FF",
       title: "Show me",
       value: info.showMeLabel,
     },
     {
       icon: "locate" as const,
-      color: tc("#6750A4", "fg"),
+      color: brandBg,
       title: "Discovery distance",
       value: info.distanceLabel,
     },
@@ -163,17 +143,8 @@ export default function ProfileInfoModal({
     : rows.filter((row) => row.value?.trim());
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
-
-        <View style={styles.sheet}>
+    <SmoothBottomSheet visible={visible} onClose={onClose}>
+      <View style={styles.sheet}>
           <View style={styles.sheetHandleWrap}>
             <View style={styles.sheetHandle} />
           </View>
@@ -182,13 +153,17 @@ export default function ProfileInfoModal({
             <TouchableOpacity
               style={styles.backBtn}
               onPress={onClose}
-              hitSlop={12}
-              activeOpacity={0.7}
+              hitSlop={8}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Close profile info"
             >
-              <Ionicons name={NAV_ICON.back} size={24} color={tc("#262626", "fg")} />
+              <Ionicons name={NAV_ICON.back} size={22} color={SETTINGS_UI.text} />
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>Profile info</Text>
-            <View style={styles.backBtn} />
+            <Text style={styles.headerTitle} accessibilityRole="header">
+              Profile info
+            </Text>
+            <View style={styles.headerSpacer} />
           </View>
 
           <ScrollView
@@ -196,297 +171,285 @@ export default function ProfileInfoModal({
             contentContainerStyle={styles.scrollContent}
             bounces={false}
           >
-            <View style={styles.hero}>
-              <WhatsAppAvatar
-                photo={info.photo}
-                name={info.name}
-                publicId={info.publicId}
-                size={88}
-                badge={info.subscriptionBadge}
-                badgeExpiresAt={info.subscriptionExpiresAt}
-                photoVerified={hasPhotoVerified}
-              />
-              <View style={styles.nameRow}>
-                <Text style={styles.heroName}>
-                  {displayName}
-                  {info.age ? `, ${info.age}` : ""}
-                </Text>
-                {hasPhotoVerified ? (
-                  <PhotoVerifiedBadge avatarSize={52} inline />
-                ) : null}
-              </View>
-              {isValidPublicId(info.publicId) ? (
-                <CopyablePublicId
+            <View style={settingsLayout.contentWrap}>
+              <View style={styles.hero}>
+                <WhatsAppAvatar
+                  photo={info.photo}
+                  name={info.name}
                   publicId={info.publicId}
-                  name={displayName}
-                  textStyle={styles.heroId}
-                  showShare={showShareId}
+                  size={88}
+                  badge={info.subscriptionBadge}
+                  badgeExpiresAt={info.subscriptionExpiresAt}
+                  photoVerified={hasPhotoVerified}
                 />
-              ) : null}
-              <Text style={styles.heroHint}>
-                Profile details help others learn more about you on Luvstor.
-              </Text>
-            </View>
-
-            {visibleRows.length > 0 ? (
-              <View style={styles.section}>
-                {visibleRows.map((row, index) => (
-                  <React.Fragment key={row.title}>
-                    <InfoRow
-                      icon={row.icon}
-                      iconColor={row.color}
-                      title={row.title}
-                      value={row.value}
-                    />
-                    {index < visibleRows.length - 1 ? (
-                      <View style={styles.divider} />
-                    ) : null}
-                  </React.Fragment>
-                ))}
-              </View>
-            ) : null}
-
-            {interests.length > 0 ? (
-              <View style={styles.interestsSection}>
-                <View style={styles.interestsHeader}>
-                  <View
-                    style={[styles.infoIcon, { backgroundColor: "#4CAF50" }]}
-                  >
-                    <Ionicons name="sparkles" size={20} color="#fff" />
-                  </View>
-                  <Text style={styles.interestsTitle}>Interests</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.heroName}>
+                    {displayName}
+                    {info.age ? `, ${info.age}` : ""}
+                  </Text>
+                  {hasPhotoVerified ? (
+                    <PhotoVerifiedBadge avatarSize={52} inline />
+                  ) : null}
                 </View>
-                <View style={styles.interestsWrap}>
-                  {interests.map((interest) => (
-                    <View key={interest} style={styles.interestChip}>
-                      <Text style={styles.interestText}>
-                        {INTEREST_EMOJIS[interest] || "✨"} {interest}
-                      </Text>
-                    </View>
+                {isValidPublicId(info.publicId) ? (
+                  <CopyablePublicId
+                    publicId={info.publicId}
+                    name={displayName}
+                    textStyle={styles.heroId}
+                    showShare={showShareId}
+                  />
+                ) : null}
+                <SettingsFootnote style={styles.heroHint}>
+                  Profile details help others learn more about you on Luvstor.
+                </SettingsFootnote>
+              </View>
+
+              {visibleRows.length > 0 ? (
+                <SettingsCard>
+                  {visibleRows.map((row, index) => (
+                    <React.Fragment key={row.title}>
+                      {index > 0 ? <SettingsDivider inset="icon" /> : null}
+                      <SettingsRow
+                        icon={row.icon}
+                        iconBg={row.color}
+                        label={row.title}
+                        value={row.value?.trim() || "Not set"}
+                      />
+                    </React.Fragment>
                   ))}
-                </View>
-              </View>
-            ) : onEditPress ? (
-              <View style={styles.interestsSection}>
-                <View style={styles.interestsHeader}>
-                  <View
-                    style={[styles.infoIcon, { backgroundColor: "#4CAF50" }]}
-                  >
-                    <Ionicons name="sparkles" size={20} color="#fff" />
+                </SettingsCard>
+              ) : null}
+
+              {interests.length > 0 ? (
+                <SettingsCard style={styles.interestsCard}>
+                  <View style={styles.interestsHeader}>
+                    <View style={styles.interestsIcon}>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={23}
+                        color={SETTINGS_UI.text}
+                        style={{
+                          textShadowColor: SETTINGS_UI.text,
+                          textShadowOffset: { width: 0.35, height: 0.35 },
+                          textShadowRadius: 0.45,
+                        }}
+                      />
+                    </View>
+                    <Text style={styles.interestsTitle}>Interests</Text>
                   </View>
-                  <Text style={styles.interestsTitle}>Interests</Text>
-                </View>
-                <Text style={styles.infoValueEmpty}>Not set</Text>
-              </View>
-            ) : null}
+                  <View style={styles.interestsWrap}>
+                    {interests.map((interest) => (
+                      <View key={interest} style={styles.interestChip}>
+                        <Text style={styles.interestText}>
+                          {INTEREST_EMOJIS[interest] || "✨"} {interest}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </SettingsCard>
+              ) : onEditPress ? (
+                <SettingsCard style={styles.interestsCard}>
+                  <View style={styles.interestsHeader}>
+                    <View style={styles.interestsIcon}>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={23}
+                        color={SETTINGS_UI.text}
+                        style={{
+                          textShadowColor: SETTINGS_UI.text,
+                          textShadowOffset: { width: 0.35, height: 0.35 },
+                          textShadowRadius: 0.45,
+                        }}
+                      />
+                    </View>
+                    <Text style={styles.interestsTitle}>Interests</Text>
+                  </View>
+                  <Text style={styles.emptyValue}>Not set</Text>
+                </SettingsCard>
+              ) : null}
+            </View>
           </ScrollView>
 
           {onEditPress ? (
             <View
+              pointerEvents="box-none"
               style={[
                 styles.footer,
                 { paddingBottom: Math.max(insets.bottom, 16) },
               ]}
             >
-              <TouchableOpacity
-                style={styles.editBtn}
-                activeOpacity={0.85}
-                onPress={() => {
-                  onClose();
-                  onEditPress();
-                }}
-              >
-                <Text style={styles.editBtnText}>Edit profile info</Text>
-              </TouchableOpacity>
+              <FooterTransparentFade topExtend={24} />
+              <View style={settingsLayout.contentWrap}>
+                <TouchableOpacity
+                  style={styles.editBtn}
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    onClose();
+                    onEditPress();
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.editBtnText}>Edit profile info</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ) : (
             <View style={{ height: Math.max(insets.bottom, 12) }} />
           )}
-        </View>
       </View>
-    </Modal>
+    </SmoothBottomSheet>
   );
 }
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  sheet: {
-    height: SHEET_HEIGHT,
-    backgroundColor: "#F5F6F8",
-    borderTopLeftRadius: SHEET_RADIUS,
-    borderTopRightRadius: SHEET_RADIUS,
-    overflow: "hidden",
-  },
-  sheetHandleWrap: {
-    alignItems: "center",
-    paddingTop: 8,
-    paddingBottom: 2,
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#DBDBDB",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 8,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#DBDBDB",
-  },
-  backBtn: {
-    width: 44,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#262626",
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
-  hero: {
-    alignItems: "center",
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 20,
-  },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 14,
-  },
-  heroName: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#262626",
-  },
-  heroId: {
-    marginTop: 4,
-    fontSize: 13,
-    color: "#8E8E8E",
-    fontWeight: "500",
-  },
-  heroHint: {
-    marginTop: 14,
-    fontSize: 13,
-    lineHeight: 18,
-    color: "#8E8E8E",
-    textAlign: "center",
-  },
-  section: {
-    marginHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#EFEFEF",
-    overflow: "hidden",
-  },
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    gap: 12,
-  },
-  infoIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  infoContent: {
-    flex: 1,
-  },
-  infoTitle: {
-    fontSize: 12,
-    color: "#8E8E8E",
-    fontWeight: "500",
-    marginBottom: 2,
-  },
-  infoValue: {
-    fontSize: 15,
-    color: "#262626",
-    fontWeight: "500",
-  },
-  infoValueEmpty: {
-    color: "#8E8E8E",
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "#E7E0EC",
-    marginLeft: 62,
-  },
-  interestsSection: {
-    marginTop: 20,
-    marginHorizontal: 16,
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#EFEFEF",
-  },
-  interestsHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 12,
-  },
-  interestsTitle: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#262626",
-  },
-  interestsWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  interestChip: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#DBDBDB",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  interestText: {
-    fontSize: 13,
-    color: "#262626",
-    fontWeight: "500",
-  },
-  footer: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "#DBDBDB",
-  },
-  editBtn: {
-    backgroundColor: "#6750A4",
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  editBtnText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "600",
-  },
-}),
+    overlay: {
+      flex: 1,
+      justifyContent: "flex-end",
+      backgroundColor: "rgba(0, 0, 0, 0.45)",
+    },
+    backdrop: {
+      ...StyleSheet.absoluteFill,
+    },
+    sheet: {
+      height: SHEET_HEIGHT,
+      backgroundColor: SETTINGS_UI.bg,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      overflow: "hidden",
+    },
+    sheetHandleWrap: {
+      alignItems: "center",
+      paddingTop: 10,
+      paddingBottom: 4,
+    },
+    sheetHandle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: SETTINGS_UI.chevron,
+    },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+    },
+    backBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: SETTINGS_UI.card,
+      alignItems: "center",
+      justifyContent: "center",
+      shadowColor: "#000000",
+      shadowOpacity: 0.06,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
+    },
+    headerSpacer: {
+      width: 40,
+      height: 40,
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: SETTINGS_UI.text,
+    },
+    scrollContent: {
+      paddingBottom: 24,
+    },
+    hero: {
+      alignItems: "center",
+      paddingHorizontal: 24,
+      paddingTop: 18,
+      paddingBottom: 16,
+    },
+    nameRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      marginTop: 14,
+    },
+    heroName: {
+      fontSize: 21,
+      fontWeight: "700",
+      color: SETTINGS_UI.text,
+    },
+    heroId: {
+      marginTop: 4,
+      fontSize: 13,
+      color: SETTINGS_UI.secondary,
+      fontWeight: "500",
+    },
+    heroHint: {
+      marginTop: 10,
+      marginBottom: 0,
+      paddingHorizontal: 12,
+      textAlign: "center",
+    },
+    interestsCard: {
+      marginTop: 16,
+      padding: 16,
+    },
+    interestsHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      marginBottom: 12,
+    },
+    interestsIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    interestsTitle: {
+      fontSize: 16.5,
+      fontWeight: "500",
+      color: SETTINGS_UI.text,
+    },
+    interestsWrap: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    interestChip: {
+      backgroundColor: SETTINGS_UI.bg,
+      borderRadius: 16,
+      borderWidth: 0,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    interestText: {
+      fontSize: 13,
+      color: SETTINGS_UI.text,
+      fontWeight: "500",
+    },
+    emptyValue: {
+      fontSize: 14,
+      color: SETTINGS_UI.secondary,
+    },
+    footer: {
+      position: "relative",
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      backgroundColor: "transparent",
+    },
+    editBtn: {
+      minHeight: 50,
+      borderRadius: 24,
+      backgroundColor: btnBg(),
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    editBtnText: {
+      color: btnFg(),
+      fontSize: 16,
+      fontWeight: "600",
+    },
+  }),
 );

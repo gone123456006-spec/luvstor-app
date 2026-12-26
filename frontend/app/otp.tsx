@@ -5,7 +5,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  Dimensions,
   Keyboard,
   StatusBar,
   StyleSheet,
@@ -16,9 +15,9 @@ import {
   View,
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import DeviceTransferModal from "../components/DeviceTransferModal";
 import { useAuth } from "../contexts/AuthContext";
+import { useResponsive } from "../hooks/useResponsive";
 import {
   ApiError,
   apiSendOTP,
@@ -34,7 +33,6 @@ import { NAV_ICON } from "../utils/platformIcons";
 import { ON_YELLOW, themedPalette, themedStyles } from "../utils/theme";
 
 const OTP_LENGTH = 6;
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get("window");
 
 /** Same palette as Sign In */
 const C = themedPalette({
@@ -76,8 +74,19 @@ const HERO_SLIDES = [
 
 export default function OtpScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const { width, height, insets, isLandscape } = useResponsive();
   const { loginWithToken } = useAuth();
+  const heroBaseW = Math.min(width, 480);
+  const heroMinHeight = isLandscape
+    ? Math.min(180, height * 0.42)
+    : Math.min(heroBaseW * 0.68, height * 0.42);
+  const illusHeight = isLandscape
+    ? Math.min(100, height * 0.22)
+    : Math.min(heroBaseW * 0.48, height * 0.28);
+  const heroImgW = isLandscape ? 140 : Math.min(heroBaseW * 0.72, 320);
+  const heroImgH = isLandscape ? 110 : Math.min(heroBaseW * 0.62, 275);
+  const imgTranslateY = isLandscape ? 10 : 140;
+  const dotsTranslateY = isLandscape ? 4 : 120;
   const { email, cooldown, redirect } = useLocalSearchParams<{
     email: string;
     cooldown?: string;
@@ -291,7 +300,7 @@ export default function OtpScreen() {
 
           <KeyboardAwareScrollView
             style={s.flex}
-            contentContainerStyle={s.scroll}
+            contentContainerStyle={[s.scroll, { minHeight: height }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             bounces={false}
@@ -303,16 +312,22 @@ export default function OtpScreen() {
               style={[
                 s.hero,
                 {
+                  minHeight: heroMinHeight,
                   paddingTop: Math.max(insets.top, 8) + 4,
+                  paddingLeft: Math.max(insets.left, 22),
+                  paddingRight: Math.max(insets.right, 22),
                   backgroundColor: heroBg,
                 },
               ]}
             >
+              <View style={s.heroInner}>
               <View style={s.heroTopRow}>
                 <TouchableOpacity
                   onPress={() => router.back()}
                   style={s.backBtn}
-                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back"
                 >
                   <Ionicons name={NAV_ICON.back} size={22} color="#FFFFFF" />
                 </TouchableOpacity>
@@ -330,25 +345,32 @@ export default function OtpScreen() {
                 <Text style={s.heroSubtitle}>{hero.subtitle}</Text>
               </TouchableOpacity>
 
-              <View style={s.illustration}>
+              <View style={[s.illustration, { height: illusHeight }]}>
                 <Image
                   key={slide}
                   source={hero.image}
-                  style={s.heroImage}
+                  style={{
+                    width: heroImgW,
+                    height: heroImgH,
+                    transform: [{ translateY: imgTranslateY }],
+                  }}
                   contentFit="contain"
                   transition={400}
                 />
               </View>
 
-              <View style={s.dots}>
+              <View
+                style={[s.dots, { transform: [{ translateY: dotsTranslateY }] }]}
+              >
                 {HERO_SLIDES.map((_, i) => (
                   <TouchableOpacity
                     key={i}
                     onPress={() => setSlide(i)}
-                    hitSlop={8}
+                    hitSlop={10}
                     style={[s.dot, i === slide ? s.dotActive : null]}
                   />
                 ))}
+              </View>
               </View>
             </Animated.View>
 
@@ -356,9 +378,16 @@ export default function OtpScreen() {
             <View
               style={[
                 s.sheet,
-                { paddingBottom: Math.max(insets.bottom, 20) + 12 },
+                {
+                  marginTop: isLandscape ? 12 : 130,
+                  paddingTop: isLandscape ? 24 : 40,
+                  paddingBottom: Math.max(insets.bottom, 20) + 12,
+                  paddingLeft: Math.max(insets.left, 24),
+                  paddingRight: Math.max(insets.right, 24),
+                },
               ]}
             >
+              <View style={s.sheetInner}>
               <Text style={s.sheetTitle}>Email verification</Text>
               <View style={s.emailRow}>
                 <Text style={s.emailText} numberOfLines={1}>
@@ -366,8 +395,10 @@ export default function OtpScreen() {
                 </Text>
                 <TouchableOpacity
                   onPress={() => router.back()}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={s.changeBtn}
                   disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Change email"
                 >
                   <Text style={s.changeLink}>Change</Text>
                 </TouchableOpacity>
@@ -448,6 +479,7 @@ export default function OtpScreen() {
                   </Text>
                 )}
               </TouchableOpacity>
+              </View>
             </View>
           </KeyboardAwareScrollView>
         </Animated.View>
@@ -476,13 +508,15 @@ const s = themedStyles(() =>
   flex: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    minHeight: SCREEN_H,
   },
 
   hero: {
-    paddingHorizontal: 22,
     paddingBottom: 0,
-    minHeight: SCREEN_W * 0.72,
+  },
+  heroInner: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
   },
   heroTopRow: {
     flexDirection: "row",
@@ -491,9 +525,9 @@ const s = themedStyles(() =>
     marginBottom: 4,
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -522,20 +556,13 @@ const s = themedStyles(() =>
     justifyContent: "flex-end",
     marginTop: 8,
     marginBottom: 0,
-    height: SCREEN_W * 0.5,
     overflow: "visible",
-  },
-  heroImage: {
-    width: SCREEN_W * 0.74,
-    height: SCREEN_W * 0.64,
-    transform: [{ translateY: 140 }],
   },
   dots: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     marginTop: 0,
-    transform: [{ translateY: 120 }],
   },
   dot: {
     width: 7,
@@ -554,11 +581,13 @@ const s = themedStyles(() =>
     backgroundColor: C.white,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    marginTop: 130,
-    paddingHorizontal: 24,
-    paddingTop: 40,
     overflow: "hidden",
     zIndex: 2,
+  },
+  sheetInner: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
   },
   sheetTitle: {
     fontSize: 22,
@@ -585,6 +614,11 @@ const s = themedStyles(() =>
     fontWeight: "400",
     color: C.muted,
   },
+  changeBtn: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
   changeLink: {
     fontSize: 12,
     fontWeight: "700",
@@ -593,12 +627,14 @@ const s = themedStyles(() =>
 
   otpRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    justifyContent: "center",
     gap: 8,
   },
   otpBox: {
     flex: 1,
-    height: 56,
+    maxWidth: 62,
+    minHeight: 54,
+    paddingVertical: 8,
     borderWidth: 1,
     borderColor: "#E5E5E5",
     borderRadius: 14,
@@ -637,7 +673,9 @@ const s = themedStyles(() =>
     marginTop: 22,
     backgroundColor: C.yellow,
     borderRadius: 100,
-    height: 54,
+    minHeight: 54,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -652,7 +690,9 @@ const s = themedStyles(() =>
   },
 
   resendRow: {
-    marginTop: 20,
+    marginTop: 14,
+    minHeight: 44,
+    justifyContent: "center",
     alignItems: "center",
   },
   resendText: {

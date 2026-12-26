@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SmoothBottomSheet, SmoothCenterDialog } from '../components/SmoothPopup';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { getAuthToken } from '../utils/auth';
 import {
@@ -26,7 +27,7 @@ import {
 } from '../utils/referrals';
 import { shareOptsForPlatform } from '../utils/profileLinks';
 import { NAV_ICON } from "../utils/platformIcons";
-import { statusBarStyle, themedPalette, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, statusBarStyle, themedPalette, themedStyles } from "../utils/theme";
 
 const C = themedPalette({
   purple: '#370372',
@@ -286,72 +287,86 @@ export default function ReferScreen() {
       </SafeAreaView>
 
       {/* Your Referrals */}
-      <Modal visible={showReferrals} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <SmoothBottomSheet
+        visible={showReferrals}
+        onClose={() => setShowReferrals(false)}
+      >
+        <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
+              <View style={styles.modalCloseSpacer} />
               <Text style={styles.modalTitle}>Your Referrals</Text>
-              <TouchableOpacity onPress={() => setShowReferrals(false)} hitSlop={12}>
-                <Ionicons name="close" size={24} color={C.ink} />
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowReferrals(false)}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={19} color={C.ink} />
               </TouchableOpacity>
             </View>
             <Text style={styles.modalSub}>
               {dash?.totalReferrals ?? 0} successful · {dash?.totalTokensEarned ?? 0}{' '}
               tokens earned
             </Text>
-            <FlatList
-              data={dash?.referrals || []}
-              keyExtractor={(item) => item.id}
-              ListEmptyComponent={
-                <Text style={styles.empty}>
-                  No referrals yet. Share your invite link to earn {reward} tokens when a
-                  friend installs and completes login.
-                </Text>
-              }
-              renderItem={({ item }) => (
-                <View style={styles.refRow}>
-                  <View style={styles.refAvatar}>
-                    <Text style={styles.refAvatarText}>
-                      {(item.name || '?').slice(0, 1).toUpperCase()}
-                    </Text>
+            <View style={styles.refCard}>
+              <FlatList
+                data={dash?.referrals || []}
+                keyExtractor={(item) => item.id}
+                ItemSeparatorComponent={() => <View style={styles.refDivider} />}
+                ListEmptyComponent={
+                  <Text style={styles.empty}>
+                    No referrals yet. Share your invite link to earn {reward} tokens when a
+                    friend installs and completes login.
+                  </Text>
+                }
+                renderItem={({ item }) => (
+                  <View style={styles.refRow}>
+                    <View style={styles.refAvatar}>
+                      <Text style={styles.refAvatarText}>
+                        {(item.name || '?').slice(0, 1).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.refName}>{item.name}</Text>
+                      <Text style={styles.refMeta}>
+                        {item.publicId ? `@${item.publicId} · ` : ''}
+                        +{item.tokensAwarded} tokens
+                      </Text>
+                    </View>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.refName}>{item.name}</Text>
-                    <Text style={styles.refMeta}>
-                      {item.publicId ? `@${item.publicId} · ` : ''}
-                      +{item.tokensAwarded} tokens
-                    </Text>
-                  </View>
-                </View>
-              )}
-            />
+                )}
+              />
+            </View>
           </View>
-        </View>
-      </Modal>
+      </SmoothBottomSheet>
 
       {/* Terms */}
-      <Modal visible={showTerms} animationType="fade" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.termsCard, { marginBottom: insets.bottom + 24 }]}>
-            <Text style={styles.modalTitle}>Terms & Conditions</Text>
-            <Text style={styles.termsBody}>
-              • You earn {reward} tokens when a friend downloads Luvstor using your invite
-              link from the Play Store and completes login for the first time.{"\n\n"}
-              • Maximum {maxMonth} successful referrals per calendar month.{"\n\n"}
-              • Self-referrals and duplicate devices are not rewarded.{"\n\n"}
-              • Rewards are credited to your token balance after your friend’s first
-              successful login.{"\n\n"}
-              • Luvstor may change or pause this program to prevent abuse.
-            </Text>
+      <SmoothCenterDialog
+        visible={showTerms}
+        onClose={() => setShowTerms(false)}
+      >
+        <View style={styles.termsCard}>
+            <Text style={styles.termsTitle}>Terms & Conditions</Text>
+            <View style={styles.termsInnerCard}>
+              <Text style={styles.termsBody}>
+                • You earn {reward} tokens when a friend downloads Luvstor using your invite
+                link from the Play Store and completes login for the first time.{"\n\n"}
+                • Maximum {maxMonth} successful referrals per calendar month.{"\n\n"}
+                • Self-referrals and duplicate devices are not rewarded.{"\n\n"}
+                • Rewards are credited to your token balance after your friend’s first
+                successful login.{"\n\n"}
+                • Luvstor may change or pause this program to prevent abuse.
+              </Text>
+            </View>
             <TouchableOpacity
               style={styles.termsOk}
+              activeOpacity={0.85}
               onPress={() => setShowTerms(false)}
             >
               <Text style={styles.termsOkText}>Got it</Text>
             </TouchableOpacity>
-          </View>
         </View>
-      </Modal>
+      </SmoothCenterDialog>
     </View>
   );
 }
@@ -412,8 +427,8 @@ const styles = themedStyles(() =>
     alignItems: 'center',
     marginBottom: 18,
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
-  termsLink: { fontSize: 13, fontWeight: '600', color: C.rose },
+  cardTitle: { fontSize: 17.5, fontWeight: '700', color: C.ink },
+  termsLink: { fontSize: 13.5, fontWeight: '600', color: C.rose },
   stepsRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -432,11 +447,11 @@ const styles = themedStyles(() =>
     marginBottom: 8,
   },
   stepLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: C.ink,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 17,
   },
   dots: {
     flex: 1,
@@ -489,16 +504,27 @@ const styles = themedStyles(() =>
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: 'rgba(0,0,0,0.45)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '75%',
-    paddingHorizontal: 18,
-    paddingTop: 16,
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+    backgroundColor: '#F2F2F7',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    maxHeight: '78%',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  modalHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#C7C7CC',
+    marginBottom: 10,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -506,48 +532,95 @@ const styles = themedStyles(() =>
     justifyContent: 'space-between',
     marginBottom: 4,
   },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: C.ink },
-  modalSub: { fontSize: 13, color: C.muted, marginBottom: 12 },
+  modalCloseSpacer: { width: 36, height: 36 },
+  modalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: '#000000' },
+  modalSub: { fontSize: 13, color: '#8E8E93', textAlign: 'center', marginBottom: 14 },
+  refCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    overflow: 'hidden',
+    maxHeight: 360,
+  },
+  refDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#E5E5EA',
+    marginLeft: 70,
+  },
   empty: {
     textAlign: 'center',
-    color: C.muted,
+    color: '#8E8E93',
     paddingVertical: 28,
-    paddingHorizontal: 12,
+    paddingHorizontal: 20,
     lineHeight: 20,
+    fontSize: 14,
   },
   refRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: C.line,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
   },
   refAvatar: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: C.purpleSoft,
+    backgroundColor: '#EFE8F8',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  refAvatarText: { fontWeight: '800', color: C.purple },
-  refName: { fontSize: 15, fontWeight: '700', color: C.ink },
-  refMeta: { fontSize: 12, color: C.muted, marginTop: 2 },
+  refAvatarText: { fontWeight: '800', color: '#6750A4' },
+  refName: { fontSize: 16.5, fontWeight: '600', color: '#000000' },
+  refMeta: { fontSize: 13.5, color: '#8E8E93', marginTop: 2 },
+  termsOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
   termsCard: {
-    marginHorizontal: 20,
-    backgroundColor: '#fff',
-    borderRadius: 18,
-    padding: 20,
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
+    backgroundColor: '#F2F2F7',
+    borderRadius: 28,
+    padding: 16,
   },
-  termsBody: { marginTop: 12, fontSize: 14, color: C.muted, lineHeight: 21 },
+  termsTitle: {
+    fontSize: 19.5,
+    fontWeight: '700',
+    color: '#000000',
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  termsInnerCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 18,
+  },
+  termsBody: { fontSize: 15, color: '#000000', lineHeight: 22 },
   termsOk: {
-    marginTop: 18,
-    backgroundColor: C.purple,
-    borderRadius: 12,
-    paddingVertical: 12,
+    marginTop: 14,
+    minHeight: 50,
+    backgroundColor: btnBg(),
+    borderRadius: 24,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  termsOkText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  termsOkText: { color: btnFg(), fontWeight: '700', fontSize: 16.5 },
 }),
 );

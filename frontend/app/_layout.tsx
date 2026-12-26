@@ -40,7 +40,7 @@ import {
   instantScreenOptions,
   stackScreenOptions,
 } from '../utils/navigation';
-import { D } from '../utils/theme';
+import { btnBg, btnFg, D, themedStyles } from '../utils/theme';
 
 const navDarkTheme = {
   ...DarkTheme,
@@ -193,7 +193,7 @@ function RootLayoutContent() {
           exiting={FadeOut.duration(180)}
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: coverDark ? D.page : '#F5F5F7' },
+            { backgroundColor: coverDark ? D.page : '#F2F2F7' },
           ]}
         />
       ) : null}
@@ -234,40 +234,43 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   );
 }
 
-const errorStyles = StyleSheet.create({
+const errorStyles = themedStyles(() =>
+  StyleSheet.create({
   root: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
-    backgroundColor: '#FDF8FF',
+    backgroundColor: '#F2F2F7',
   },
   title: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '700',
-    color: '#1C1B1F',
+    color: '#000000',
     textAlign: 'center',
   },
   body: {
     marginTop: 8,
-    fontSize: 14,
-    lineHeight: 20,
-    color: '#49454F',
+    fontSize: 15,
+    lineHeight: 22,
+    color: '#8E8E93',
     textAlign: 'center',
   },
   btn: {
     marginTop: 22,
     paddingHorizontal: 28,
-    paddingVertical: 12,
+    minHeight: 48,
+    justifyContent: 'center',
     borderRadius: 24,
-    backgroundColor: '#6750A4',
+    backgroundColor: btnBg(),
   },
   btnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
+    color: btnFg(),
+    fontSize: 16.5,
     fontWeight: '700',
   },
-});
+}),
+);
 
 export default function RootLayout() {
   return (

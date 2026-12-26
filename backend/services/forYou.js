@@ -318,6 +318,9 @@ async function hydrateUsers(viewer, rankedSlice, now) {
         photoVerified: doc.photoVerification?.status === "approved",
         matchScore: meta.score,
         matchReasons: meta.reasons || [],
+        discoverPremiumLocked:
+          !areFriends &&
+          require("./discoverPremium").isTargetLockedInList(viewer, id, now),
       };
     })
     .filter(Boolean);

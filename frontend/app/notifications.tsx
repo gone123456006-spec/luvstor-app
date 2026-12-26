@@ -17,7 +17,9 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppAlert } from "../components/AppAlert";
+import { SmoothBottomSheet } from "../components/SmoothPopup";
 import { ListRowSkeleton } from "../components/ScreenSkeleton";
+import MoodMascot from "../components/MoodMascot";
 import UserProfileModal from "../components/UserProfileModal";
 import WhatsAppAvatar, { getDisplayName } from "../components/WhatsAppAvatar";
 import { useAuth } from "../contexts/AuthContext";
@@ -38,7 +40,7 @@ import { getSheetBottomPadding } from "../utils/navigation";
 import { isExternalLink, openExternalLink, routeForData } from "../utils/push";
 import { fetchSubscriptionStatus } from "../utils/subscriptions";
 import { NAV_ICON } from "../utils/platformIcons";
-import { tc, themedPalette, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../utils/theme";
 
 const PAGE_SIZE = 25;
 
@@ -981,7 +983,7 @@ export default function NotificationsScreen() {
       </View>
       <View style={styles.unlockSubscribePill}>
         <Text style={styles.unlockSubscribeText}>Subscribe</Text>
-        <Ionicons name="chevron-forward" size={16} color={C.purple} />
+        <Ionicons name="chevron-forward" size={16} color={btnBg()} />
       </View>
     </TouchableOpacity>
   );
@@ -1159,7 +1161,7 @@ export default function NotificationsScreen() {
             <View style={styles.empty}>
               {filter === "Profile View" && !profileViewsUnlocked ? (
                 <>
-                  <Ionicons name="eye-off-outline" size={56} color={C.muted} />
+                  <MoodMascot mood="locked" size={132} />
                   <Text style={styles.emptyTitle}>Profile views are locked</Text>
                   <Text style={styles.emptySub}>
                     See who checked you out with Gold, Platinum, or Black.
@@ -1167,10 +1169,15 @@ export default function NotificationsScreen() {
                 </>
               ) : (
                 <>
-                  <Ionicons
-                    name="notifications-outline"
-                    size={56}
-                    color={C.muted}
+                  <MoodMascot
+                    mood={
+                      filter === "Unread"
+                        ? "caught_up"
+                        : filter === "Profile View"
+                          ? "profile_views"
+                          : "notifications"
+                    }
+                    size={132}
                   />
                   <Text style={styles.emptyTitle}>
                     {filter === "Unread"
@@ -1227,23 +1234,16 @@ export default function NotificationsScreen() {
       </Modal>
 
       {/* Per-notification actions (long press) */}
-      <Modal
+      <SmoothBottomSheet
         visible={!!selected}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelected(null)}
+        onClose={() => setSelected(null)}
       >
-        <Pressable
+        <View
           style={[
-            styles.sheetBackdrop,
+            styles.sheetWrap,
             { paddingBottom: getSheetBottomPadding(insets.bottom) },
           ]}
-          onPress={() => setSelected(null)}
         >
-          <View
-            style={styles.sheetWrap}
-            onStartShouldSetResponder={() => true}
-          >
             <View style={styles.sheet}>
               <View style={styles.sheetRow}>
                 <TouchableOpacity
@@ -1270,13 +1270,12 @@ export default function NotificationsScreen() {
             <TouchableOpacity
               style={styles.sheetCancel}
               onPress={() => setSelected(null)}
-            activeOpacity={0.7}
+              activeOpacity={0.7}
             >
               <Text style={styles.sheetCancelText}>Cancel</Text>
             </TouchableOpacity>
-          </View>
-        </Pressable>
-      </Modal>
+        </View>
+      </SmoothBottomSheet>
 
       <UserProfileModal
         visible={viewerModalVisible}
@@ -1352,7 +1351,7 @@ const styles = themedStyles(() =>
   },
   headerTitle: {
     flex: 1,
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: "700",
     color: C.text,
     letterSpacing: -0.3,
@@ -1404,35 +1403,35 @@ const styles = themedStyles(() =>
     backgroundColor: C.pill,
   },
   filterPillActive: {
-    backgroundColor: C.pillActive,
+    backgroundColor: btnBg(),
   },
   filterText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "600",
     color: C.muted,
   },
   filterTextActive: {
-    color: "#FFFFFF",
+    color: btnFg(),
   },
   filterCount: {
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
     backgroundColor: C.purple,
     alignItems: "center",
     justifyContent: "center",
   },
   filterCountActive: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: btnFg(),
   },
   filterCountText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: "700",
     color: "#fff",
   },
   filterCountTextActive: {
-    color: "#111111",
+    color: btnBg(),
   },
   sectionHeader: {
     paddingHorizontal: 16,
@@ -1441,7 +1440,7 @@ const styles = themedStyles(() =>
     backgroundColor: C.bg,
   },
   sectionTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "700",
     color: C.muted,
   },
@@ -1537,8 +1536,8 @@ const styles = themedStyles(() =>
     minWidth: 0,
   },
   chatName: {
-    fontSize: 16,
-    fontWeight: "500",
+    fontSize: 17,
+    fontWeight: "600",
     color: C.text,
     flexShrink: 1,
     lineHeight: 22,
@@ -1559,7 +1558,7 @@ const styles = themedStyles(() =>
     color: C.purple,
   },
   chatTime: {
-    fontSize: 12,
+    fontSize: 13,
     color: C.muted,
     flexShrink: 0,
     marginLeft: 8,
@@ -1572,10 +1571,10 @@ const styles = themedStyles(() =>
   lastMessage: {
     flex: 1,
     flexShrink: 1,
-    fontSize: 14,
+    fontSize: 15,
     color: C.preview,
     marginRight: 8,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   lastMessageUnread: {
     color: "#3B4A54",
@@ -1633,7 +1632,7 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: C.purple,
+    backgroundColor: btnBg(),
     borderRadius: 28,
     paddingVertical: 14,
     paddingLeft: 18,
@@ -1646,16 +1645,16 @@ const styles = themedStyles(() =>
     paddingRight: 4,
   },
   unlockBannerText: {
-    color: "#FFFFFF",
-    fontSize: 15,
+    color: btnFg(),
+    fontSize: 15.5,
     fontWeight: "700",
-    lineHeight: 20,
+    lineHeight: 21,
     letterSpacing: -0.2,
   },
   unlockSubscribePill: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: btnFg(),
     borderRadius: 22,
     paddingVertical: 12,
     paddingLeft: 16,
@@ -1663,18 +1662,18 @@ const styles = themedStyles(() =>
     gap: 2,
   },
   unlockSubscribeText: {
-    color: C.purple,
-    fontSize: 14,
+    color: btnBg(),
+    fontSize: 14.5,
     fontWeight: "800",
     letterSpacing: -0.1,
   },
   emptySub: {
     marginTop: 8,
-    fontSize: 14,
+    fontSize: 15,
     color: C.muted,
     textAlign: "center",
     paddingHorizontal: 24,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   unreadBadge: {
     minWidth: 20,
@@ -1704,7 +1703,7 @@ const styles = themedStyles(() =>
     width: 210,
     maxWidth: "86%",
     backgroundColor: "#FFFFFF",
-    borderRadius: 14,
+    borderRadius: 20,
     paddingVertical: 4,
     overflow: "hidden",
     shadowColor: "#000",
@@ -1721,30 +1720,34 @@ const styles = themedStyles(() =>
   },
   menuDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "#DBDBDB",
+    backgroundColor: "#E5E5EA",
     marginHorizontal: 0,
   },
   menuText: {
-    fontSize: 15,
-    color: "#262626",
-    fontWeight: "400",
+    fontSize: 15.5,
+    color: "#000000",
+    fontWeight: "500",
     textAlign: "left",
   },
   menuTextDanger: {
-    color: "#ED4956",
+    color: "#FF3B30",
   },
   sheetBackdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.45)",
     justifyContent: "flex-end",
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
   },
   sheetWrap: {
-    gap: 8,
+    width: "100%",
+    maxWidth: 540,
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    gap: 10,
   },
   sheet: {
-    backgroundColor: "#F5F6F8",
-    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
     overflow: "hidden",
   },
   sheetRow: {
@@ -1756,13 +1759,13 @@ const styles = themedStyles(() =>
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#DBDBDB",
+    backgroundColor: "#C7C7CC",
     marginBottom: 10,
   },
   sheetTitle: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#8E8E8E",
+    color: "#8E8E93",
     textAlign: "center",
     paddingHorizontal: 20,
     paddingBottom: 8,
@@ -1773,32 +1776,32 @@ const styles = themedStyles(() =>
     justifyContent: "center",
     paddingHorizontal: 12,
     paddingVertical: 16,
-    minHeight: 52,
+    minHeight: 54,
     backgroundColor: "#FFFFFF",
   },
   sheetVDivider: {
     width: StyleSheet.hairlineWidth,
-    backgroundColor: "#DBDBDB",
+    backgroundColor: "#E5E5EA",
     alignSelf: "stretch",
   },
   sheetText: {
     fontSize: 16,
-    color: "#262626",
-    fontWeight: "500",
+    color: "#6750A4",
+    fontWeight: "600",
     textAlign: "center",
   },
   sheetCancel: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 28,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 16,
-    minHeight: 52,
+    minHeight: 54,
   },
   sheetCancelText: {
     fontSize: 16,
-    color: "#262626",
-    fontWeight: "700",
+    color: "#000000",
+    fontWeight: "600",
   },
   centered: {
     flex: 1,
@@ -1815,7 +1818,7 @@ const styles = themedStyles(() =>
     gap: 8,
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: "600",
     color: C.muted,
     marginTop: 8,

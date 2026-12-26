@@ -20,18 +20,25 @@ import {
     TextInput,
     TouchableOpacity,
     TouchableWithoutFeedback,
+    useWindowDimensions,
     View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppAlert } from "../../components/AppAlert";
 import { ListRowSkeleton } from "../../components/ScreenSkeleton";
-import SearchModeOverlay from "../../components/SearchModeOverlay";
+import MoodMascot from "../../components/MoodMascot";
+import SearchModeOverlay, {
+  type SearchBarRect,
+} from "../../components/SearchModeOverlay";
+import DiscoverPremiumModal from "../../components/DiscoverPremiumModal";
+import { SmoothBottomSheet } from "../../components/SmoothPopup";
 import UserProfileModal from "../../components/UserProfileModal";
 import WhatsAppAvatar, {
     getDisplayName,
 } from "../../components/WhatsAppAvatar";
 import { useAuth } from "../../contexts/AuthContext";
 import { useSocket } from "../../contexts/SocketContext";
+import { useResponsive } from "../../hooks/useResponsive";
 import { useNearbyFeed } from "../../hooks/useNearbyFeed";
 import { useStableBottomInset } from "../../hooks/useStableBottomInset";
 import { durableMediaPathFromUrl, mediaIdentity } from "../../utils/media";
@@ -69,7 +76,9 @@ import {
     refreshAuto as refreshNearbyAuto,
     refreshIfStale as refreshNearbyIfStale,
     removeUser as removeNearbyUser,
+    unlockDiscoverPremiumLocally,
 } from "../../utils/nearbyStore";
+import { scopedKey } from "../../utils/accountStorage";
 import {
     addRecentSearch,
     clearRecentSearches,
@@ -79,7 +88,7 @@ import {
 } from "../../utils/recentSearches";
 import { getCachedProfile, preloadProfile } from "../../utils/profileCache";
 import { apiRequest } from "../../utils/api";
-import { statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
+import { btnBg, btnFg, statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
 
 /** Discover theme — deep purple + black */
 const D = themedPalette({
@@ -242,6 +251,8 @@ function NearbyListRowBase({
   onOpenProfile: () => void;
   onToggleLike: () => void;
 }) {
+  const { isCompact, isTablet, rf } = useResponsive();
+  const avatarSize = isCompact ? 56 : isTablet ? 64 : 60;
   const anim = React.useRef(new Animated.Value(stagger ? 0 : 1)).current;
 
   React.useEffect(() => {
@@ -290,7 +301,7 @@ function NearbyListRowBase({
             name={item.name}
             publicId={item.publicId}
             gender={item.gender}
-            size={56}
+            size={avatarSize}
             online={!!item.isOnline}
             badge={item.subscriptionBadge}
             badgeExpiresAt={item.subscriptionExpiresAt}
@@ -300,7 +311,11 @@ function NearbyListRowBase({
 
         <View style={styles.textContainer}>
           <View style={styles.nameRow}>
-            <Text style={styles.nameText} numberOfLines={1}>
+            <Text
+              maxFontSizeMultiplier={1.25}
+              style={[styles.nameText, { fontSize: rf(16.5) }]}
+              numberOfLines={1}
+            >
               {getDisplayName(item.name, item.publicId)}
               {item.age ? `, ${item.age}` : ""}
             </Text>
@@ -313,7 +328,11 @@ function NearbyListRowBase({
               />
             ) : null}
           </View>
-          <Text style={styles.subtitleText} numberOfLines={1}>
+          <Text
+            maxFontSizeMultiplier={1.25}
+            style={[styles.subtitleText, { fontSize: rf(14) }]}
+            numberOfLines={1}
+          >
             {feedTab === "nearby" && areFriends
               ? "Friends"
               : feedTab === "nearby" && liked
@@ -346,7 +365,10 @@ function NearbyListRowBase({
           disabled={liking}
         >
           {liking ? (
-            <ActivityIndicator size="small" color={liked ? D.black : "#fff"} />
+            <ActivityIndicator
+              size="small"
+              color={liked ? D.black : btnFg()}
+            />
           ) : (
             <Text
               style={[
@@ -376,6 +398,11 @@ export default function DiscoverScreen() {
   const router = useRouter();
   const { showAlert } = useAppAlert();
   const { sessionVersion, user } = useAuth();
+  const stableBottom = useStableBottomInset();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isWideDiscover = winW >= 768;
+  const footerFadeHeight =
+    Math.max(stableBottom, 12) + (winH < 480 ? 68 : winW >= 600 ? 104 : 92);
   const {
     profileTick,
     lastProfileUpdate,
@@ -410,10 +437,12 @@ export default function DiscoverScreen() {
   const [searchQuery, setSearchQuery] = React.useState("");
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [searchMode, setSearchMode] = React.useState(false);
+  const [searchInstantClose, setSearchInstantClose] = React.useState(false);
   /** Own bar stays hidden until the overlay pill has flown back into it */
   const [searchBarHidden, setSearchBarHidden] = React.useState(false);
-  const [searchBarY, setSearchBarY] = React.useState(0);
-  const searchBarRef = React.useRef<View>(null);
+  const [searchBarRect, setSearchBarRect] =
+    React.useState<SearchBarRect | null>(null);
+  const searchBarRef = React.useRef<any>(null);
   const [recentSearches, setRecentSearches] = React.useState<
     RecentSearchPerson[]
   >([]);
@@ -433,6 +462,13 @@ export default function DiscoverScreen() {
     null,
   );
   const [profileModalVisible, setProfileModalVisible] = React.useState(false);
+  const [premiumGateUser, setPremiumGateUser] = React.useState<NearbyUser | null>(
+    null,
+  );
+  const [searchPremiumGateUser, setSearchPremiumGateUser] =
+    React.useState<NearbyUser | null>(null);
+  const [premiumUnlockedInSession, setPremiumUnlockedInSession] =
+    React.useState(false);
   const searchInputRef = React.useRef<TextInput>(null);
 
   /** Reliable on all Android OEMs — Keyboard.dismiss alone sometimes no-ops */
@@ -441,24 +477,78 @@ export default function DiscoverScreen() {
     searchInputRef.current?.blur();
   }, []);
 
-  const closeSearchMode = React.useCallback(() => {
-    setSearchMode(false);
-    setSearchQuery("");
-    setDebouncedSearch("");
-    Keyboard.dismiss();
-  }, []);
-
-  const rememberPerson = React.useCallback(
-    async (person: RecentSearchPerson) => {
-      const next = await addRecentSearch(RECENT_SEARCH_HOME, person);
-      setRecentSearches(next);
+  const measureSearchBar = React.useCallback(
+    (after?: (rect: SearchBarRect | null) => void) => {
+      const node = searchBarRef.current as any;
+      if (!node?.measureInWindow) {
+        after?.(null);
+        return;
+      }
+      node.measureInWindow(
+        (x: number, y: number, width: number, height: number) => {
+          if (typeof y === "number" && y > 0 && width > 0) {
+            const rect = { x, y, width, height };
+            setSearchBarRect((prev) =>
+              prev &&
+              Math.abs(prev.x - x) < 0.5 &&
+              Math.abs(prev.y - y) < 0.5 &&
+              Math.abs(prev.width - width) < 0.5 &&
+              Math.abs(prev.height - height) < 0.5
+                ? prev
+                : rect,
+            );
+            after?.(rect);
+          } else {
+            after?.(null);
+          }
+        },
+      );
     },
     [],
   );
 
-  React.useEffect(() => {
-    void getRecentSearches(RECENT_SEARCH_HOME).then(setRecentSearches);
+  const closeSearchMode = React.useCallback(() => {
+    setSearchPremiumGateUser(null);
+    setSearchInstantClose(false);
+    setSearchMode(false);
+    Keyboard.dismiss();
   }, []);
+
+  const closeSearchImmediate = React.useCallback(() => {
+    setSearchPremiumGateUser(null);
+    setSearchInstantClose(true);
+    setSearchMode(false);
+    setSearchBarHidden(false);
+    Keyboard.dismiss();
+  }, []);
+
+  const recentSearchKey = user?.email
+    ? scopedKey(RECENT_SEARCH_HOME, user.email)
+    : null;
+
+  const rememberPerson = React.useCallback(
+    async (person: RecentSearchPerson) => {
+      if (!recentSearchKey) return;
+      const next = await addRecentSearch(recentSearchKey, person);
+      setRecentSearches(next);
+    },
+    [recentSearchKey],
+  );
+
+  React.useEffect(() => {
+    if (!recentSearchKey) {
+      setRecentSearches([]);
+      return;
+    }
+    let cancelled = false;
+    setRecentSearches([]);
+    void getRecentSearches(recentSearchKey).then((rows) => {
+      if (!cancelled) setRecentSearches(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [recentSearchKey]);
 
   const searchTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -1260,10 +1350,66 @@ export default function DiscoverScreen() {
     }
   }, [enablingLocation, setLocationAccess]);
 
+  // Authoritative client-side set of locked extra-50 Discover user IDs across tabs & searches
+  const lockedUserIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    if (premiumUnlockedInSession) return ids;
+    for (const u of nearbyUsers) {
+      if (u?.id && u.discoverPremiumLocked) ids.add(u.id);
+    }
+    for (const u of forYouUsers) {
+      if (u?.id && u.discoverPremiumLocked) ids.add(u.id);
+    }
+    if (searchedUser?.id && searchedUser.discoverPremiumLocked) {
+      ids.add(searchedUser.id);
+    }
+    return ids;
+  }, [nearbyUsers, forYouUsers, searchedUser, premiumUnlockedInSession]);
+
+  const isUserPremiumLocked = React.useCallback(
+    (u?: NearbyUser | null) => {
+      if (!u || premiumUnlockedInSession) return false;
+      const rel = relationshipById[u.id];
+      if (
+        rel?.areFriends ||
+        u.areFriends ||
+        rel?.status === "friends" ||
+        rel?.status === "mutual_match" ||
+        u.friendshipStatus === "friends" ||
+        u.friendshipStatus === "mutual_match"
+      ) {
+        return false;
+      }
+      return Boolean(u.discoverPremiumLocked || lockedUserIds.has(u.id));
+    },
+    [lockedUserIds, premiumUnlockedInSession, relationshipById],
+  );
+
+  const unlockAllDiscoverPremium = React.useCallback(() => {
+    setPremiumUnlockedInSession(true);
+    unlockDiscoverPremiumLocally();
+    setForYouUsers((prev) =>
+      prev.map((u) =>
+        u.discoverPremiumLocked ? { ...u, discoverPremiumLocked: false } : u,
+      ),
+    );
+    setSearchedUser((prev) =>
+      prev ? { ...prev, discoverPremiumLocked: false } : prev,
+    );
+    setSelectedUser((prev) =>
+      prev ? { ...prev, discoverPremiumLocked: false } : prev,
+    );
+    setSearchPremiumGateUser(null);
+    setPremiumGateUser(null);
+  }, []);
+
   // ── Open profile modal ─────────────────────────────────────────
   const openProfile = async (user: NearbyUser) => {
     dismissSearchKeyboard();
-    if (searchMode) closeSearchMode();
+    const wasInSearch = searchMode;
+    if (wasInSearch) {
+      closeSearchImmediate();
+    }
     void rememberPerson({
       id: user.id,
       name: getDisplayName(user.name, user.publicId) || user.name || "User",
@@ -1271,6 +1417,7 @@ export default function DiscoverScreen() {
     });
     const rel = relationshipById[user.id];
     const saved = getCachedUserProfile(user.id);
+    const initialLocked = isUserPremiumLocked(user);
     setSelectedUser({
       ...user,
       // List rows carry a slim profile; fill gaps from the last full profile seen.
@@ -1284,12 +1431,18 @@ export default function DiscoverScreen() {
             relationshipGoal: user.relationshipGoal || saved.relationshipGoal,
           }
         : null),
+      discoverPremiumLocked: initialLocked,
       iLiked: rel?.iLiked ?? user.iLiked,
       areFriends: rel?.areFriends ?? user.areFriends,
       theyLiked: rel?.theyLiked ?? user.theyLiked,
       friendshipStatus: rel?.status ?? user.friendshipStatus,
     });
-    setProfileModalVisible(true);
+    if (wasInSearch) {
+      // Wait 1 frame so SearchModeOverlay's Modal unmounts cleanly before mounting UserProfileModal
+      requestAnimationFrame(() => setProfileModalVisible(true));
+    } else {
+      setProfileModalVisible(true);
+    }
     // Refresh full profile so background photos are up to date
     try {
       const token = await getAuthToken();
@@ -1327,6 +1480,8 @@ export default function DiscoverScreen() {
               ? base.coverPhoto
               : full.coverPhoto,
             photos,
+            discoverPremiumLocked:
+              full.discoverPremiumLocked ?? base.discoverPremiumLocked,
             // Prefer list distance; never invent km for non-nearby (random) rows
             distanceKm:
               user.source === "random"
@@ -1356,16 +1511,24 @@ export default function DiscoverScreen() {
 
   const handleProfileLike = async () => {
     if (!selectedUser) return;
+    if (selectedUser.discoverPremiumLocked) {
+      setPremiumGateUser(selectedUser);
+      return;
+    }
     await toggleLike(selectedUser.id);
   };
 
   const handleProfileUnlike = async () => {
     if (!selectedUser) return;
+    if (selectedUser.discoverPremiumLocked) {
+      setPremiumGateUser(selectedUser);
+      return;
+    }
     await toggleLike(selectedUser.id);
   };
 
   const handleProfileMessage = () => {
-    if (!selectedUser) return;
+    if (!selectedUser || selectedUser.discoverPremiumLocked) return;
     setProfileModalVisible(false);
     const rel = relationshipById[selectedUser.id];
     const matched =
@@ -1414,6 +1577,19 @@ export default function DiscoverScreen() {
         feedTab={feedTab}
         onOpenChat={() => {
           dismissSearchKeyboard();
+          const locked = isUserPremiumLocked(item);
+          if (locked) {
+            const lockedTarget = { ...item, discoverPremiumLocked: true };
+            if (searchMode) {
+              setSearchPremiumGateUser(lockedTarget);
+            } else {
+              setPremiumGateUser(lockedTarget);
+            }
+            return;
+          }
+          if (searchMode) {
+            closeSearchImmediate();
+          }
           const rel = relationshipById[item.id];
           const matched =
             !!rel?.areFriends ||
@@ -1444,6 +1620,16 @@ export default function DiscoverScreen() {
         onOpenProfile={() => openProfile(item)}
         onToggleLike={() => {
           dismissSearchKeyboard();
+          const locked = isUserPremiumLocked(item);
+          if (locked) {
+            const lockedTarget = { ...item, discoverPremiumLocked: true };
+            if (searchMode) {
+              setSearchPremiumGateUser(lockedTarget);
+            } else {
+              setPremiumGateUser(lockedTarget);
+            }
+            return;
+          }
           toggleLike(item.id);
         }}
       />
@@ -1458,6 +1644,9 @@ export default function DiscoverScreen() {
       router,
       openProfile,
       toggleLike,
+      isUserPremiumLocked,
+      searchMode,
+      closeSearchImmediate,
     ],
   );
 
@@ -1493,6 +1682,33 @@ export default function DiscoverScreen() {
 
   const activeUsers = feedTab === "for_you" ? forYouUsers : nearbyUsers;
 
+  // Pool all loaded Discover users for search so searching by Name always finds
+  // any extra-50 or For-You user and preserves their discoverPremiumLocked flag.
+  const searchableUsers = React.useMemo(() => {
+    const map = new Map<string, NearbyUser>();
+    for (const u of activeUsers) {
+      map.set(u.id, {
+        ...u,
+        discoverPremiumLocked: isUserPremiumLocked(u),
+      });
+    }
+    const secondary = feedTab === "for_you" ? nearbyUsers : forYouUsers;
+    for (const u of secondary) {
+      const existing = map.get(u.id);
+      if (existing) {
+        if (!existing.discoverPremiumLocked && isUserPremiumLocked(u)) {
+          map.set(u.id, { ...existing, discoverPremiumLocked: true });
+        }
+      } else {
+        map.set(u.id, {
+          ...u,
+          discoverPremiumLocked: isUserPremiumLocked(u),
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [activeUsers, nearbyUsers, forYouUsers, feedTab, isUserPremiumLocked]);
+
   // ── Fast search with optimized filtering ──────────────────────
   const filteredUsers = React.useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
@@ -1504,58 +1720,62 @@ export default function DiscoverScreen() {
     }
 
     // Optimized search: early return for better performance
-    return activeUsers.filter((u) => {
-      // Quick checks with short-circuit evaluation
+    return searchableUsers.filter((u) => {
       const name = u.name?.toLowerCase() || "";
       if (name.includes(q)) return true;
+
+      const publicId = u.publicId?.toLowerCase() || "";
+      if (publicId.includes(q)) return true;
 
       const bio = u.bio?.toLowerCase() || "";
       if (bio.includes(q)) return true;
 
       return false;
     });
-  }, [activeUsers, debouncedSearch]);
+  }, [activeUsers, searchableUsers, debouncedSearch]);
 
-  // Combine searched user with filtered users
+  // Unfiltered main Discover feed — stays completely stable while SearchModeOverlay opens/closes
+  const feedUsers = React.useMemo(
+    () =>
+      feedTab === "nearby"
+        ? sortNearbyByLane(activeUsers, relationshipById)
+        : activeUsers,
+    [activeUsers, feedTab, relationshipById],
+  );
+
+  // Combine searched user with filtered users (used inside SearchModeOverlay)
   const displayUsers = React.useMemo(() => {
     const list =
       feedTab === "nearby"
         ? sortNearbyByLane(filteredUsers, relationshipById)
         : filteredUsers;
     if (searchedUser) {
-      return [searchedUser, ...list];
+      const stampedSearched: NearbyUser = {
+        ...searchedUser,
+        discoverPremiumLocked: isUserPremiumLocked(searchedUser),
+      };
+      return [
+        stampedSearched,
+        ...list.filter((u) => u.id !== stampedSearched.id),
+      ];
     }
     return list;
-  }, [searchedUser, filteredUsers, feedTab, relationshipById]);
+  }, [
+    searchedUser,
+    filteredUsers,
+    feedTab,
+    relationshipById,
+    isUserPremiumLocked,
+  ]);
 
   const ListEmpty = () => {
     if ((listLoading || !prefsHydrated) && activeUsers.length === 0) {
       return <ListRowSkeleton count={8} />;
     }
-    if (searchByIdLoading) {
-      return (
-        <View style={styles.emptyContainer}>
-          <ActivityIndicator size="large" color={D.purple} />
-          <Text style={styles.emptyTitle}>Searching…</Text>
-          <Text style={styles.emptyText}>
-            Looking for user ID: {searchQuery.trim()}
-          </Text>
-        </View>
-      );
-    }
-    if (searchByIdError) {
-      return (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="alert-circle-outline" size={48} color="#ED4956" />
-          <Text style={styles.emptyTitle}>Search Failed</Text>
-          <Text style={styles.emptyText}>{searchByIdError}</Text>
-        </View>
-      );
-    }
     if (feedTab === "nearby" && showLocationPrompt) {
       return (
         <View style={styles.emptyContainer}>
-          <Ionicons name="location-outline" size={48} color={D.muted} />
+          <MoodMascot mood="location" size={132} />
           <Text style={styles.emptyTitle}>No one to show yet</Text>
           <Text style={styles.emptyText}>
             Nearby people appear here once Location is on.
@@ -1569,18 +1789,9 @@ export default function DiscoverScreen() {
       const serverDown = !isLocation && nearbyFeed.error === "server";
       return (
         <View style={styles.emptyContainer}>
-          <Ionicons
-            name={
-              isLocation
-                ? "location-outline"
-                : offline
-                  ? "cloud-offline-outline"
-                  : serverDown
-                    ? "sync-outline"
-                    : "refresh"
-            }
-            size={48}
-            color={D.muted}
+          <MoodMascot
+            mood={isLocation ? "location" : offline ? "offline" : "error"}
+            size={132}
           />
           <Text style={styles.emptyTitle}>
             {isLocation
@@ -1613,7 +1824,7 @@ export default function DiscoverScreen() {
     if (feedTab === "for_you" && locationError) {
       return (
         <View style={styles.emptyContainer}>
-          <Ionicons name="location-outline" size={48} color={D.muted} />
+          <MoodMascot mood="location" size={132} />
           <Text style={styles.emptyTitle}>Location Needed</Text>
           <Text style={styles.emptyText}>{locationError}</Text>
           <TouchableOpacity
@@ -1628,23 +1839,15 @@ export default function DiscoverScreen() {
         </View>
       );
     }
-    if (searchQuery.trim()) {
-      return (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="search-outline" size={48} color={D.muted} />
-          <Text style={styles.emptyTitle}>No results</Text>
-          <Text style={styles.emptyText}>
-            No nearby people match “{searchQuery.trim()}”
-          </Text>
-        </View>
-      );
-    }
     if (feedTab === "nearby" && !freshEmpty) {
       return <ListRowSkeleton count={8} />;
     }
     return (
       <View style={styles.emptyContainer}>
-        <Ionicons name="people-outline" size={48} color={D.muted} />
+        <MoodMascot
+          mood={feedTab === "for_you" ? "friends" : "nearby"}
+          size={132}
+        />
         <Text style={styles.emptyTitle}>
           {feedTab === "for_you" ? "No suggestions yet" : "No one nearby"}
         </Text>
@@ -1684,7 +1887,7 @@ export default function DiscoverScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
+    <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
       <View style={{ flex: 1, backgroundColor: D.bg }}>
         <StatusBar barStyle={statusBarStyle()} backgroundColor={D.bg} />
 
@@ -1693,7 +1896,7 @@ export default function DiscoverScreen() {
           <View style={styles.headerTitleContainer}>
             <Image
               source={require("../../assets/images/luvstoer logo.png")}
-              style={[styles.headerLogo, { tintColor: D.purple }]}
+              style={[styles.headerLogo, { tintColor: btnBg() }]}
               contentFit="contain"
             />
           </View>
@@ -1738,54 +1941,92 @@ export default function DiscoverScreen() {
         </View>
 
         {/* ── Search (opens WhatsApp-style search page) ── */}
-        <View ref={searchBarRef} collapsable={false}>
-          <TouchableOpacity
-            style={[
-              styles.searchContainer,
-              (searchMode || searchBarHidden) && styles.searchContainerHidden,
-            ]}
-            activeOpacity={0.85}
-            onPress={() => {
-              setSearchQuery("");
-              setSearchBarHidden(true);
-              searchBarRef.current?.measureInWindow((_x, y) => {
-                if (typeof y === "number" && y > 0) setSearchBarY(y);
-                setSearchMode(true);
-              });
-            }}
+        <View style={styles.searchOuter}>
+          <View
+            ref={searchBarRef}
+            collapsable={false}
+            style={styles.searchMeasureWrap}
+            onLayout={() => measureSearchBar()}
           >
-            <Ionicons
-              name="search"
-              size={18}
-              color={tc("#65676B", "fg")}
-              style={styles.searchIcon}
-            />
-            <Text style={styles.searchPlaceholder}>Search</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.searchContainer,
+                searchBarHidden && styles.searchContainerHidden,
+              ]}
+              activeOpacity={0.85}
+              onPress={() => {
+                setSearchQuery("");
+                setDebouncedSearch("");
+                setSearchedUser(null);
+                setSearchByIdError(null);
+                setSearchInstantClose(false);
+                if (searchBarRect) {
+                  setSearchMode(true);
+                  measureSearchBar();
+                } else {
+                  measureSearchBar(() => setSearchMode(true));
+                }
+              }}
+            >
+              <Ionicons
+                name="search"
+                size={18}
+                color={tc("#65676B", "fg")}
+                style={styles.searchIcon}
+              />
+              <Text style={styles.searchPlaceholder}>Search</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <SearchModeOverlay
           visible={searchMode}
+          instantClose={searchInstantClose}
           query={searchQuery}
           onChangeQuery={setSearchQuery}
           onClose={closeSearchMode}
           placeholder="Search"
           recent={recentSearches}
           backgroundColor={D.bg}
-          fromY={searchBarY}
-          onClosed={() => setSearchBarHidden(false)}
+          fromY={searchBarRect?.y}
+          fromRect={searchBarRect}
+          onOpened={() => setSearchBarHidden(true)}
+          onRevealBar={() => setSearchBarHidden(false)}
+          onInterceptBack={() => {
+            if (searchPremiumGateUser) {
+              setSearchPremiumGateUser(null);
+              return true;
+            }
+            return false;
+          }}
+          overlaySlot={
+            <DiscoverPremiumModal
+              inTree
+              visible={!!searchPremiumGateUser}
+              targetUser={searchPremiumGateUser}
+              onClose={() => setSearchPremiumGateUser(null)}
+              onUnlocked={unlockAllDiscoverPremium}
+            />
+          }
+          onClosed={() => {
+            setSearchInstantClose(false);
+            setSearchPremiumGateUser(null);
+            setSearchBarHidden(false);
+            setSearchQuery("");
+            setDebouncedSearch("");
+            setSearchedUser(null);
+            setSearchByIdError(null);
+          }}
           onClearAll={() => {
-            void clearRecentSearches(RECENT_SEARCH_HOME).then(
-              setRecentSearches,
-            );
+            if (!recentSearchKey) return;
+            void clearRecentSearches(recentSearchKey).then(setRecentSearches);
           }}
           onSelectRecent={(person) => {
             void rememberPerson(person);
             const match =
-              activeUsers.find((u) => u.id === person.id) ||
+              searchableUsers.find((u) => u.id === person.id) ||
               (searchedUser?.id === person.id ? searchedUser : null);
             if (match) {
-              closeSearchMode();
               void openProfile(match);
               return;
             }
@@ -1810,11 +2051,13 @@ export default function DiscoverScreen() {
                 </View>
               ) : searchByIdError ? (
                 <View style={styles.emptyContainer}>
+                  <MoodMascot mood="error" size={120} />
                   <Text style={styles.emptyTitle}>Search Failed</Text>
                   <Text style={styles.emptyText}>{searchByIdError}</Text>
                 </View>
               ) : (
                 <View style={styles.emptyContainer}>
+                  <MoodMascot mood="search" size={120} />
                   <Text style={styles.emptyTitle}>No results</Text>
                   <Text style={styles.emptyText}>
                     Try a name or public ID (ABCD1234)
@@ -1909,16 +2152,16 @@ export default function DiscoverScreen() {
               {enablingLocation ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={styles.locationPromptBtnText}>
-                  {locationAccess.status === "blocked" ? "Settings" : "Enable"}
-                </Text>
+            <Text style={styles.locationPromptBtnText}>
+              {locationAccess.status === "blocked" ? "Settings" : "Enable"}
+            </Text>
               )}
             </TouchableOpacity>
           </View>
         ) : null}
 
         {/* ── List / horizontal loading rows ── */}
-        {(listLoading || !prefsHydrated) && displayUsers.length === 0 ? (
+        {(listLoading || !prefsHydrated) && feedUsers.length === 0 ? (
           <TouchableWithoutFeedback onPress={dismissSearchKeyboard}>
             <View style={{ flex: 1 }}>
               <ListRowSkeleton count={8} />
@@ -1926,13 +2169,19 @@ export default function DiscoverScreen() {
           </TouchableWithoutFeedback>
         ) : (
           <FlatList
-            data={displayUsers}
+            data={feedUsers}
             extraData={listExtraData}
             renderItem={renderItem}
             keyExtractor={keyExtractUser}
             contentContainerStyle={[
               styles.listContent,
-              displayUsers.length === 0 ? { flexGrow: 1 } : null,
+              {
+                paddingBottom: footerFadeHeight + 20,
+                ...(isWideDiscover
+                  ? { width: "100%", maxWidth: 760, alignSelf: "center" as const }
+                  : null),
+              },
+              feedUsers.length === 0 ? { flexGrow: 1 } : null,
             ]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
@@ -1952,7 +2201,7 @@ export default function DiscoverScreen() {
               />
             }
             ListHeaderComponent={
-              listHint && displayUsers.length > 0 ? (
+              listHint && feedUsers.length > 0 ? (
                 <Pressable
                   onPress={() => {
                     if (feedTab === "for_you") void reloadForYou(true);
@@ -1968,7 +2217,7 @@ export default function DiscoverScreen() {
             ItemSeparatorComponent={ItemSeparator}
             ListEmptyComponent={ListEmpty}
             ListFooterComponent={
-              displayUsers.length ? (
+              feedUsers.length ? (
                 <>
                   {listLoadingMore ? (
                     <View style={styles.loadMoreFooter}>
@@ -2007,6 +2256,7 @@ export default function DiscoverScreen() {
         onUnlike={handleProfileUnlike}
         onMessage={handleProfileMessage}
         likingInProgress={likingId === selectedUser?.id}
+        onDiscoverPremiumUnlocked={unlockAllDiscoverPremium}
         onBlocked={(userId) => {
           removeNearbyUser(userId);
           setForYouUsers((prev) => prev.filter((u) => u.id !== userId));
@@ -2014,6 +2264,13 @@ export default function DiscoverScreen() {
           setSelectedUser((prev) => (prev?.id === userId ? null : prev));
           setProfileModalVisible(false);
         }}
+      />
+
+      <DiscoverPremiumModal
+        visible={!!premiumGateUser}
+        targetUser={premiumGateUser}
+        onClose={() => setPremiumGateUser(null)}
+        onUnlocked={unlockAllDiscoverPremium}
       />
     </SafeAreaView>
   );
@@ -2081,96 +2338,92 @@ function PreferencesModal({
   ];
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <View style={styles.prefsOverlay}>
-        <Pressable style={styles.prefsDismissArea} onPress={onClose} />
-        <View
-          style={[
-            styles.prefsSheet,
-            { paddingBottom: Math.max(24, bottomInset + 16) },
-          ]}
-        >
+    <SmoothBottomSheet visible={visible} onClose={onClose}>
+      <View
+        style={[
+          styles.prefsSheet,
+          { paddingBottom: Math.max(24, bottomInset + 16) },
+        ]}
+      >
           <View style={styles.prefsHandle} />
           <Text style={styles.prefsTitle}>Preferences</Text>
           <Text style={styles.prefsSub}>Who you want to see nearby</Text>
 
-          <Text style={styles.prefsSectionLabel}>Show me</Text>
-          <View style={styles.prefsChipRow}>
-            {showMeChips.map((opt) => {
-              const on = gender === opt.value;
-              return (
-                <TouchableOpacity
-                  key={opt.value}
-                  activeOpacity={0.8}
-                  onPress={() => setGender(opt.value)}
-                  style={[styles.prefsChip, on && styles.prefsChipOn]}
-                >
-                  <Text
-                    style={[styles.prefsChipText, on && styles.prefsChipTextOn]}
+          <Text style={styles.prefsSectionLabel}>SHOW ME</Text>
+          <View style={styles.prefsChipCard}>
+            <View style={styles.prefsChipRow}>
+              {showMeChips.map((opt) => {
+                const on = gender === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    activeOpacity={0.8}
+                    onPress={() => setGender(opt.value)}
+                    style={[styles.prefsChip, on && styles.prefsChipOn]}
                   >
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+                    <Text
+                      style={[
+                        styles.prefsChipText,
+                        on && styles.prefsChipTextOn,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
-          <PrefSliderRow
-            title="Distance"
-            valueLabel={
-              DISTANCE_OPTIONS.find((o) => o.value === radiusKm)?.label ||
-              `${radiusKm} km`
-            }
-            index={Math.max(
-              0,
-              DISTANCE_OPTIONS.findIndex((o) => o.value === radiusKm),
-            )}
-            steps={DISTANCE_OPTIONS.length}
-            onIndexChange={(i) =>
-              setRadiusKm(DISTANCE_OPTIONS[i]?.value ?? 500)
-            }
-          />
-
-          <PrefSliderRow
-            title="Last active"
-            valueLabel={
-              LOGIN_WITHIN_OPTIONS.find(
-                (o) => o.minutes === activeWithinMinutes,
-              )?.label || "All"
-            }
-            index={Math.max(
-              0,
-              LOGIN_WITHIN_OPTIONS.findIndex(
-                (o) => o.minutes === activeWithinMinutes,
-              ),
-            )}
-            steps={LOGIN_WITHIN_OPTIONS.length}
-            onIndexChange={(i) =>
-              setActiveWithinMinutes(LOGIN_WITHIN_OPTIONS[i]?.minutes ?? 0)
-            }
-          />
+          <View style={styles.prefsSliderCard}>
+            <PrefSliderRow
+              title="Distance"
+              valueLabel={
+                DISTANCE_OPTIONS.find((o) => o.value === radiusKm)?.label ||
+                `${radiusKm} km`
+              }
+              index={Math.max(
+                0,
+                DISTANCE_OPTIONS.findIndex((o) => o.value === radiusKm),
+              )}
+              steps={DISTANCE_OPTIONS.length}
+              onIndexChange={(i) =>
+                setRadiusKm(DISTANCE_OPTIONS[i]?.value ?? 500)
+              }
+            />
+            <View style={styles.prefsSliderDivider} />
+            <PrefSliderRow
+              title="Last active"
+              valueLabel={
+                LOGIN_WITHIN_OPTIONS.find(
+                  (o) => o.minutes === activeWithinMinutes,
+                )?.label || "All"
+              }
+              index={Math.max(
+                0,
+                LOGIN_WITHIN_OPTIONS.findIndex(
+                  (o) => o.minutes === activeWithinMinutes,
+                ),
+              )}
+              steps={LOGIN_WITHIN_OPTIONS.length}
+              onIndexChange={(i) =>
+                setActiveWithinMinutes(LOGIN_WITHIN_OPTIONS[i]?.minutes ?? 0)
+              }
+            />
+          </View>
+          <Text style={styles.prefsFootnote}>
+            Adjust who appears in your Discover feed.
+          </Text>
 
           <TouchableOpacity
             activeOpacity={0.85}
+            style={styles.prefsSaveBtn}
             onPress={() => onSearch({ gender, radiusKm, activeWithinMinutes })}
           >
-            <LinearGradient
-              colors={[D.purple, D.black]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.prefsSaveBtn}
-            >
-              <Text style={styles.prefsSaveBtnText}>Save</Text>
-            </LinearGradient>
+            <Text style={styles.prefsSaveBtnText}>Save</Text>
           </TouchableOpacity>
         </View>
-      </View>
-    </Modal>
+      </SmoothBottomSheet>
   );
 }
 
@@ -2301,21 +2554,24 @@ function PrefSliderRow({
         onLayout={measureTrack}
         {...pan.panHandlers}
       >
-        <View style={styles.prefsSliderTrack}>
+        <View style={styles.prefsSliderInner}>
+          <View style={styles.prefsSliderTrack}>
+            <Animated.View
+              style={[styles.prefsSliderFill, { width: fillWidth }]}
+            />
+          </View>
           <Animated.View
-            style={[styles.prefsSliderFill, { width: fillWidth }]}
+            pointerEvents="none"
+            style={[
+              styles.prefsSliderThumb,
+              fixedThumb.white,
+              {
+                left: thumbLeft,
+                transform: [{ translateX: -17 }],
+              },
+            ]}
           />
         </View>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.prefsSliderThumb,
-            {
-              left: thumbLeft,
-              transform: [{ translateX: -11 }],
-            },
-          ]}
-        />
       </View>
     </View>
   );
@@ -2374,13 +2630,18 @@ const styles = themedStyles(() =>
     backgroundColor: "#DFE5E7",
   },
   headerAvatar: { width: 28, height: 28, borderRadius: 14 },
+  searchOuter: {
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  searchMeasureWrap: {
+    width: "100%",
+  },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#E4E6EB",
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 10,
     paddingHorizontal: 14,
     height: 40,
     borderRadius: 20,
@@ -2400,7 +2661,14 @@ const styles = themedStyles(() =>
     fontSize: 16,
     color: "#65676B",
   },
-  listContent: { paddingBottom: 100 },
+  listContent: { paddingBottom: 116 },
+  footerFade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 12,
+  },
   loadMoreFooter: {
     flexDirection: "row",
     alignItems: "center",
@@ -2484,7 +2752,7 @@ const styles = themedStyles(() =>
     borderBottomColor: D.purple,
   },
   feedTabText: {
-    fontSize: 14,
+    fontSize: 15.5,
     fontWeight: "600",
     color: D.muted,
   },
@@ -2515,11 +2783,11 @@ const styles = themedStyles(() =>
     height: 32,
     paddingHorizontal: 14,
     borderRadius: 16,
-    backgroundColor: D.purple,
+    backgroundColor: btnBg(),
     alignItems: "center",
     justifyContent: "center",
   },
-  locationPromptBtnText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  locationPromptBtnText: { color: btnFg(), fontSize: 13, fontWeight: "700" },
   refreshHint: {
     flexDirection: "row",
     alignItems: "center",
@@ -2560,7 +2828,7 @@ const styles = themedStyles(() =>
   listItem: {
     flexDirection: "row",
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
     alignItems: "center",
     backgroundColor: "transparent",
   },
@@ -2597,12 +2865,12 @@ const styles = themedStyles(() =>
   },
   nameText: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 17,
     fontWeight: "700",
     color: D.black,
   },
   metaText: {
-    fontSize: 12,
+    fontSize: 13.5,
     color: D.muted,
     fontWeight: "600",
     flexShrink: 0,
@@ -2616,38 +2884,38 @@ const styles = themedStyles(() =>
     gap: 8,
   },
   subtitleText: {
-    fontSize: 13,
+    fontSize: 14.5,
     color: D.muted,
-    marginTop: 1,
+    marginTop: 2,
   },
   onlineNowText: {
     color: D.black,
     fontWeight: "600",
   },
   matchBtn: {
-    minWidth: 58,
-    height: 28,
-    paddingHorizontal: 10,
-    borderRadius: 7,
-    backgroundColor: D.purple,
+    minWidth: 68,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 10,
+    backgroundColor: btnBg(),
     justifyContent: "center",
     alignItems: "center",
     flexShrink: 0,
     alignSelf: "center",
   },
   matchBtnLiked: {
-    backgroundColor: D.purpleSoft,
+    backgroundColor: "#E5E5EA",
   },
   matchBtnFriends: {
-    backgroundColor: D.purpleSoft,
+    backgroundColor: "#E5E5EA",
   },
   matchBtnText: {
-    color: "#FFFFFF",
-    fontSize: 12,
+    color: btnFg(),
+    fontSize: 13.5,
     fontWeight: "700",
   },
   matchBtnTextLiked: {
-    color: D.purple,
+    color: D.black,
   },
   separator: {
     height: 0,
@@ -2660,42 +2928,45 @@ const styles = themedStyles(() =>
     gap: 10,
   },
   emptyTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: "700",
     color: D.black,
     marginTop: 8,
   },
   emptyText: {
-    fontSize: 14,
+    fontSize: 15,
     color: D.muted,
     textAlign: "center",
-    lineHeight: 20,
+    lineHeight: 21,
   },
   retryBtn: {
     marginTop: 16,
-    backgroundColor: D.purple,
+    backgroundColor: btnBg(),
     paddingHorizontal: 28,
     paddingVertical: 10,
     borderRadius: 8,
   },
   retryBtnText: {
-    color: "#fff",
+    color: btnFg(),
     fontSize: 14,
     fontWeight: "700",
   },
   prefsOverlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: "rgba(0,0,0,0.45)",
   },
   prefsDismissArea: {
     flex: 1,
   },
   prefsSheet: {
-    backgroundColor: "#F5F6F8",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    backgroundColor: "#F2F2F7",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 16,
     paddingTop: 10,
     // paddingBottom set dynamically via useStableBottomInset (nav bar safe area)
   },
@@ -2704,122 +2975,163 @@ const styles = themedStyles(() =>
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#D0D0D0",
+    backgroundColor: "#C7C7CC",
     marginBottom: 14,
   },
   prefsTitle: {
     fontSize: 20,
     fontWeight: "700",
-    color: "#1C1B1F",
+    color: "#000000",
+    textAlign: "center",
     letterSpacing: -0.3,
   },
   prefsSub: {
     marginTop: 4,
-    marginBottom: 16,
-    fontSize: 14,
-    color: "#49454F",
+    marginBottom: 18,
+    fontSize: 13.5,
+    color: "#8E8E93",
+    textAlign: "center",
   },
   prefsSectionLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#79747E",
-    marginBottom: 10,
+    fontSize: 12.5,
+    fontWeight: "500",
+    letterSpacing: 0.4,
+    color: "#8E8E93",
+    paddingHorizontal: 14,
+    marginBottom: 8,
+  },
+  prefsChipCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    padding: 12,
+    marginBottom: 16,
   },
   prefsChipRow: {
     flexDirection: "row",
     alignItems: "stretch",
     gap: 8,
-    marginBottom: 22,
     width: "100%",
   },
   prefsChip: {
     flex: 1,
     minWidth: 0,
-    paddingVertical: 12,
+    minHeight: 40,
+    paddingVertical: 10,
     paddingHorizontal: 8,
-    borderRadius: 20,
-    backgroundColor: "#EFE8F8",
+    borderRadius: 16,
+    backgroundColor: "#F2F2F7",
     alignItems: "center",
     justifyContent: "center",
   },
   prefsChipOn: {
-    backgroundColor: "#370372",
+    backgroundColor: btnBg(),
   },
   prefsChipText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "600",
-    color: "#1C1B1F",
+    color: "#000000",
     textAlign: "center",
   },
   prefsChipTextOn: {
-    color: "#fff",
+    color: btnFg(),
+  },
+  prefsSliderCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    overflow: "hidden",
+  },
+  prefsSliderDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#E5E5EA",
+    marginLeft: 18,
   },
   prefsSliderSection: {
-    marginBottom: Platform.OS === "android" ? 10 : 16,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 12,
   },
   prefsSliderHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: Platform.OS === "android" ? 6 : 10,
+    marginBottom: 6,
   },
   prefsSliderTitle: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#79747E",
+    fontSize: 16.5,
+    fontWeight: "400",
+    color: "#000000",
   },
   prefsSliderValue: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#1C1B1F",
+    fontSize: 15.5,
+    fontWeight: "400",
+    color: "#8E8E93",
   },
   prefsSliderTrackHit: {
-    height: Platform.OS === "android" ? 28 : 36,
+    height: 32,
     justifyContent: "center",
-    marginLeft: 10,
+    marginHorizontal: 17,
+  },
+  prefsSliderInner: {
+    position: "relative",
+    justifyContent: "center",
   },
   prefsSliderTrack: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "#D0D0D0",
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#E5E5EA",
     overflow: "hidden",
   },
   prefsSliderFill: {
     height: "100%",
-    backgroundColor: "#1C1B1F",
-    borderRadius: 4,
+    backgroundColor: tc("#6750A4", "bg"),
+    borderRadius: 3,
   },
   prefsSliderThumb: {
     position: "absolute",
     top: "50%",
     marginTop: -11,
-    width: 22,
+    width: 34,
     height: 22,
     borderRadius: 11,
     backgroundColor: "#FFFFFF",
-    borderWidth: 2,
-    borderColor: "#1C1B1F",
     ...Platform.select({
       ios: {
         shadowColor: "#000000",
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.25,
-        shadowRadius: 2.5,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.2,
+        shadowRadius: 4,
       },
       android: { elevation: 3 },
     }),
   },
+  prefsFootnote: {
+    fontSize: 13,
+    color: "#8E8E93",
+    paddingHorizontal: 14,
+    marginTop: 8,
+    marginBottom: 18,
+  },
   prefsSaveBtn: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 15,
-    borderRadius: 14,
-    marginTop: 8,
+    minHeight: 52,
+    backgroundColor: btnBg(),
+    paddingVertical: 14,
+    borderRadius: 24,
   },
   prefsSaveBtnText: {
-    color: "#fff",
-    fontSize: 16,
+    color: btnFg(),
+    fontSize: 16.5,
     fontWeight: "600",
   },
 }),
 );
+
+/** Unthemed slider thumb fill so the knob stays crisp white in dark mode. */
+const fixedThumb = StyleSheet.create({
+  white: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.16)",
+  },
+});

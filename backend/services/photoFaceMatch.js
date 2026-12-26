@@ -372,7 +372,7 @@ async function evaluatePhotoMatch({
 }
 
 function mainPhotoFingerprint(user) {
-  return String(user.photo || (user.photos && user.photos[0]) || '').trim();
+  return String(user.photo || '').trim();
 }
 
 module.exports = {

@@ -4,14 +4,15 @@ import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "reac
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colorGrid, isLightColor } from "../utils/chatPatterns";
 import * as Haptics from "../utils/haptics";
-import { themedPalette, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../utils/theme";
+import { SmoothBottomSheet } from "./SmoothPopup";
 
 const C = themedPalette({
-  sheet: "#F5F6F8",
+  sheet: "#F2F2F7",
   card: "#FFFFFF",
-  text: "#1C1B1F",
-  secondary: "#6B7280",
-  primary: "#370372",
+  text: "#000000",
+  secondary: "#8E8E93",
+  primary: "#6750A4",
 });
 
 type Props = {
@@ -35,8 +36,7 @@ export default function ColorPickerSheet({ visible, title, kind, initial, onClos
   const grid = colorGrid(kind);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+    <SmoothBottomSheet visible={visible} onClose={onClose}>
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
         <View style={styles.handle} />
         <View style={styles.headerRow}>
@@ -89,29 +89,41 @@ export default function ColorPickerSheet({ visible, title, kind, initial, onClos
           <Text style={styles.doneText}>Use this colour</Text>
         </TouchableOpacity>
       </View>
-    </Modal>
+    </SmoothBottomSheet>
   );
 }
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)" },
     sheet: {
+      width: "100%",
+      maxWidth: 560,
+      alignSelf: "center",
       backgroundColor: C.sheet,
       borderTopLeftRadius: 28,
       borderTopRightRadius: 28,
       paddingHorizontal: 16,
-      paddingTop: 8,
+      paddingTop: 10,
     },
     handle: {
       alignSelf: "center",
-      width: 40,
+      width: 36,
       height: 4,
       borderRadius: 2,
-      backgroundColor: "rgba(0,0,0,0.15)",
+      backgroundColor: "#C7C7CC",
       marginBottom: 14,
     },
-    headerRow: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 14 },
+    headerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 14,
+      marginBottom: 12,
+      backgroundColor: C.card,
+      borderRadius: 24,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
     previewDot: {
       width: 48,
       height: 48,
@@ -119,13 +131,13 @@ const styles = themedStyles(() =>
       justifyContent: "center",
       alignItems: "center",
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: "rgba(0,0,0,0.15)",
+      borderColor: "rgba(0,0,0,0.12)",
     },
     previewAa: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
     headerText: { flex: 1 },
     title: { fontSize: 18, fontWeight: "700", color: C.text },
     hex: { fontSize: 13, color: C.secondary, marginTop: 2 },
-    card: { backgroundColor: C.card, borderRadius: 22, padding: 10, gap: 4 },
+    card: { backgroundColor: C.card, borderRadius: 24, padding: 12, gap: 4 },
     row: { flexDirection: "row" },
     cellWrap: { flex: 1, aspectRatio: 1, padding: 2 },
     cell: {
@@ -136,15 +148,15 @@ const styles = themedStyles(() =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: "rgba(0,0,0,0.1)",
     },
-    cellOn: { borderWidth: 2, borderColor: C.primary },
+    cellOn: { borderWidth: 2, borderColor: tc("#6750A4", "line") },
     doneBtn: {
-      marginTop: 16,
-      height: 52,
-      borderRadius: 26,
-      backgroundColor: C.primary,
+      marginTop: 14,
+      minHeight: 52,
+      borderRadius: 24,
+      backgroundColor: btnBg(),
       justifyContent: "center",
       alignItems: "center",
     },
-    doneText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+    doneText: { color: btnFg(), fontSize: 17, fontWeight: "700" },
   }),
 );

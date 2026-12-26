@@ -23,6 +23,8 @@ import { mediaIdentity, resolveMediaUrl } from "../utils/media";
 import { getSheetBottomPadding } from "../utils/navigation";
 import { showMeLabel } from "../utils/showMe";
 import { useAppAlert } from "./AppAlert";
+import DiscoverPremiumModal from "./DiscoverPremiumModal";
+import FooterTransparentFade from "./FooterTransparentFade";
 import CopyablePublicId, { sharePublicProfile } from "./CopyablePublicId";
 import MediaImage, { prefetchMedia } from "./MediaImage";
 import ProfileInstagramSection from "./ProfileInstagramSection";
@@ -31,7 +33,7 @@ import WhatsAppAvatar, {
   getDisplayName,
 } from "./WhatsAppAvatar";
 import { NAV_ICON } from "../utils/platformIcons";
-import { tc, themedPalette, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../utils/theme";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -107,6 +109,7 @@ interface UserProfile {
   subscriptionBadge?: string | null;
   subscriptionExpiresAt?: string | null;
   photoVerified?: boolean;
+  discoverPremiumLocked?: boolean;
 }
 
 
@@ -178,7 +181,8 @@ function mergeStableUser(
     merged.distanceKm === prev.distanceKm &&
     merged.relationshipGoal === prev.relationshipGoal &&
     merged.height === prev.height &&
-    merged.showMe === prev.showMe
+    merged.showMe === prev.showMe &&
+    merged.discoverPremiumLocked === prev.discoverPremiumLocked
   ) {
     return prev;
   }
@@ -195,6 +199,8 @@ interface Props {
   onMessage?: () => void;
   /** Called after a successful block (parent can remove from feed) */
   onBlocked?: (userId: string) => void;
+  /** Called when Discover Plus (₹49/week) is unlocked from inside this profile */
+  onDiscoverPremiumUnlocked?: (user: UserProfile) => void;
   likingInProgress?: boolean;
 }
 
@@ -206,6 +212,7 @@ function UserProfileModal({
   onUnlike,
   onMessage,
   onBlocked,
+  onDiscoverPremiumUnlocked,
   likingInProgress = false,
 }: Props) {
   const insets = useSafeAreaInsets();
@@ -222,14 +229,23 @@ function UserProfileModal({
   const [reasonPickerOpen, setReasonPickerOpen] = React.useState(false);
   const [pendingAlsoBlock, setPendingAlsoBlock] = React.useState(false);
   const [actionBusy, setActionBusy] = React.useState(false);
+  const [premiumSheetOpen, setPremiumSheetOpen] = React.useState(false);
   const waSheetAnim = React.useRef(new Animated.Value(0)).current;
   const waSheetVisible = blockConfirmOpen || reportOpen || reasonPickerOpen;
-  /** While Options/Info open, ignore parent user churn (presence) — stops loop blink. */
+  /** While Options/Info/Premium open, ignore parent user churn (presence) — stops loop blink. */
   const overlayOpenRef = React.useRef(false);
-  overlayOpenRef.current = menuOpen || infoVisible;
+  overlayOpenRef.current = menuOpen || infoVisible || premiumSheetOpen;
 
-  // Keep last known user so the Modal never unmounts mid-open / mid-fetch.
-  const [displayUser, setDisplayUser] = React.useState<UserProfile | null>(user);
+  // Keep last known user so the Modal never unmounts mid-open / mid-fetch,
+  // while switching synchronously whenever `user.id` changes so a previous
+  // user's posts or DP never flash for even one frame.
+  const [cachedDisplayUser, setDisplayUser] = React.useState<UserProfile | null>(
+    user,
+  );
+  const displayUser =
+    user && (!cachedDisplayUser || cachedDisplayUser.id !== user.id)
+      ? user
+      : cachedDisplayUser;
 
   React.useEffect(() => {
     if (!user) return;
@@ -269,19 +285,24 @@ function UserProfileModal({
 
   const gallery = React.useMemo(() => {
     if (!displayUser) return [] as string[];
+    const dpResolved =
+      resolveMediaUrl(displayUser.photo) || displayUser.photo || "";
+    const dpKey = dpResolved ? mediaIdentity(dpResolved) || dpResolved : "";
     const seen = new Set<string>();
     const list: string[] = [];
     for (const url of displayUser.photos || []) {
       const resolved = resolveMediaUrl(url) || url || "";
       if (!resolved) continue;
       const key = mediaIdentity(resolved) || resolved;
+      // Never allow the DP image to appear inside the Posts gallery
+      if (dpKey && (key === dpKey || sameMedia(resolved, dpResolved))) continue;
       if (seen.has(key)) continue;
       seen.add(key);
       list.push(resolved);
       if (list.length >= MAX_PROFILE_GALLERY) break;
     }
     return list;
-  }, [displayUser?.id, displayUser?.photos]);
+  }, [displayUser?.id, displayUser?.photo, displayUser?.photos]);
 
   React.useEffect(() => {
     if (!visible || !displayUser) return;
@@ -297,6 +318,10 @@ function UserProfileModal({
   ]);
 
   React.useEffect(() => {
+    setPremiumSheetOpen(false);
+  }, [user?.id]);
+
+  React.useEffect(() => {
     if (!visible) {
       setPhotoViewerVisible(false);
       setSelectedPhotoIndex(0);
@@ -308,6 +333,7 @@ function UserProfileModal({
       setReasonPickerOpen(false);
       setPendingAlsoBlock(false);
       setActionBusy(false);
+      setPremiumSheetOpen(false);
     }
   }, [visible]);
 
@@ -370,6 +396,10 @@ function UserProfileModal({
 
   const handleLikeToggle = () => {
     if (likingInProgress) return;
+    if (displayUser.discoverPremiumLocked) {
+      setPremiumSheetOpen(true);
+      return;
+    }
     if (displayUser.areFriends) {
       onUnlike?.();
       return;
@@ -378,6 +408,14 @@ function UserProfileModal({
     setLikedLocal(next);
     if (next) onLike?.();
     else onUnlike?.();
+  };
+
+  const handleMessagePress = () => {
+    if (displayUser.discoverPremiumLocked) {
+      setPremiumSheetOpen(true);
+      return;
+    }
+    onMessage?.();
   };
 
   const handleShare = () => {
@@ -480,7 +518,8 @@ function UserProfileModal({
         animationType="none"
         presentationStyle="fullScreen"
         onRequestClose={() => {
-          if (reasonPickerOpen) setReasonPickerOpen(false);
+          if (premiumSheetOpen) setPremiumSheetOpen(false);
+          else if (reasonPickerOpen) setReasonPickerOpen(false);
           else if (reportOpen) setReportOpen(false);
           else if (blockConfirmOpen) setBlockConfirmOpen(false);
           else if (menuOpen) setMenuOpen(false);
@@ -490,7 +529,7 @@ function UserProfileModal({
         }}
         statusBarTranslucent
       >
-        <SafeAreaView style={styles.container} edges={["bottom"]}>
+        <SafeAreaView style={styles.container} edges={["left", "right"]}>
           <View
             style={[styles.headerBar, { paddingTop: topBtnTop }]}
             pointerEvents="box-none"
@@ -605,10 +644,21 @@ function UserProfileModal({
               onPhotoPress={openPhotoViewer}
               onInfoPress={() => setInfoVisible(true)}
             />
-            <View style={{ height: 24 }} />
+            <View style={{ height: 84 + Math.max(insets.bottom, 12) }} />
           </ScrollView>
 
-          <View style={styles.footer}>
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.footer,
+              { paddingBottom: Math.max(insets.bottom, 12) },
+            ]}
+          >
+            <FooterTransparentFade
+              lightRgb="253, 248, 255"
+              darkRgb="15, 15, 15"
+              topExtend={22}
+            />
             {(onLike || onUnlike) && (
               <TouchableOpacity
                 style={[
@@ -622,11 +672,12 @@ function UserProfileModal({
                 <Ionicons
                   name={alreadyLiked ? "heart" : "heart-outline"}
                   size={20}
-                  color={alreadyLiked ? "#FF4B6E" : "#fff"}
+                  color={alreadyLiked ? "#FF4B6E" : btnFg()}
                 />
                 <Text
                   style={[
                     styles.footerBtnText,
+                    !alreadyLiked && { color: btnFg() },
                     alreadyLiked && { color: "#FF4B6E" },
                   ]}
                 >
@@ -642,7 +693,7 @@ function UserProfileModal({
               <TouchableOpacity
                 style={[styles.footerBtn, styles.footerBtnMsg]}
                 activeOpacity={0.85}
-                onPress={onMessage}
+                onPress={handleMessagePress}
               >
                 <Ionicons name="chatbubble" size={18} color="#fff" />
                 <Text style={styles.footerBtnText}>Message</Text>
@@ -1063,16 +1114,18 @@ function UserProfileModal({
                           <View style={styles.optionsDivider} />
                         ) : null}
                         <View style={styles.optionsInfoRow}>
-                          <View
-                            style={[
-                              styles.optionsInfoIcon,
-                              { backgroundColor: row.color },
-                            ]}
-                          >
+                          <View style={styles.optionsInfoIcon}>
                             <Ionicons
-                              name={row.icon}
-                              size={16}
-                              color="#FFFFFF"
+                              name={
+                                `${row.icon}-outline` as keyof typeof Ionicons.glyphMap
+                              }
+                              size={23}
+                              color={WA.text}
+                              style={{
+                                textShadowColor: WA.text,
+                                textShadowOffset: { width: 0.35, height: 0.35 },
+                                textShadowRadius: 0.45,
+                              }}
                             />
                           </View>
                           <View style={styles.optionsInfoTextWrap}>
@@ -1096,13 +1149,17 @@ function UserProfileModal({
 
                 <View style={[styles.optionsGroup, styles.optionsInfoGroup]}>
                   <View style={styles.optionsInfoRow}>
-                    <View
-                      style={[
-                        styles.optionsInfoIcon,
-                        { backgroundColor: "#4CAF50" },
-                      ]}
-                    >
-                      <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                    <View style={styles.optionsInfoIcon}>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={23}
+                        color={WA.text}
+                        style={{
+                          textShadowColor: WA.text,
+                          textShadowOffset: { width: 0.35, height: 0.35 },
+                          textShadowRadius: 0.45,
+                        }}
+                      />
                     </View>
                     <Text style={styles.optionsInfoLabel}>Interests</Text>
                   </View>
@@ -1123,6 +1180,23 @@ function UserProfileModal({
               </ScrollView>
             </View>
           ) : null}
+
+          <DiscoverPremiumModal
+            inTree
+            visible={premiumSheetOpen}
+            targetUser={displayUser as any}
+            onClose={() => setPremiumSheetOpen(false)}
+            onUnlocked={() => {
+              setPremiumSheetOpen(false);
+              setDisplayUser((prev) =>
+                prev ? { ...prev, discoverPremiumLocked: false } : prev,
+              );
+              onDiscoverPremiumUnlocked?.({
+                ...displayUser,
+                discoverPremiumLocked: false,
+              });
+            }}
+          />
       </Modal>
     </>
   );
@@ -1714,12 +1788,13 @@ const styles = themedStyles(() =>
     borderColor: WA.white,
   },
   userName: {
-    fontSize: 20,
-    fontWeight: "600",
+    fontSize: 24,
+    fontWeight: "700",
     color: WA.text,
+    letterSpacing: -0.3,
   },
   userIdText: {
-    fontSize: 13,
+    fontSize: 14.5,
     color: WA.secondary,
     marginTop: 3,
     letterSpacing: 0.5,
@@ -1792,14 +1867,15 @@ const styles = themedStyles(() =>
     paddingTop: 4,
   },
   footer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
     flexDirection: "row",
     gap: 10,
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 10,
-    backgroundColor: WA.white,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: WA.border,
+    backgroundColor: "transparent",
   },
   footerBtn: {
     flex: 1,
@@ -1807,11 +1883,12 @@ const styles = themedStyles(() =>
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 12,
+    minHeight: 48,
+    paddingVertical: 13,
     borderRadius: 24,
   },
   footerBtnLike: {
-    backgroundColor: WA.teal,
+    backgroundColor: btnBg(),
   },
   footerBtnLiked: {
     backgroundColor: "#FFE8EE",
@@ -1822,7 +1899,7 @@ const styles = themedStyles(() =>
   footerBtnText: {
     color: "#fff",
     fontWeight: "700",
-    fontSize: 14,
+    fontSize: 15.5,
   },
 }),
 );

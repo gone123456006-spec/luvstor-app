@@ -142,6 +142,11 @@ const userSchema = new mongoose.Schema({
   subscriptionExpiresAt: { type: Date, default: null, index: true },
   /** Last processed Razorpay payment for subscription (idempotency) */
   lastSubscriptionPaymentId: { type: String, default: null, index: true },
+  /** Discover Plus (₹49 / week): unlocks the 50 additional Discover profiles & chat */
+  discoverPremiumExpiresAt: { type: Date, default: null, index: true },
+  lastDiscoverPremiumPaymentId: { type: String, default: null, index: true },
+  /** Extra Discover user IDs currently locked for this viewer (cleared on payment) */
+  discoverPremiumLockedIds: { type: [String], default: [] },
   /** Spin allowance within the current 24h window (from first spin) */
   subscriptionSpinsUsedToday: { type: Number, default: 0, min: 0 },
   subscriptionSpinsDate: { type: String, default: null },

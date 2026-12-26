@@ -103,7 +103,13 @@ conversationStateSchema.plugin(require('../utils/cacheVersionPlugin'), {
   relevant: (update, op) => {
     if (op.startsWith('delete') || op === 'findOneAndDelete') return true;
     if (!update) return false;
-    return 'archived' in update || 'archived' in (update.$set || {}) || 'archived' in (update.$setOnInsert || {});
+    const touchesVisibility = (obj) =>
+      !!obj && ('archived' in obj || 'clearedAt' in obj);
+    return (
+      touchesVisibility(update) ||
+      touchesVisibility(update.$set) ||
+      touchesVisibility(update.$setOnInsert)
+    );
   },
 });
 
