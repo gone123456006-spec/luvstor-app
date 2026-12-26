@@ -20,6 +20,7 @@ export type ConversationItem = {
   privacyHidden?: boolean;
   iBlocked?: boolean;
   theyBlocked?: boolean;
+  discoverPremiumLocked?: boolean;
 };
 
 export type ChatFilterKey =
@@ -106,7 +107,38 @@ export function clearChatListCache() {
   persistEmail = null;
 }
 
-/** Load last chat list for this account from disk (instant restore). */
+function mergeFreshRows(
+  diskRows: ConversationItem[],
+  liveRows: ConversationItem[],
+): ConversationItem[] {
+  if (!liveRows.length) return diskRows;
+  if (!diskRows.length) return liveRows;
+  const byId = new Map<string, ConversationItem>();
+  for (const r of diskRows) {
+    if (r?.otherId) byId.set(r.otherId, r);
+  }
+  for (const r of liveRows) {
+    if (!r?.otherId) continue;
+    const prev = byId.get(r.otherId);
+    if (!prev || (r.lastMessageAt || 0) >= (prev.lastMessageAt || 0)) {
+      byId.set(r.otherId, {
+        ...prev,
+        ...r,
+        unread: Math.max(prev?.unread || 0, r.unread || 0),
+      });
+    } else {
+      byId.set(r.otherId, {
+        ...prev,
+        unread: Math.max(prev.unread || 0, r.unread || 0),
+      });
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0),
+  );
+}
+
+/** Load last chat list for this account from disk (instant restore without clobbering live patches). */
 export async function hydrateChatListCache(
   email: string,
   sessionVersion: number,
@@ -117,30 +149,64 @@ export async function hydrateChatListCache(
     return snapshot;
   }
 
+  const liveSameSession =
+    snapshot.sessionVersion === sessionVersion
+      ? snapshot
+      : empty(sessionVersion);
+
   try {
     const raw = await AsyncStorage.getItem(storageKey(persistEmail));
     if (raw) {
       const parsed = JSON.parse(raw) as ChatListSnapshotPersisted;
+      const conversations = mergeFreshRows(
+        Array.isArray(parsed.conversations) ? parsed.conversations : [],
+        liveSameSession.conversations,
+      );
+      const friendRows = mergeFreshRows(
+        Array.isArray(parsed.friendRows) ? parsed.friendRows : [],
+        liveSameSession.friendRows,
+      );
+      const requestRows = mergeFreshRows(
+        Array.isArray(parsed.requestRows) ? parsed.requestRows : [],
+        liveSameSession.requestRows,
+      );
+      const archiveRows = mergeFreshRows(
+        Array.isArray(parsed.archiveRows) ? parsed.archiveRows : [],
+        liveSameSession.archiveRows,
+      );
       snapshot = {
-        conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
-        friendRows: Array.isArray(parsed.friendRows) ? parsed.friendRows : [],
-        requestRows: Array.isArray(parsed.requestRows) ? parsed.requestRows : [],
+        conversations,
+        friendRows,
+        requestRows,
         onlineRows: Array.isArray(parsed.onlineRows) ? parsed.onlineRows : [],
-        archiveRows: Array.isArray(parsed.archiveRows) ? parsed.archiveRows : [],
-        activeFilter: (parsed.activeFilter as ChatFilterKey) || 'All',
-        searchQuery: parsed.searchQuery || '',
+        archiveRows,
+        activeFilter:
+          liveSameSession.activeFilter ||
+          (parsed.activeFilter as ChatFilterKey) ||
+          'All',
+        searchQuery: liveSameSession.searchQuery || parsed.searchQuery || '',
         loaded:
-          (parsed.conversations?.length || 0) > 0 ||
-          (parsed.friendRows?.length || 0) > 0 ||
-          (parsed.requestRows?.length || 0) > 0 ||
-          (parsed.archiveRows?.length || 0) > 0,
+          conversations.length > 0 ||
+          friendRows.length > 0 ||
+          requestRows.length > 0 ||
+          archiveRows.length > 0,
         sessionVersion,
-        at: parsed.at || Date.now(),
+        at: Math.max(parsed.at || 0, liveSameSession.at || 0) || Date.now(),
       };
       return snapshot;
     }
   } catch {
     /* ignore corrupt cache */
+  }
+
+  if (
+    liveSameSession.conversations.length > 0 ||
+    liveSameSession.friendRows.length > 0 ||
+    liveSameSession.requestRows.length > 0 ||
+    liveSameSession.archiveRows.length > 0
+  ) {
+    snapshot = { ...liveSameSession, sessionVersion, loaded: true };
+    return snapshot;
   }
 
   snapshot = empty(sessionVersion);

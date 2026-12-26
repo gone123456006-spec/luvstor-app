@@ -29,7 +29,10 @@ import {
 } from '../utils/auth';
 import { AUTH_USER_KEY, setOnSessionInvalid } from '../utils/api';
 import { clearAuthToken } from '../utils/tokenStore';
-import { clearLegacyGlobalStorage } from '../utils/accountStorage';
+import {
+  clearLegacyGlobalStorage,
+  purgeAccountChatDiskCaches,
+} from '../utils/accountStorage';
 import { hydrateNearbyFeedCache } from '../utils/nearbyFeedCache';
 import { withTimeout } from '../utils/withTimeout';
 
@@ -46,8 +49,31 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function clearLocalSessionOnly() {
+  let currentEmail: string | null = null;
+  try {
+    const rawUser = await AsyncStorage.getItem(AUTH_USER_KEY);
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser) as Partial<AuthUser>;
+      currentEmail = parsed?.email ? String(parsed.email).trim().toLowerCase() : null;
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const { clearAllThreadMemoryCache } = await import('../utils/threadCache');
+    clearAllThreadMemoryCache();
+    const { clearChatListCache } = await import('../utils/chatListCache');
+    clearChatListCache();
+    const { clearPeerProfileMemory } = await import('../utils/peerProfile');
+    clearPeerProfileMemory();
+    const { clearProfileCache } = await import('../utils/profileCache');
+    clearProfileCache();
+  } catch {
+    /* ignore */
+  }
   await clearAuthToken();
   await AsyncStorage.multiRemove([AUTH_USER_KEY, ACTIVE_ACCOUNT_EMAIL_KEY]);
+  await purgeAccountChatDiskCaches(currentEmail);
   await clearLegacyGlobalStorage();
 }
 

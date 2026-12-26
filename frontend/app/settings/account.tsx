@@ -1,6 +1,5 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -11,27 +10,24 @@ import {
   Text,
   TouchableOpacity,
   View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import { useAuth } from '../../contexts/AuthContext';
-import { apiRequest } from '../../utils/api';
-import { getAuthToken } from '../../utils/auth';
-import { getCachedProfile, preloadProfile } from '../../utils/profileCache';
-import { NAV_ICON, SHOW_ROW_CHEVRON } from "../../utils/platformIcons";
-import ListRowTouchable from "../../components/ListRowTouchable";
-import { statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
-
-const WA = themedPalette({
-  bg: '#F5F5F7',
-  white: '#FFFFFF',
-  text: '#1C1B1F',
-  secondary: '#6B7280',
-  border: '#E8E8ED',
-  primary: '#370372',
-  danger: '#FF4B6E',
-  header: '#F5F5F7',
-});
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsHeader,
+  settingsLayout,
+  SettingsRow,
+  SettingsSectionHeader,
+} from "../../components/SettingsGroupedUI";
+import { useAuth } from "../../contexts/AuthContext";
+import { useResponsive } from "../../hooks/useResponsive";
+import { apiRequest } from "../../utils/api";
+import { getAuthToken } from "../../utils/auth";
+import { getCachedProfile, preloadProfile } from "../../utils/profileCache";
+import { btnBg, btnFg, statusBarStyle, tc, themedStyles } from "../../utils/theme";
 
 function GoogleG({ size = 18 }: { size?: number }) {
   return (
@@ -59,16 +55,17 @@ function GoogleG({ size = 18 }: { size?: number }) {
 type LoginInfo = {
   email: string;
   name: string;
-  authProvider: 'google' | 'email' | string;
+  authProvider: "google" | "email" | string;
 };
 
 export default function AccountSettingsScreen() {
   const router = useRouter();
+  const { bottomInset } = useResponsive();
   const { user, signOut } = useAuth();
   const [info, setInfo] = useState<LoginInfo>({
-    email: user?.email || '',
-    name: user?.name || '',
-    authProvider: 'email',
+    email: user?.email || "",
+    name: user?.name || "",
+    authProvider: "email",
   });
   const [loading, setLoading] = useState(true);
   const [logoutVisible, setLogoutVisible] = useState(false);
@@ -82,11 +79,9 @@ export default function AccountSettingsScreen() {
         setLoading(true);
         const cached = getCachedProfile();
         const base: LoginInfo = {
-          email: String(user?.email || '').trim(),
-          name: String(
-            user?.name || cached?.profile?.name || '',
-          ).trim(),
-          authProvider: 'email',
+          email: String(user?.email || "").trim(),
+          name: String(user?.name || cached?.profile?.name || "").trim(),
+          authProvider: "email",
         };
         if (!cancelled) setInfo(base);
 
@@ -96,13 +91,12 @@ export default function AccountSettingsScreen() {
             if (!cancelled) setLoading(false);
             return;
           }
-          const me: any = await apiRequest('/api/users/me', token);
+          const me: any = await apiRequest("/api/users/me", token);
           if (cancelled) return;
           setInfo({
-            email: String(me?.email || base.email || '').trim(),
-            name: String(me?.name || base.name || '').trim(),
-            authProvider:
-              me?.authProvider === 'google' ? 'google' : 'email',
+            email: String(me?.email || base.email || "").trim(),
+            name: String(me?.name || base.name || "").trim(),
+            authProvider: me?.authProvider === "google" ? "google" : "email",
           });
           void preloadProfile({ force: false });
         } catch {
@@ -118,9 +112,10 @@ export default function AccountSettingsScreen() {
     }, [user?.email, user?.name]),
   );
 
-  const isGoogle = info.authProvider === 'google';
-  const displayName = info.name || '—';
-  const displayEmail = info.email || '—';
+  const isGoogle = info.authProvider === "google";
+  const displayName = info.name || "—";
+  const displayEmail = info.email || "—";
+  const brandBg = tc("#6750A4", "bg");
 
   const onLogout = () => setLogoutVisible(true);
 
@@ -130,21 +125,26 @@ export default function AccountSettingsScreen() {
     try {
       await signOut();
       setLogoutVisible(false);
-      router.replace('/login' as any);
+      router.replace("/login" as any);
     } finally {
       setLoggingOut(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={WA.header} />
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar barStyle={statusBarStyle()} />
 
       <Modal
         visible={logoutVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => !loggingOut && setLogoutVisible(false)}
+        onRequestClose={() => {
+          if (!loggingOut) setLogoutVisible(false);
+        }}
       >
         <View style={styles.logoutOverlay}>
           <Pressable
@@ -172,7 +172,7 @@ export default function AccountSettingsScreen() {
                 onPress={confirmLogout}
               >
                 {loggingOut ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : (
                   <Text style={styles.logoutConfirmText}>Logout</Text>
                 )}
@@ -182,202 +182,120 @@ export default function AccountSettingsScreen() {
         </View>
       </Modal>
 
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.backBtn}
-          activeOpacity={0.7}
-        >
-          <Ionicons name={NAV_ICON.back} size={24} color={WA.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Account</Text>
-      </View>
+      <SettingsHeader title="Account" onBack={() => router.back()} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: bottomInset + 28 },
+        ]}
       >
-        <Text style={styles.sectionHint}>Signed in with</Text>
-
-        <View style={styles.listGroup}>
-          {loading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={WA.primary} />
-            </View>
-          ) : (
-            <>
-              <View style={styles.infoRow}>
-                <View
-                  style={[
-                    styles.iconCircle,
-                    {
-                      backgroundColor: isGoogle ? tc('#FFFFFF', "bg") : WA.primary,
-                      borderWidth: isGoogle ? 1 : 0,
-                      borderColor: WA.border,
-                    },
-                  ]}
-                >
-                  {isGoogle ? (
-                    <GoogleG size={18} />
-                  ) : (
-                    <Ionicons name="mail" size={20} color="#fff" />
-                  )}
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>
-                    {isGoogle ? 'Google account' : 'Email login'}
-                  </Text>
-                  <Text style={styles.rowSub}>
-                    {isGoogle
-                      ? 'You signed in with Google'
-                      : 'You signed in with email OTP'}
-                  </Text>
-                </View>
+        <View style={settingsLayout.contentWrap}>
+          <SettingsSectionHeader title="Signed in with" first />
+          <SettingsCard>
+            {loading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color={SETTINGS_UI.primary} />
               </View>
+            ) : (
+              <>
+                <SettingsRow
+                  icon={isGoogle ? undefined : "mail"}
+                  iconBg={brandBg}
+                  iconNode={
+                    isGoogle ? (
+                      <View style={styles.googleBadge}>
+                        <GoogleG size={17} />
+                      </View>
+                    ) : undefined
+                  }
+                  label={isGoogle ? "Google account" : "Email login"}
+                  subtitle={
+                    isGoogle
+                      ? "You signed in with Google"
+                      : "You signed in with email OTP"
+                  }
+                  value={isGoogle ? "Google" : "Email OTP"}
+                />
+                <SettingsDivider inset="icon" />
+                <SettingsRow
+                  icon="person"
+                  iconBg={brandBg}
+                  label="Name"
+                  value={displayName}
+                />
+                <SettingsDivider inset="icon" />
+                <SettingsRow
+                  icon="mail-outline"
+                  iconBg="#0A84FF"
+                  label={isGoogle ? "Google email" : "Login email"}
+                  subtitle={displayEmail}
+                />
+              </>
+            )}
+          </SettingsCard>
 
-              <View style={styles.divider} />
+          <SettingsSectionHeader title="Legal & privacy" />
+          <SettingsCard>
+            <SettingsRow
+              icon="shield-checkmark"
+              iconBg="#0A84FF"
+              label="Privacy Policy"
+              onPress={() => router.push("/settings/privacy-policy" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="document-text"
+              iconBg="#34C759"
+              label="Terms & Conditions"
+              onPress={() => router.push("/settings/terms-conditions" as any)}
+              showChevron
+            />
+          </SettingsCard>
 
-              <View style={styles.infoRow}>
-                <View style={[styles.iconCircle, { backgroundColor: tc('#370372', "bg") }]}>
-                  <Ionicons name="person" size={20} color="#fff" />
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>Name</Text>
-                  <Text style={styles.rowSub} numberOfLines={1}>
-                    {displayName}
-                  </Text>
-                </View>
-              </View>
+          <SettingsSectionHeader title="About" />
+          <SettingsCard>
+            <SettingsRow
+              icon="key-outline"
+              iconBg="#128C7E"
+              label="Permissions"
+              subtitle="Microphone, camera, photos, music & calls"
+              onPress={() => router.push("/settings/permissions" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="phone-portrait-outline"
+              iconBg={brandBg}
+              label="App version"
+              subtitle="Version, build & platform info"
+              onPress={() => router.push("/settings/app-version" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="person-circle-outline"
+              iconBg="#8E8E93"
+              label="Personal details"
+              subtitle="Contact info, name"
+              onPress={() => router.push("/settings/personal-details" as any)}
+              showChevron
+            />
+          </SettingsCard>
 
-              <View style={styles.divider} />
-
-              <View style={styles.infoRow}>
-                <View style={[styles.iconCircle, { backgroundColor: '#4285F4' }]}>
-                  <Ionicons name="mail-outline" size={20} color="#fff" />
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>
-                    {isGoogle ? 'Google email' : 'Login email'}
-                  </Text>
-                  <Text style={styles.rowSub} numberOfLines={2}>
-                    {displayEmail}
-                  </Text>
-                </View>
-              </View>
-            </>
-          )}
-        </View>
-
-        <Text style={styles.sectionHint}>Legal & Privacy</Text>
-        <View style={styles.listGroup}>
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={() => router.push('/settings/privacy-policy' as any)}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: '#4285F4' }]}>
-              <Ionicons name="shield-checkmark" size={20} color="#fff" />
-            </View>
-            <Text style={styles.rowLabelFlex}>Privacy Policy</Text>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
-
-          <View style={styles.divider} />
-
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={() => router.push('/settings/terms-conditions' as any)}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: '#34A853' }]}>
-              <Ionicons name="document-text" size={20} color="#fff" />
-            </View>
-            <Text style={styles.rowLabelFlex}>Terms & Conditions</Text>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
-        </View>
-
-        <Text style={styles.sectionHint}>About</Text>
-        <View style={styles.listGroup}>
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={() => router.push('/settings/permissions' as any)}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: '#128C7E' }]}>
-              <Ionicons name="key-outline" size={20} color="#fff" />
-            </View>
-            <View style={styles.rowContent}>
-              <Text style={styles.rowLabel}>Permissions</Text>
-              <Text style={styles.rowSub}>
-                Microphone, camera, photos, music & calls
-              </Text>
-            </View>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
-
-          <View style={styles.divider} />
-
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={() => router.push('/settings/app-version' as any)}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: tc('#370372', "bg") }]}>
-              <Ionicons name="phone-portrait-outline" size={20} color="#fff" />
-            </View>
-            <View style={styles.rowContent}>
-              <Text style={styles.rowLabel}>App version</Text>
-              <Text style={styles.rowSub}>Version, build & platform info</Text>
-            </View>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
-
-          <View style={styles.divider} />
-
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={() => router.push('/settings/personal-details' as any)}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: '#6B7280' }]}>
-              <Ionicons name="person-circle-outline" size={22} color="#fff" />
-            </View>
-            <View style={styles.rowContent}>
-              <Text style={styles.rowLabel}>Personal details</Text>
-              <Text style={styles.rowSub}>Contact info, name</Text>
-            </View>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
-        </View>
-
-        <Text style={styles.sectionHint}>Session</Text>
-        <View style={styles.listGroup}>
-          <ListRowTouchable
-            style={styles.listRow}
-            activeOpacity={0.7}
-            onPress={onLogout}
-          >
-            <View style={[styles.iconCircle, { backgroundColor: WA.danger }]}>
-              <Ionicons name="log-out" size={20} color="#fff" />
-            </View>
-            <Text style={[styles.rowLabelFlex, { color: WA.danger }]}>
-              Logout
-            </Text>
-            {SHOW_ROW_CHEVRON ? (
-              <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-            ) : null}
-          </ListRowTouchable>
+          <SettingsSectionHeader title="Session" />
+          <SettingsCard>
+            <SettingsRow
+              icon="log-out"
+              iconBg="#FF3B30"
+              label="Logout"
+              destructive
+              onPress={onLogout}
+              showChevron
+            />
+          </SettingsCard>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -386,128 +304,81 @@ export default function AccountSettingsScreen() {
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: WA.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    backgroundColor: WA.header,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: WA.border,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#EFE8F8',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerTitle: { fontSize: 20, fontWeight: '600', color: WA.text },
-  scroll: { paddingBottom: 40, paddingTop: 4 },
-  sectionHint: {
-    fontSize: 14,
-    color: WA.secondary,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 10,
-    lineHeight: 20,
-  },
-  listGroup: { backgroundColor: WA.bg },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: WA.border,
-    marginLeft: 72,
-  },
-  loadingRow: {
-    paddingVertical: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 16,
-  },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 16,
-  },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  rowContent: { flex: 1 },
-  rowLabel: { fontSize: 17, fontWeight: '400', color: WA.text },
-  rowLabelFlex: { flex: 1, fontSize: 17, fontWeight: '400', color: WA.text },
-  rowSub: { fontSize: 13, color: WA.secondary, marginTop: 2 },
-  logoutOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 28,
-  },
-  logoutCard: {
-    width: '100%',
-    maxWidth: 340,
-    backgroundColor: WA.white,
-    borderRadius: 16,
-    paddingTop: 22,
-    paddingBottom: 16,
-    paddingHorizontal: 18,
-  },
-  logoutTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: WA.text,
-    textAlign: 'center',
-  },
-  logoutMessage: {
-    marginTop: 8,
-    fontSize: 14,
-    lineHeight: 20,
-    color: WA.secondary,
-    textAlign: 'center',
-  },
-  logoutActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 20,
-  },
-  logoutBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoutCancelBtn: {
-    backgroundColor: '#EFE8F8',
-  },
-  logoutConfirmBtn: {
-    backgroundColor: WA.primary,
-  },
-  logoutCancelText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: WA.primary,
-  },
-  logoutConfirmText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-  },
-}),
+    scroll: {
+      paddingTop: 4,
+    },
+    loadingRow: {
+      paddingVertical: 28,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    googleBadge: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      backgroundColor: SETTINGS_UI.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: SETTINGS_UI.divider,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    logoutOverlay: {
+      flex: 1,
+      backgroundColor: "rgba(0,0,0,0.45)",
+      justifyContent: "center",
+      alignItems: "center",
+      paddingHorizontal: 28,
+    },
+    logoutCard: {
+      width: "100%",
+      maxWidth: 340,
+      backgroundColor: SETTINGS_UI.card,
+      borderRadius: 24,
+      paddingTop: 24,
+      paddingBottom: 18,
+      paddingHorizontal: 20,
+    },
+    logoutTitle: {
+      fontSize: 19,
+      fontWeight: "700",
+      color: SETTINGS_UI.text,
+      textAlign: "center",
+    },
+    logoutMessage: {
+      marginTop: 8,
+      fontSize: 15,
+      lineHeight: 22,
+      color: SETTINGS_UI.secondary,
+      textAlign: "center",
+    },
+    logoutActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 22,
+    },
+    logoutBtn: {
+      flex: 1,
+      minHeight: 46,
+      borderRadius: 16,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    logoutCancelBtn: {
+      backgroundColor: SETTINGS_UI.primarySoft,
+    },
+    logoutConfirmBtn: {
+      backgroundColor: btnBg(),
+    },
+    logoutCancelText: {
+      fontSize: 16.5,
+      fontWeight: "600",
+      color: SETTINGS_UI.primary,
+    },
+    logoutConfirmText: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: btnFg(),
+    },
+  }),
 );

@@ -1,23 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import { Ionicons } from "@expo/vector-icons";
+import React, { useEffect, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
+  ActivityIndicator,
   Modal,
   ScrollView,
-  ActivityIndicator,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { apiRequest } from '../utils/api';
-import { SHOW_ROW_CHEVRON } from "../utils/platformIcons";
-import { tc, themedStyles } from "../utils/theme";
-
-const PURPLE = '#370372';
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { apiRequest } from "../utils/api";
+import { themedStyles } from "../utils/theme";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+} from "./SettingsGroupedUI";
+import { SmoothBottomSheet } from "./SmoothPopup";
 
 interface ChatStarter {
   id: string;
-  type: 'location' | 'interest' | 'goal' | 'general';
+  type: "location" | "interest" | "goal" | "general";
   text: string;
   context: string;
 }
@@ -39,6 +43,7 @@ export function ChatStarterSheet({
   token,
   onSelectStarter,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [starters, setStarters] = useState<ChatStarter[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -54,11 +59,11 @@ export function ChatStarterSheet({
     try {
       const result = await apiRequest(
         `/api/engagement/chat-starters/${matchedUserId}`,
-        token
+        token,
       );
       setStarters(result.starters || []);
     } catch (err) {
-      console.error('Failed to load chat starters:', err);
+      console.error("Failed to load chat starters:", err);
       setStarters([]);
     } finally {
       setLoading(false);
@@ -70,34 +75,24 @@ export function ChatStarterSheet({
     onClose();
   };
 
-  const getIconForType = (type: string) => {
+  const getIconForType = (type: string): keyof typeof Ionicons.glyphMap => {
     switch (type) {
-      case 'location':
-        return 'location';
-      case 'interest':
-        return 'heart';
-      case 'goal':
-        return 'flag';
+      case "location":
+        return "location";
+      case "interest":
+        return "heart";
+      case "goal":
+        return "flag";
       default:
-        return 'chatbubble';
+        return "chatbubble";
     }
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <TouchableOpacity
-        style={styles.overlay}
-        activeOpacity={1}
-        onPress={onClose}
-      >
-        <View style={styles.sheet} onStartShouldSetResponder={() => true}>
+    <SmoothBottomSheet visible={visible} onClose={onClose}>
+      <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.handle} />
-          
+
           <View style={styles.header}>
             <Text style={styles.title}>Start the conversation</Text>
             <Text style={styles.subtitle}>
@@ -107,137 +102,147 @@ export function ChatStarterSheet({
 
           {loading ? (
             <View style={styles.loaderContainer}>
-              <ActivityIndicator size="large" color={tc(PURPLE, "fg")} />
+              <ActivityIndicator size="large" color={SETTINGS_UI.primary} />
             </View>
           ) : (
-            <ScrollView style={styles.scrollView}>
-              {starters.map((starter) => (
-                <TouchableOpacity
-                  key={starter.id}
-                  style={styles.starterCard}
-                  onPress={() => handleSelectStarter(starter)}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.starterIcon}>
-                    <Ionicons
-                      name={getIconForType(starter.type) as any}
-                      size={20}
-                      color={tc(PURPLE, "fg")}
-                    />
-                  </View>
-                  <View style={styles.starterContent}>
-                    <Text style={styles.starterText}>{starter.text}</Text>
-                    <Text style={styles.starterContext}>{starter.context}</Text>
-                  </View>
-                  {SHOW_ROW_CHEVRON ? (
-                    <Ionicons name="chevron-forward" size={20} color="#ccc" />
-                  ) : null}
-                </TouchableOpacity>
-              ))}
+            <ScrollView
+              style={styles.scrollView}
+              showsVerticalScrollIndicator={false}
+            >
+              <SettingsCard>
+                {starters.map((starter, idx) => (
+                  <React.Fragment key={starter.id}>
+                    {idx > 0 ? <SettingsDivider inset="icon" /> : null}
+                    <TouchableOpacity
+                      style={styles.starterRow}
+                      onPress={() => handleSelectStarter(starter)}
+                      activeOpacity={0.65}
+                    >
+                      <View style={styles.starterIcon}>
+                        <Ionicons
+                          name={getIconForType(starter.type)}
+                          size={17}
+                          color={SETTINGS_UI.primary}
+                        />
+                      </View>
+                      <View style={styles.starterContent}>
+                        <Text style={styles.starterText}>{starter.text}</Text>
+                        <Text style={styles.starterContext}>
+                          {starter.context}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={17}
+                        color={SETTINGS_UI.chevron}
+                      />
+                    </TouchableOpacity>
+                  </React.Fragment>
+                ))}
+              </SettingsCard>
             </ScrollView>
           )}
 
           <TouchableOpacity
             style={styles.closeButton}
             onPress={onClose}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
+            accessibilityRole="button"
           >
             <Text style={styles.closeButtonText}>Cancel</Text>
           </TouchableOpacity>
-        </View>
-      </TouchableOpacity>
-    </Modal>
+      </View>
+    </SmoothBottomSheet>
   );
 }
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: "#F5F6F8",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingBottom: 34,
-    maxHeight: '80%',
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    backgroundColor: '#e0e0e0',
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginTop: 12,
-    marginBottom: 20,
-  },
-  header: {
-    paddingHorizontal: 20,
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#1a1a1a',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#666',
-  },
-  loaderContainer: {
-    paddingVertical: 40,
-    alignItems: 'center',
-  },
-  scrollView: {
-    maxHeight: 400,
-  },
-  starterCard: {
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  starterIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F3E5F5',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  starterContent: {
-    flex: 1,
-    marginRight: 8,
-  },
-  starterText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#1a1a1a',
-    marginBottom: 4,
-  },
-  starterContext: {
-    fontSize: 12,
-    color: '#666',
-  },
-  closeButton: {
-    marginHorizontal: 20,
-    marginTop: 16,
-    paddingVertical: 14,
-    backgroundColor: '#f5f5f5',
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  closeButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#666',
-  },
-}),
+    overlay: {
+      flex: 1,
+      backgroundColor: "rgba(0,0,0,0.45)",
+      justifyContent: "flex-end",
+    },
+    sheet: {
+      backgroundColor: SETTINGS_UI.bg,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      width: "100%",
+      maxWidth: 560,
+      alignSelf: "center",
+      maxHeight: "82%",
+    },
+    handle: {
+      width: 36,
+      height: 4,
+      backgroundColor: SETTINGS_UI.chevron,
+      borderRadius: 2,
+      alignSelf: "center",
+      marginTop: 10,
+      marginBottom: 14,
+    },
+    header: {
+      paddingHorizontal: 22,
+      marginBottom: 14,
+    },
+    title: {
+      fontSize: 20,
+      fontWeight: "700",
+      color: SETTINGS_UI.text,
+      marginBottom: 4,
+    },
+    subtitle: {
+      fontSize: 14,
+      color: SETTINGS_UI.secondary,
+    },
+    loaderContainer: {
+      paddingVertical: 40,
+      alignItems: "center",
+    },
+    scrollView: {
+      maxHeight: 400,
+    },
+    starterRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+      gap: 14,
+    },
+    starterIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      backgroundColor: SETTINGS_UI.primarySoft,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    starterContent: {
+      flex: 1,
+    },
+    starterText: {
+      fontSize: 15,
+      fontWeight: "500",
+      color: SETTINGS_UI.text,
+      marginBottom: 2,
+    },
+    starterContext: {
+      fontSize: 12.5,
+      color: SETTINGS_UI.secondary,
+    },
+    closeButton: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      minHeight: 52,
+      backgroundColor: SETTINGS_UI.card,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    closeButtonText: {
+      fontSize: 16.5,
+      fontWeight: "600",
+      color: SETTINGS_UI.text,
+    },
+  }),
 );

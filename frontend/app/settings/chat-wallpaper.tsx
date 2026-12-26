@@ -22,7 +22,15 @@ import { PaperWallpaper, SceneWallpaper } from "../../components/ChatSceneWallpa
 import ChatWallpaperPattern from "../../components/ChatWallpaperPattern";
 import ColorPickerSheet from "../../components/ColorPickerSheet";
 import DeferredMount from "../../components/DeferredMount";
-import ListRowTouchable from "../../components/ListRowTouchable";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsHeader,
+  settingsLayout,
+  SettingsRow,
+} from "../../components/SettingsGroupedUI";
+import { useResponsive } from "../../hooks/useResponsive";
 import {
   type A11yPrefs,
   autoBubbleColor,
@@ -50,16 +58,16 @@ import {
   type SceneId,
 } from "../../utils/chatScenes";
 import * as Haptics from "../../utils/haptics";
-import { NAV_ICON, SHOW_ROW_CHEVRON } from "../../utils/platformIcons";
-import { statusBarStyle, themedPalette, themedStyles } from "../../utils/theme";
+import { NAV_ICON } from "../../utils/platformIcons";
+import { btnBg, btnFg, statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
 
 const WA = themedPalette({
-  bg: "#F5F5F7",
+  bg: "#F2F2F7",
   white: "#FFFFFF",
-  text: "#1C1B1F",
-  secondary: "#6B7280",
-  border: "#E8E8ED",
-  primary: "#370372",
+  text: "#000000",
+  secondary: "#8E8E93",
+  border: "#E5E5EA",
+  primary: "#6750A4",
   primarySoft: "#EFE8F8",
   frameBorder: "#D1D1D6",
 });
@@ -373,7 +381,7 @@ function WallpaperFill({
   const color =
     c.kind === "custom"
       ? dark
-        ? mixHex(c.color, "#0F0F13", 0.82)
+        ? mixHex(c.color, "#0F0F0F", 0.82)
         : c.color
       : (() => {
           const w = CHAT_WALLPAPERS.find((x) => x.id === c.id) ?? CHAT_WALLPAPERS[0];
@@ -457,6 +465,7 @@ function PhonePreview({
 export default function ChatWallpaperScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { bottomInset } = useResponsive();
   const { width: winW, height: winH } = useWindowDimensions();
   const { prefs, setPref, isDark } = useAccessibility();
   const [view, setView] = useState<View_>("home");
@@ -556,30 +565,26 @@ export default function ChatWallpaperScreen() {
   ];
 
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={WA.bg} />
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar barStyle={statusBarStyle()} />
 
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={goBack}
-          style={styles.backBtn}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <Ionicons name={NAV_ICON.back} size={24} color={WA.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} accessibilityRole="header">
-          {TITLES[view]}
-        </Text>
-      </View>
+      <SettingsHeader title={TITLES[view]} onBack={goBack} />
 
       <ScrollView
         key={view}
-        onLayout={(e) => setContentW(Math.round(e.nativeEvent.layout.width))}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: bottomInset + 32 },
+        ]}
       >
+        <View
+          style={settingsLayout.contentWrap}
+          onLayout={(e) => setContentW(Math.round(e.nativeEvent.layout.width))}
+        >
         {view === "home" ? (
           <>
             <View style={styles.previewWrap}>
@@ -604,7 +609,7 @@ export default function ChatWallpaperScreen() {
                 style={styles.changeBtn}
                 accessibilityRole="button"
               >
-                <Ionicons name="color-palette-outline" size={18} color="#FFFFFF" />
+                <Ionicons name="color-palette-outline" size={18} color={btnFg()} />
                 <Text style={styles.changeText}>Change wallpaper</Text>
               </TouchableOpacity>
             </View>
@@ -630,62 +635,48 @@ export default function ChatWallpaperScreen() {
               ))}
             </ScrollView>
 
-            <View style={styles.card}>
-              <ListRowTouchable
-                style={styles.listRow}
+            <SettingsCard style={styles.actionCard}>
+              <SettingsRow
+                icon="chatbubble"
+                iconBg={myBubbleColor(prefs)}
+                label="Bubble colour"
+                value={
+                  bubbleOptions.find((b) => b.id === prefs.bubbleColor)
+                    ?.label ?? "Auto"
+                }
                 onPress={() => setView("bubbles")}
-                accessibilityRole="button"
-              >
-                <View style={[styles.iconCircleSm, { backgroundColor: myBubbleColor(prefs) }]}>
-                  <Ionicons name="chatbubble" size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>Bubble colour</Text>
-                  <Text style={styles.rowSub}>
-                    {bubbleOptions.find((b) => b.id === prefs.bubbleColor)?.label ?? "Black"}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-              </ListRowTouchable>
-              <View style={styles.cardDivider} />
-              <ListRowTouchable
-                style={styles.listRow}
+                showChevron
+              />
+              <SettingsDivider inset="icon" />
+              <SettingsRow
+                icon="images"
+                iconBg="#34C759"
+                label="Choose from photos"
+                subtitle="Use your own picture"
                 onPress={() => void pickPhoto()}
-                accessibilityRole="button"
-              >
-                <View style={[styles.iconCircleSm, { backgroundColor: "#34A853" }]}>
-                  <Ionicons name="images" size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.rowContent}>
-                  <Text style={styles.rowLabel}>Choose from photos</Text>
-                  <Text style={styles.rowSub}>Use your own picture</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-              </ListRowTouchable>
+                showChevron
+              />
               {current.kind !== "solid" || current.id !== "classic" ? (
                 <>
-                  <View style={styles.cardDivider} />
-                  <ListRowTouchable
-                    style={styles.listRow}
-                    onPress={() => void applyCandidate({ kind: "solid", id: "classic" })}
-                    accessibilityRole="button"
-                  >
-                    <View style={[styles.iconCircleSm, { backgroundColor: "#FF3B30" }]}>
-                      <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                    </View>
-                    <View style={styles.rowContent}>
-                      <Text style={[styles.rowLabel, styles.resetLabel]}>Reset wallpaper</Text>
-                      <Text style={styles.rowSub}>Back to the classic look</Text>
-                    </View>
-                  </ListRowTouchable>
+                  <SettingsDivider inset="icon" />
+                  <SettingsRow
+                    icon="refresh"
+                    iconBg="#FF3B30"
+                    label="Reset wallpaper"
+                    subtitle="Back to the classic look"
+                    destructive
+                    onPress={() =>
+                      void applyCandidate({ kind: "solid", id: "classic" })
+                    }
+                  />
                 </>
               ) : null}
-            </View>
+            </SettingsCard>
           </>
         ) : null}
 
         {view === "categories" ? (
-          <View style={[styles.listGroup, styles.groupTop]}>
+          <SettingsCard style={styles.groupTop}>
             {(
               [
                 {
@@ -730,28 +721,24 @@ export default function ChatWallpaperScreen() {
                   key: "photo",
                   label: "My photos",
                   icon: "images",
-                  color: "#34A853",
+                  color: "#34C759",
                 },
               ] as const
             ).map((row, i) => (
               <React.Fragment key={row.key}>
-                {i > 0 ? <View style={styles.divider} /> : null}
-                <ListRowTouchable
-                  style={styles.listRow}
-                  onPress={() => (row.key === "photo" ? void pickPhoto() : setView(row.key))}
-                  accessibilityRole="button"
-                >
-                  <View style={[styles.iconCircle, { backgroundColor: row.color }]}>
-                    <Ionicons name={row.icon} size={20} color="#FFFFFF" />
-                  </View>
-                  <Text style={[styles.rowLabel, styles.rowFlex]}>{row.label}</Text>
-                  {SHOW_ROW_CHEVRON ? (
-                    <Ionicons name="chevron-forward" size={18} color={WA.secondary} />
-                  ) : null}
-                </ListRowTouchable>
+                {i > 0 ? <SettingsDivider inset="icon" /> : null}
+                <SettingsRow
+                  icon={row.icon}
+                  iconBg={row.color}
+                  label={row.label}
+                  onPress={() =>
+                    row.key === "photo" ? void pickPhoto() : setView(row.key)
+                  }
+                  showChevron
+                />
               </React.Fragment>
             ))}
-          </View>
+          </SettingsCard>
         ) : null}
 
         {gridItems ? (
@@ -856,6 +843,7 @@ export default function ChatWallpaperScreen() {
             </Text>
           </>
         ) : null}
+        </View>
       </ScrollView>
 
       {/* Full-screen preview, like "Set wallpaper" in WhatsApp */}
@@ -922,7 +910,7 @@ export default function ChatWallpaperScreen() {
                 accessibilityRole="button"
               >
                 {busy ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={btnFg()} />
                 ) : (
                   <Text style={styles.setText}>Set wallpaper</Text>
                 )}
@@ -1006,17 +994,17 @@ const styles = themedStyles(() =>
       paddingHorizontal: 26,
       height: 46,
       borderRadius: 23,
-      backgroundColor: "#111111",
+      backgroundColor: btnBg(),
       justifyContent: "center",
       alignItems: "center",
     },
-    changeText: { fontSize: 15, fontWeight: "700", color: "#FFFFFF" },
+    changeText: { fontSize: 16, fontWeight: "700", color: btnFg() },
 
     sectionTitle: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: "600",
-      color: WA.secondary,
-      paddingHorizontal: 20,
+      color: SETTINGS_UI.secondary,
+      paddingHorizontal: 24,
       marginBottom: 10,
     },
     quickRow: { paddingHorizontal: 16, gap: 12, paddingBottom: 4 },
@@ -1029,28 +1017,11 @@ const styles = themedStyles(() =>
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: "rgba(0,0,0,0.12)",
     },
-    quickLabel: { fontSize: 12, color: WA.secondary, maxWidth: 72 },
+    quickLabel: { fontSize: 12, color: SETTINGS_UI.secondary, maxWidth: 72 },
 
-    card: {
-      marginHorizontal: 16,
+    actionCard: {
       marginTop: 22,
-      borderRadius: 16,
-      overflow: "hidden",
-      backgroundColor: WA.white,
     },
-    cardDivider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: WA.border,
-      marginLeft: 64,
-    },
-    iconCircleSm: {
-      width: 32,
-      height: 32,
-      borderRadius: 10,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    resetLabel: { color: "#FF3B30" },
     mockText: { height: 4, borderRadius: 2 },
 
     phone: {
@@ -1071,31 +1042,7 @@ const styles = themedStyles(() =>
     mockBubble: { alignSelf: "flex-end" },
     mockOther: { alignSelf: "flex-start", backgroundColor: WA.white },
 
-    listGroup: { backgroundColor: WA.white },
-    groupTop: { marginTop: 4 },
-    listRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      paddingVertical: 14,
-      paddingHorizontal: 16,
-      gap: 16,
-    },
-    rowContent: { flex: 1 },
-    rowFlex: { flex: 1 },
-    rowLabel: { fontSize: 17, color: WA.text },
-    rowSub: { fontSize: 13, color: WA.secondary, marginTop: 2 },
-    divider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: WA.border,
-      marginLeft: 72,
-    },
-    iconCircle: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      justifyContent: "center",
-      alignItems: "center",
-    },
+    groupTop: { marginTop: 12 },
 
     grid: {
       flexDirection: "row",
@@ -1113,7 +1060,7 @@ const styles = themedStyles(() =>
       borderColor: "rgba(0,0,0,0.12)",
     },
     thumbCustom: { justifyContent: "center", alignItems: "center" },
-    thumbOn: { borderWidth: 3, borderColor: WA.primary },
+    thumbOn: { borderWidth: 3, borderColor: tc("#6750A4", "line") },
     thumbCheck: {
       position: "absolute",
       top: 6,
@@ -1121,20 +1068,20 @@ const styles = themedStyles(() =>
       width: 22,
       height: 22,
       borderRadius: 11,
-      backgroundColor: "#370372",
+      backgroundColor: tc("#6750A4", "bg"),
       justifyContent: "center",
       alignItems: "center",
     },
-    thumbLabel: { fontSize: 12, color: WA.secondary },
-    thumbLabelOn: { color: WA.primary, fontWeight: "600" },
+    thumbLabel: { fontSize: 12, color: SETTINGS_UI.secondary },
+    thumbLabelOn: { color: SETTINGS_UI.primary, fontWeight: "600" },
 
     bubbleGrid: {
       flexDirection: "row",
       flexWrap: "wrap",
       marginHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: 22,
-      backgroundColor: WA.white,
+      paddingVertical: 10,
+      borderRadius: 24,
+      backgroundColor: SETTINGS_UI.card,
     },
     bubbleItem: {
       width: "25%",
@@ -1207,10 +1154,10 @@ const styles = themedStyles(() =>
     setBtn: {
       height: 52,
       borderRadius: 26,
-      backgroundColor: "#111111",
+      backgroundColor: btnBg(),
       justifyContent: "center",
       alignItems: "center",
     },
-    setText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+    setText: { color: btnFg(), fontSize: 17, fontWeight: "700" },
   }),
 );

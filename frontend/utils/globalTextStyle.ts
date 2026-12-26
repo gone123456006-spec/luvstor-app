@@ -28,17 +28,42 @@ function bolder(w: Weight): Weight {
 const RN = require("react-native") as { Text: React.ComponentType<TextProps> };
 const BaseText = RN.Text;
 
+/**
+ * Default max system font scale multiplier applied app-wide so Large / Largest
+ * font settings remain readable without overflowing fixed chrome or buttons.
+ * Individual <Text> components can still pass their own `maxFontSizeMultiplier`.
+ */
+export const DEFAULT_MAX_FONT_SCALE = 1.45;
+
 function BoldAwareText(props: TextProps) {
   const nested = React.useContext(unstable_TextAncestorContext);
-  if (!a11yState.boldAll) return React.createElement(BaseText, props);
+  const maxFontSizeMultiplier =
+    props.maxFontSizeMultiplier ?? DEFAULT_MAX_FONT_SCALE;
+
+  if (!a11yState.boldAll) {
+    if (props.maxFontSizeMultiplier !== undefined) {
+      return React.createElement(BaseText, props);
+    }
+    return React.createElement(BaseText, {
+      ...props,
+      maxFontSizeMultiplier,
+    });
+  }
   const flat = StyleSheet.flatten(props.style);
   // Nested text without its own weight inherits the parent's (already bolder) one
   if (nested && flat?.fontWeight === undefined) {
-    return React.createElement(BaseText, props);
+    if (props.maxFontSizeMultiplier !== undefined) {
+      return React.createElement(BaseText, props);
+    }
+    return React.createElement(BaseText, {
+      ...props,
+      maxFontSizeMultiplier,
+    });
   }
   const fontWeight = bolder(flat?.fontWeight) as TextStyle["fontWeight"];
   return React.createElement(BaseText, {
     ...props,
+    maxFontSizeMultiplier,
     style: [props.style, { fontWeight }],
   });
 }

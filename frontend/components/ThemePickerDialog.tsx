@@ -1,16 +1,25 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { resolveDark, type ThemeMode, useAccessibility } from "../contexts/AccessibilityContext";
+import React, { useEffect, useState } from "react";
+import {
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import {
+  resolveDark,
+  type ThemeMode,
+  useAccessibility,
+} from "../contexts/AccessibilityContext";
 import * as Haptics from "../utils/haptics";
-import { themeState, themedPalette, themedStyles } from "../utils/theme";
-
-const C = themedPalette({
-  card: "#FFFFFF",
-  text: "#1C1B1F",
-  secondary: "#6B7280",
-  primary: "#370372",
-});
+import { btnBg, btnFg, tc, themeState, themedStyles } from "../utils/theme";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+} from "./SettingsGroupedUI";
+import { SmoothCenterDialog } from "./SmoothPopup";
 
 export const THEME_LABELS: Record<ThemeMode, string> = {
   system: "System default",
@@ -20,7 +29,7 @@ export const THEME_LABELS: Record<ThemeMode, string> = {
 
 const ORDER: ThemeMode[] = ["system", "light", "dark"];
 
-/** WhatsApp-style "Choose theme" dialog; the app restyles and returns to `returnTo` */
+/** iOS grouped-card "Choose theme" dialog; the app restyles and returns to `returnTo` */
 export default function ThemePickerDialog({
   visible,
   onClose,
@@ -33,6 +42,10 @@ export default function ThemePickerDialog({
   const { prefs, setPref, remountApp } = useAccessibility();
   const [choice, setChoice] = useState<ThemeMode>(prefs.themeMode);
 
+  useEffect(() => {
+    if (visible) setChoice(prefs.themeMode);
+  }, [visible, prefs.themeMode]);
+
   const apply = () => {
     onClose();
     if (choice === prefs.themeMode) return;
@@ -42,57 +55,75 @@ export default function ThemePickerDialog({
       setPref("themeMode", choice);
       return;
     }
-    remountApp(returnTo, { apply: () => setPref("themeMode", choice), coverDark: toDark });
+    remountApp(returnTo, {
+      apply: () => setPref("themeMode", choice),
+      coverDark: toDark,
+    });
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
-      onShow={() => setChoice(prefs.themeMode)}
-    >
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close">
-        <Pressable style={styles.card} onPress={() => {}}>
+    <SmoothCenterDialog visible={visible} onClose={onClose}>
+      <View style={styles.card}>
           <Text style={styles.title} accessibilityRole="header">
             Choose theme
           </Text>
-          <View accessibilityRole="radiogroup">
-            {ORDER.map((mode) => {
-              const on = choice === mode;
-              return (
-                <TouchableOpacity
-                  key={mode}
-                  style={styles.option}
-                  activeOpacity={0.6}
-                  onPress={() => setChoice(mode)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={THEME_LABELS[mode]}
-                >
-                  <Ionicons
-                    name={on ? "radio-button-on" : "radio-button-off"}
-                    size={24}
-                    color={on ? C.primary : C.secondary}
-                  />
-                  <Text style={styles.optionText}>{THEME_LABELS[mode]}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+
+          <SettingsCard style={styles.optionsCard}>
+            <View accessibilityRole="radiogroup">
+              {ORDER.map((mode, idx) => {
+                const on = choice === mode;
+                return (
+                  <React.Fragment key={mode}>
+                    {idx > 0 ? <SettingsDivider /> : null}
+                    <TouchableOpacity
+                      style={styles.option}
+                      activeOpacity={0.6}
+                      onPress={() => setChoice(mode)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={THEME_LABELS[mode]}
+                    >
+                      <Text style={styles.optionText}>
+                        {THEME_LABELS[mode]}
+                      </Text>
+                      {on ? (
+                        <Ionicons
+                          name="checkmark"
+                          size={21}
+                          color={SETTINGS_UI.primary}
+                        />
+                      ) : null}
+                    </TouchableOpacity>
+                  </React.Fragment>
+                );
+              })}
+            </View>
+          </SettingsCard>
+
+          <SettingsFootnote style={styles.footnote}>
+            Applies immediately across all screens.
+          </SettingsFootnote>
+
           <View style={styles.actions}>
-            <TouchableOpacity onPress={onClose} style={styles.actionBtn} accessibilityRole="button">
-              <Text style={styles.actionText}>Cancel</Text>
+            <TouchableOpacity
+              onPress={onClose}
+              style={[styles.actionBtn, styles.cancelBtn]}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={apply} style={styles.actionBtn} accessibilityRole="button">
-              <Text style={styles.actionText}>OK</Text>
+            <TouchableOpacity
+              onPress={apply}
+              style={[styles.actionBtn, styles.okBtn]}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+            >
+              <Text style={styles.okText}>OK</Text>
             </TouchableOpacity>
           </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+      </View>
+    </SmoothCenterDialog>
   );
 }
 
@@ -102,20 +133,71 @@ const styles = themedStyles(() =>
       flex: 1,
       backgroundColor: "rgba(0,0,0,0.45)",
       justifyContent: "center",
-      paddingHorizontal: 32,
+      paddingHorizontal: 24,
     },
     card: {
-      backgroundColor: C.card,
-      borderRadius: 24,
-      paddingTop: 22,
-      paddingBottom: 10,
-      paddingHorizontal: 22,
+      width: "100%",
+      maxWidth: 400,
+      alignSelf: "center",
+      backgroundColor: SETTINGS_UI.bg,
+      borderRadius: 28,
+      padding: 16,
     },
-    title: { fontSize: 20, fontWeight: "600", color: C.text, marginBottom: 12 },
-    option: { flexDirection: "row", alignItems: "center", gap: 16, paddingVertical: 12 },
-    optionText: { fontSize: 16, color: C.text },
-    actions: { flexDirection: "row", justifyContent: "flex-end", gap: 4, marginTop: 8 },
-    actionBtn: { paddingHorizontal: 14, paddingVertical: 10 },
-    actionText: { fontSize: 15, fontWeight: "600", color: C.primary },
+    title: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: SETTINGS_UI.text,
+      textAlign: "center",
+      marginBottom: 14,
+      marginTop: 4,
+    },
+    optionsCard: {
+      marginHorizontal: 0,
+      borderRadius: 24,
+    },
+    option: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      minHeight: 54,
+      paddingHorizontal: 18,
+      paddingVertical: 14,
+    },
+    optionText: {
+      fontSize: 16.5,
+      color: SETTINGS_UI.text,
+    },
+    footnote: {
+      paddingHorizontal: 14,
+      marginTop: 8,
+      marginBottom: 14,
+    },
+    actions: {
+      flexDirection: "row",
+      gap: 10,
+    },
+    actionBtn: {
+      flex: 1,
+      minHeight: 48,
+      borderRadius: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cancelBtn: {
+      backgroundColor: SETTINGS_UI.card,
+    },
+    okBtn: {
+      backgroundColor: btnBg(),
+    },
+    cancelText: {
+      fontSize: 16.5,
+      fontWeight: "600",
+      color: SETTINGS_UI.text,
+    },
+    okText: {
+      fontSize: 16.5,
+      fontWeight: "700",
+      color: btnFg(),
+    },
   }),
 );

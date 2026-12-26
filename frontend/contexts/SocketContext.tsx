@@ -32,6 +32,14 @@ import {
   isArchivedInChatCache,
   messagePreviewText,
 } from '../utils/chatListPreviewPatch';
+import type { ChatListSnapshot } from '../utils/chatListCache';
+import { canonicalRoomId } from '../utils/chatIsolation';
+import {
+  appendMessageToThreadCache,
+  setThreadCacheAccount,
+  type CachedChatMsg,
+} from '../utils/threadCache';
+import { resolveMediaUrl } from '../utils/media';
 import WhatsAppAvatar from '../components/WhatsAppAvatar';
 import { isPushTrayReady, presentChatMessageNotification } from '../utils/push';
 import { refreshOnReconnect as refreshNearbyOnReconnect } from '../utils/nearbyStore';
@@ -43,7 +51,7 @@ import {
 } from '../utils/connectivity';
 
 /** Away at least this long → verify the socket instead of trusting `connected`. */
-const RESUME_PROBE_AFTER_MS = 15_000;
+const RESUME_PROBE_AFTER_MS = 8_000;
 const RESUME_PROBE_TIMEOUT_MS = 4_000;
 const REJECT_RETRY_BASE_MS = 2_000;
 const REJECT_RETRY_MAX_MS = 30_000;
@@ -138,6 +146,29 @@ type SocketContextValue = {
    * Presence arrives for every user constantly — a subscription instead of
    * context state, so it doesn't re-render every useSocket() consumer.
    */
+  /**
+   * Synchronous subscription fired immediately when SocketContext patches chatListCache.
+   * Prevents double-incrementing unread counts and eliminates React batching lag on Chats list.
+   */
+  subscribeChatPreview: (
+    listener: (
+      next: Pick<
+        ChatListSnapshot,
+        'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+      >,
+      payload: ChatListPreviewPayload,
+    ) => void,
+  ) => () => void;
+  /**
+   * Synchronous subscription fired for every incoming/echoed chat:message event.
+   * Allows the open conversation screen to render immediately without binding its
+   * own delayed async socket listener.
+   */
+  subscribeChatMessage: (listener: (msg: any) => void) => () => void;
+  /** Explicitly register the peer ID currently open in messages/[id].tsx. */
+  setActiveChatPeer: (peerId: string | null) => void;
+  /** Keep nav badge strictly derived from the reconciled Chats list total. */
+  syncUnreadFromChats: (totalUnread: number) => void;
   subscribePresence: (listener: (p: PresenceUpdatePayload) => void) => () => void;
   bumpProfileLocal: (payload: ProfileUpdatePayload) => void;
   bumpChatPreview: (payload: ChatListPreviewPayload) => void;
@@ -161,6 +192,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
   const [socket, setSocket] = useState<Socket | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const prevUnreadRef = useRef(0);
+  prevUnreadRef.current = unreadCount;
   const [notifUnreadCount, setNotifUnreadCount] = useState(0);
   const [notifTick, setNotifTick] = useState(0);
   const [chatListTick, setChatListTick] = useState(0);
@@ -176,6 +209,56 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [profileTick, setProfileTick] = useState(0);
   const [lastProfileUpdate, setLastProfileUpdate] =
     useState<ProfileUpdatePayload | null>(null);
+  const chatPreviewListenersRef = useRef(
+    new Set<
+      (
+        next: Pick<
+          ChatListSnapshot,
+          'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+        >,
+        payload: ChatListPreviewPayload,
+      ) => void
+    >(),
+  );
+  const subscribeChatPreview = useCallback(
+    (
+      listener: (
+        next: Pick<
+          ChatListSnapshot,
+          'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+        >,
+        payload: ChatListPreviewPayload,
+      ) => void,
+    ) => {
+      chatPreviewListenersRef.current.add(listener);
+      return () => {
+        chatPreviewListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+  const chatMessageListenersRef = useRef(new Set<(msg: any) => void>());
+  const subscribeChatMessage = useCallback(
+    (listener: (msg: any) => void) => {
+      chatMessageListenersRef.current.add(listener);
+      return () => {
+        chatMessageListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+  const activeChatPeerRef = useRef<string | null>(null);
+  const setActiveChatPeer = useCallback((peerId: string | null) => {
+    const clean = peerId ? String(peerId).split(/[/?#]/)[0].trim() : null;
+    activeChatPeerRef.current = clean || null;
+  }, []);
+  const syncUnreadFromChats = useCallback((totalUnread: number) => {
+    const safe = Math.max(0, Number(totalUnread) || 0);
+    prevUnreadRef.current = safe;
+    setUnreadCount(safe);
+  }, []);
+  const authEmailRef = useRef<string | null>(user?.email ?? null);
+  authEmailRef.current = user?.email ?? null;
   const presenceListenersRef = useRef(
     new Set<(p: PresenceUpdatePayload) => void>(),
   );
@@ -201,17 +284,33 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const bumpChatPreview = useCallback(
-    (payload: ChatListPreviewPayload) => {
+    (payload: ChatListPreviewPayload): Pick<
+      ChatListSnapshot,
+      'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+    > | null => {
+      let patched: Pick<
+        ChatListSnapshot,
+        'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+      > | null = null;
       // Persist into chat cache immediately (even if Chat tab is not focused)
       try {
         const current = getChatListCache(sessionVersion);
         const next = applyChatListPreviewPatch(current, payload);
+        patched = next;
         setChatListCache({ ...next, sessionVersion, loaded: true });
+        chatPreviewListenersRef.current.forEach((listener) => {
+          try {
+            listener(next, payload);
+          } catch (err) {
+            console.warn('[Socket] chatPreview listener failed:', err);
+          }
+        });
       } catch {
         /* ignore cache write errors */
       }
       setLastChatListPreview(payload);
       setChatPreviewTick((n) => n + 1);
+      return patched;
     },
     [sessionVersion],
   );
@@ -229,7 +328,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         snap.onlineRows.find((r) => r.otherId === id);
       const cleared = Math.max(0, Number(row?.unread) || 0);
 
-      bumpChatPreview({
+      const patched = bumpChatPreview({
         otherUserId: id,
         resetUnread: true,
         name: row?.name,
@@ -237,8 +336,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         gender: row?.gender,
       });
 
-      if (cleared > 0) {
-        setUnreadCount((n) => Math.max(0, n - cleared));
+      if (patched && patched.conversations.length > 0) {
+        const derived = patched.conversations.reduce(
+          (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
+          0,
+        );
+        prevUnreadRef.current = derived;
+        setUnreadCount(derived);
+      } else if (cleared > 0) {
+        setUnreadCount((n) => {
+          const next = Math.max(0, n - cleared);
+          prevUnreadRef.current = next;
+          return next;
+        });
       }
     },
     [sessionVersion, bumpChatPreview],
@@ -278,13 +388,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const data: any = await apiRequest('/api/chat/unread-count', token);
-      if (typeof data?.unread === 'number') setUnreadCount(data.unread);
+      if (typeof data?.unread === 'number') {
+        const changed = data.unread !== prevUnreadRef.current;
+        prevUnreadRef.current = data.unread;
+        setUnreadCount(data.unread);
+        // Whenever the server badge differs, tell the Chats list to reconcile immediately
+        if (changed) bumpChatList();
+      }
     } catch {
       /* ignore */
     } finally {
       g.inflight = false;
     }
-  }, []);
+  }, [bumpChatList]);
 
   /** `force` skips the 8s throttle — use right after the user changes the list. */
   const refreshNotifUnread = useCallback(async (force = false) => {
@@ -338,9 +454,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
    * object tore down and reconnected the socket on unrelated profile/token
    * updates, which delayed messages and duplicated listeners.
    */
-  const authUserId = user?.id ? String(user.id) : null;
+  const rawUid = user?.id || (user as { _id?: string } | null)?._id;
+  const authUserId = rawUid ? String(rawUid).trim() : null;
   const authUserIdRef = useRef<string | null>(authUserId);
   authUserIdRef.current = authUserId;
+  /** Track when the latest handshake started so force-connect won't abort it. */
+  const connectAttemptAtRef = useRef(0);
   /** The server answers presence:ping acks — older backends don't, so no probe. */
   const pingAckSupportedRef = useRef(false);
 
@@ -368,15 +487,25 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       const token = await getAuthToken();
       if (!token || cancelled) return;
 
+      let lastTokenUsed = token;
+      connectAttemptAtRef.current = Date.now();
       setSocketLinkState('connecting');
       active = io(socketBaseUrl(), {
         // Read on every (re)connect — the API renews the token in the background
         auth: (cb) => {
-          void getAuthToken().then((latest) => cb({ token: latest || token }));
+          void getAuthToken().then((latest) => {
+            const resolved = latest || token;
+            lastTokenUsed = resolved;
+            cb({ token: resolved });
+          });
         },
-        transports: ['websocket'],
+        // Prefer WebSocket, gracefully fall back to HTTP long-polling on networks/proxies that block WS upgrades
+        transports: ['websocket', 'polling'],
+        upgrade: true,
+        rememberUpgrade: true,
+        timeout: 15_000,
         reconnection: true,
-        reconnectionDelay: 800,
+        reconnectionDelay: 500,
         reconnectionDelayMax: 5_000,
         reconnectionAttempts: Infinity,
         // Single shared socket. Presence = server connection + heartbeat TTL,
@@ -387,6 +516,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       // A server-side rejection stops socket.io's own reconnect loop; retry
       // with backoff unless the session itself is bad (the API signs out).
       let rejectAttempts = 0;
+      let tokenRetryAttempts = 0;
       let rejectTimer: ReturnType<typeof setTimeout> | null = null;
       let everConnected = false;
       active.on('disconnect', (reason: string) => {
@@ -394,10 +524,24 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         setSocketLinkState('disconnected');
       });
       active.on('connect_error', (err: Error) => {
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn('[Socket] connect_error:', err?.message || err);
+        }
         if (!cancelled) setSocketLinkState('disconnected');
         const s = active;
         if (!s || s.active || cancelled) return;
-        if (/device mismatch|invalid token|no token/i.test(err?.message || '')) return;
+        if (/device mismatch|invalid token|no token/i.test(err?.message || '')) {
+          // If the token was refreshed since our last attempt (e.g. device sync), retry once with the fresh token
+          if (tokenRetryAttempts < 2) {
+            void getAuthToken().then((latest) => {
+              if (cancelled || !latest || latest === lastTokenUsed || s.connected) return;
+              tokenRetryAttempts += 1;
+              connectAttemptAtRef.current = Date.now();
+              s.connect();
+            });
+          }
+          return;
+        }
         if (rejectTimer) clearTimeout(rejectTimer);
         const delay = Math.min(
           REJECT_RETRY_MAX_MS,
@@ -406,12 +550,16 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         rejectAttempts += 1;
         rejectTimer = setTimeout(() => {
           rejectTimer = null;
-          if (!cancelled && !s.connected) s.connect();
+          if (!cancelled && !s.connected) {
+            connectAttemptAtRef.current = Date.now();
+            s.connect();
+          }
         }, delay);
       });
       active.on('connect', () => {
         setSocketLinkState('connected');
         rejectAttempts = 0;
+        tokenRetryAttempts = 0;
         if (rejectTimer) {
           clearTimeout(rejectTimer);
           rejectTimer = null;
@@ -445,7 +593,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       });
 
       active.on('chat:notification', (payload: any) => {
-        const fromId = String(payload.from || '');
+        const fromId = String(payload?.from || '');
+        if (!fromId || fromId === authUserId) return;
         const preview =
           payload.type === 'image'
             ? '📷 Photo'
@@ -453,6 +602,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
               ? '🎵 Voice message'
               : payload.text || 'New message';
         const onThatChat =
+          activeChatPeerRef.current === fromId ||
           pathnameRef.current === `/messages/${fromId}` ||
           pathnameRef.current?.includes(`/messages/${fromId}`);
 
@@ -509,14 +659,83 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         const myId = authUserId;
-        const senderId = String(msg.senderId || '');
-        const receiverId = String(msg.receiverId || '');
+        const senderId = String(msg?.senderId || '').trim();
+        const receiverId = String(msg?.receiverId || '').trim();
+        if (!myId || !senderId || !receiverId) return;
+        if (senderId !== myId && receiverId !== myId) return;
         const otherId = senderId === myId ? receiverId : senderId;
+        if (!otherId || otherId === myId) return;
+        const expectedRoom = canonicalRoomId(myId, otherId);
+        if (msg?.roomId && String(msg.roomId).trim() !== expectedRoom) return;
+
         const fromMe = senderId === myId;
         const onThatChat =
+          activeChatPeerRef.current === otherId ||
           pathnameRef.current === `/messages/${otherId}` ||
           pathnameRef.current?.includes(`/messages/${otherId}`);
         const archived = isArchivedInChatCache(sessionVersion, otherId);
+        const createdMs = Number.isFinite(new Date(msg.createdAt).getTime())
+          ? new Date(msg.createdAt).getTime()
+          : Date.now();
+
+        // Step A: Keep account/room-scoped threadCache up to date even while on Chats list / Discover
+        try {
+          const email = authEmailRef.current;
+          if (email && msg?._id) {
+            setThreadCacheAccount(email);
+            const isDeleted = Boolean(msg.isDeleted);
+            const mediaUrl = isDeleted
+              ? null
+              : resolveMediaUrl(msg.mediaUrl) || msg.mediaUrl || null;
+            const cachedMsg: CachedChatMsg = {
+              _id: String(msg._id),
+              roomId: expectedRoom,
+              sender: fromMe ? 'me' : 'other',
+              text: isDeleted ? '' : msg.text || '',
+              type: msg.type || 'text',
+              mediaUrl,
+              mediaThumb:
+                !isDeleted && !msg.viewOnce && typeof msg.mediaThumb === 'string'
+                  ? msg.mediaThumb
+                  : undefined,
+              localVoiceUri:
+                !isDeleted && msg.type === 'audio' && mediaUrl
+                  ? mediaUrl
+                  : undefined,
+              viewOnce: !!msg.viewOnce,
+              viewOnceOpened: !!msg.viewOnceOpened,
+              callMeta: msg.callMeta || undefined,
+              createdAt: createdMs,
+              pending: false,
+              undelivered: !!msg.undelivered,
+              delivered: msg.undelivered
+                ? false
+                : msg.delivered === true || msg.read === true || msg.delivered == null,
+              read: !!msg.read && !msg.undelivered,
+              isDeleted,
+            };
+            appendMessageToThreadCache(
+              otherId,
+              cachedMsg,
+              expectedRoom,
+              email,
+              msg.clientMsgId ? String(msg.clientMsgId) : null,
+            );
+          }
+        } catch {
+          /* thread cache is best-effort */
+        }
+
+        // Step B: Synchronously deliver to the open conversation screen (zero async wait)
+        chatMessageListenersRef.current.forEach((listener) => {
+          try {
+            listener(msg);
+          } catch (err) {
+            console.warn('[Socket] chatMessage listener failed:', err);
+          }
+        });
+
+        // Step C: Atomically patch Chats list cache + synchronously notify chat.tsx
         // CRITICAL: fromName/fromPhoto are always the SENDER.
         // When fromMe, that is MY profile — never write it onto the peer row.
         const peerProfile = fromMe
@@ -526,25 +745,35 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
               photo: msg.fromPhoto || msg.senderPhoto,
               gender: msg.fromGender || msg.senderGender,
             };
-        bumpChatPreview({
+        const patched = bumpChatPreview({
           otherUserId: otherId,
           lastMessage: messagePreviewText(msg),
-          lastMessageAt: msg.createdAt
-            ? new Date(msg.createdAt).getTime()
-            : Date.now(),
+          lastMessageAt: createdMs,
           incrementUnread: !fromMe && !onThatChat,
           resetUnread: fromMe || onThatChat,
           fromMe,
           ...peerProfile,
         });
-        // Archived unread stays under Archive badge — not the main chat badge
-        if (
+
+        // Step D: Derive nav badge directly from the freshly patched Chats list (same tick!)
+        if (patched && patched.conversations.length > 0) {
+          const derivedUnread = patched.conversations.reduce(
+            (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
+            0,
+          );
+          prevUnreadRef.current = derivedUnread;
+          setUnreadCount(derivedUnread);
+        } else if (
           !archived &&
           !fromMe &&
-          String(msg.receiverId) === myId &&
+          receiverId === myId &&
           !onThatChat
         ) {
-          setUnreadCount((n) => n + 1);
+          setUnreadCount((n) => {
+            const next = n + 1;
+            prevUnreadRef.current = next;
+            return next;
+          });
         }
       });
 
@@ -778,8 +1007,16 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       const s = socket;
       if (s && !s.connected) {
         try {
-          if (opts.force) s.disconnect();
-          s.connect();
+          // Don't abort a fresh in-flight handshake started < 4s ago
+          const handshakeInFlight =
+            s.active && Date.now() - connectAttemptAtRef.current < 4_000;
+          if (opts.force && !handshakeInFlight) {
+            s.disconnect();
+          }
+          if (!handshakeInFlight) {
+            connectAttemptAtRef.current = Date.now();
+            s.connect();
+          }
         } catch {
           /* ignore */
         }
@@ -952,6 +1189,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       lastConversationDeleted,
       profileTick,
       lastProfileUpdate,
+      subscribeChatPreview,
+      subscribeChatMessage,
+      setActiveChatPeer,
+      syncUnreadFromChats,
       subscribePresence,
       bumpProfileLocal,
       bumpChatPreview,
@@ -973,6 +1214,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       lastConversationDeleted,
       profileTick,
       lastProfileUpdate,
+      subscribeChatPreview,
+      subscribeChatMessage,
+      setActiveChatPeer,
+      syncUnreadFromChats,
       subscribePresence,
       bumpProfileLocal,
       bumpChatPreview,

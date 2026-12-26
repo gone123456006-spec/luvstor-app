@@ -24,7 +24,7 @@ import {
   sendLike,
   unlikeUser,
 } from "../../utils/friends";
-import { tc, themedStyles } from "../../utils/theme";
+import { btnBg, btnFg, tc, themedStyles } from "../../utils/theme";
 
 /**
  * Opens a user profile from notification / share links:
@@ -186,7 +186,7 @@ export default function NotificationProfileScreen() {
   };
 
   const onMessage = () => {
-    if (!profileUser) return;
+    if (!profileUser || profileUser.discoverPremiumLocked) return;
     setModalVisible(false);
     router.replace({
       pathname: "/messages/[id]",
@@ -237,6 +237,11 @@ export default function NotificationProfileScreen() {
         onUnlike={onUnlike}
         onMessage={onMessage}
         likingInProgress={liking}
+        onDiscoverPremiumUnlocked={() =>
+          setProfileUser((prev) =>
+            prev ? { ...prev, discoverPremiumLocked: false } : prev,
+          )
+        }
         onBlocked={goBack}
       />
     </SafeAreaView>
@@ -254,25 +259,25 @@ const styles = themedStyles(() =>
     gap: 10,
   },
   title: {
-    fontSize: 18,
+    fontSize: 19.5,
     fontWeight: "700",
     color: "#1C1B1F",
     marginTop: 8,
     textAlign: "center",
   },
   hint: {
-    fontSize: 14,
+    fontSize: 15,
     color: "#49454F",
     textAlign: "center",
-    lineHeight: 20,
+    lineHeight: 22,
   },
   btn: {
     marginTop: 16,
-    backgroundColor: "#6750A4",
+    backgroundColor: btnBg(),
     paddingHorizontal: 28,
     paddingVertical: 12,
     borderRadius: 24,
   },
-  btnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+  btnText: { color: btnFg(), fontWeight: "700", fontSize: 16 },
 }),
 );

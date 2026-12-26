@@ -5,10 +5,10 @@
 import { Platform } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-export const SCREEN_BG = '#F5F5F7';
+export const SCREEN_BG = '#F2F2F7';
 
-/** Icon + label row height (above system nav inset) */
-export const TAB_BAR_CONTENT_HEIGHT = 58;
+/** Floating pill bar height + gap (above system nav inset) */
+export const TAB_BAR_CONTENT_HEIGHT = 70;
 
 /** Extra gap so screen content sits clearly above the absolute tab bar */
 export const TAB_BAR_CONTENT_GAP = 18;

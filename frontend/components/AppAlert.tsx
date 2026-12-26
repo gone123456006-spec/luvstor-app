@@ -11,6 +11,7 @@ import {
   Alert,
   Animated,
   BackHandler,
+  Easing,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -19,13 +20,13 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { getSheetBottomPadding } from "../utils/navigation";
 import {
   sanitizeUserMessage,
   sanitizeUserTitle,
 } from "../utils/userFacingError";
 import { useStableBottomInset } from "../hooks/useStableBottomInset";
-import { useTabBarOverlayInset } from "../hooks/useTabBarOverlayInset";
 import { NAV_ICON } from "../utils/platformIcons";
 import { themedPalette, themedStyles } from "../utils/theme";
 
@@ -58,17 +59,17 @@ type AppAlertContextValue = {
 
 const AppAlertContext = createContext<AppAlertContextValue | null>(null);
 
-/** Same look as the chat Block / Report sheets */
+/** iOS grouped inset-card alert sheet palette */
 const C = themedPalette({
   accent: "#6750A4",
-  danger: "#B3261E",
-  title: "#1C1B1F",
-  message: "#1C1B1F",
-  divider: "#E7E0EC",
-  sheet: "#F5F6F8",
+  danger: "#FF3B30",
+  title: "#000000",
+  message: "#8E8E93",
+  divider: "#E5E5EA",
+  sheet: "#F2F2F7",
   card: "#FFFFFF",
-  closeBg: "#EADDFF",
-  backdrop: "rgba(0, 0, 0, 0.5)",
+  closeBg: "#FFFFFF",
+  backdrop: "rgba(0, 0, 0, 0.42)",
 });
 
 const SHEET_HIDDEN_Y = 420;
@@ -126,8 +127,8 @@ function defaultIcon(btn: AlertButton): keyof typeof Ionicons.glyphMap {
 export const nativeAlert = Alert.alert.bind(Alert);
 
 export function AppAlertProvider({ children }: { children: React.ReactNode }) {
+  const { reduceMotion } = useAccessibility();
   const stableBottom = useStableBottomInset();
-  const tabClearance = useTabBarOverlayInset();
   const [visible, setVisible] = useState(false);
   const [options, setOptions] = useState<AppAlertOptions | null>(null);
   const opacity = useRef(new Animated.Value(0)).current;
@@ -136,41 +137,56 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
   const pendingAction = useRef<(() => void) | null>(null);
 
   const animateIn = useCallback(() => {
+    if (reduceMotion) {
+      opacity.setValue(1);
+      slide.setValue(0);
+      return;
+    }
     opacity.setValue(0);
     slide.setValue(SHEET_HIDDEN_Y);
     Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 200,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.spring(slide, {
         toValue: 0,
-        friction: 10,
-        tension: 70,
+        damping: 26,
+        stiffness: 260,
+        mass: 0.9,
         useNativeDriver: true,
       }),
     ]).start();
-  }, [opacity, slide]);
+  }, [opacity, reduceMotion, slide]);
 
   const animateOut = useCallback(
     (onDone?: () => void) => {
+      if (reduceMotion) {
+        opacity.setValue(0);
+        slide.setValue(SHEET_HIDDEN_Y);
+        onDone?.();
+        return;
+      }
       Animated.parallel([
         Animated.timing(opacity, {
           toValue: 0,
-          duration: 160,
+          duration: 190,
+          easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(slide, {
           toValue: SHEET_HIDDEN_Y,
-          duration: 200,
+          duration: 210,
+          easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
         if (finished) onDone?.();
       });
     },
-    [opacity, slide],
+    [opacity, reduceMotion, slide],
   );
 
   const showAlert = useCallback((opts: AppAlertOptions) => {
@@ -263,9 +279,8 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(() => ({ showAlert }), [showAlert]);
 
-  // Sit just above footer tabs on tab screens; otherwise clear system nav
-  const sheetBottomPad =
-    tabClearance > 0 ? 14 : getSheetBottomPadding(stableBottom);
+  // Always cover the full screen cleanly above the floating tab bar
+  const sheetBottomPad = getSheetBottomPadding(stableBottom);
 
   return (
     <AppAlertContext.Provider value={value}>
@@ -277,9 +292,7 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
             pointerEvents="box-none"
             accessibilityViewIsModal
           >
-            <Animated.View
-              style={[styles.dim, { bottom: tabClearance, opacity }]}
-            >
+            <Animated.View style={[styles.dim, { opacity }]}>
               <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} />
             </Animated.View>
 
@@ -287,12 +300,13 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
               style={[
                 styles.sheet,
                 {
-                  bottom: tabClearance,
+                  bottom: 0,
                   paddingBottom: sheetBottomPad,
                   transform: [{ translateY: slide }],
                 },
               ]}
             >
+              <View style={styles.handle} />
               <View style={styles.header}>
                 <Text style={styles.title} numberOfLines={3}>
                   {options?.title || ""}
@@ -304,7 +318,7 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
                   accessibilityRole="button"
                   accessibilityLabel="Close"
                 >
-                  <Ionicons name="close" size={20} color={C.accent} />
+                  <Ionicons name="close" size={19} color={C.title} />
                 </TouchableOpacity>
               </View>
 
@@ -370,6 +384,7 @@ const styles = themedStyles(() =>
     top: 0,
     left: 0,
     right: 0,
+    bottom: 0,
     backgroundColor: C.backdrop,
   },
   sheet: {
@@ -377,54 +392,66 @@ const styles = themedStyles(() =>
     left: 0,
     right: 0,
     width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
     backgroundColor: C.sheet,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 12,
     zIndex: 1,
     elevation: 1,
   },
+  handle: {
+    alignSelf: "center",
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#C7C7CC",
+  },
   header: {
-    minHeight: 44,
+    minHeight: 42,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 44,
   },
   title: {
-    fontSize: 18,
+    fontSize: 19.5,
     fontWeight: "700",
     color: C.title,
     textAlign: "center",
   },
   closeBtn: {
     position: "absolute",
-    right: 4,
-    top: 0,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    right: 2,
+    top: 3,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: C.closeBg,
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   infoCard: {
     backgroundColor: C.card,
-    borderRadius: 18,
-    paddingHorizontal: 16,
+    borderRadius: 24,
+    paddingHorizontal: 18,
     paddingVertical: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: C.divider,
   },
   infoText: {
-    fontSize: 15,
-    lineHeight: 21,
-    color: C.message,
+    fontSize: 15.5,
+    lineHeight: 22,
+    color: C.title,
   },
   actionCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 22,
+    backgroundColor: C.card,
+    borderRadius: 24,
     overflow: "hidden",
   },
   actionRow: {
@@ -432,17 +459,17 @@ const styles = themedStyles(() =>
     alignItems: "center",
     gap: 14,
     minHeight: 54,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 14,
   },
   actionDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: C.divider,
-    marginLeft: 52,
+    marginLeft: 56,
   },
   actionText: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "500",
   },
 }),

@@ -11,18 +11,18 @@ import {
 } from "react-native";
 import { getSheetBottomPadding } from "../utils/navigation";
 import { useStableBottomInset } from "../hooks/useStableBottomInset";
-import { useTabBarOverlayInset } from "../hooks/useTabBarOverlayInset";
 import { themedPalette, themedStyles } from "../utils/theme";
 
-/** Match AppAlert iOS action sheet tokens */
+/** iOS grouped-card action sheet tokens */
 const C = themedPalette({
-  accent: "#007AFF",
+  accent: "#6750A4",
   danger: "#FF3B30",
   title: "#000000",
-  message: "#3C3C43",
-  divider: "rgba(60, 60, 67, 0.29)",
+  message: "#8E8E93",
+  divider: "#E5E5EA",
+  sheet: "#F2F2F7",
   card: "#FFFFFF",
-  backdrop: "rgba(0, 0, 0, 0.4)",
+  backdrop: "rgba(0, 0, 0, 0.45)",
 });
 
 type Props = {
@@ -49,7 +49,6 @@ export default function DeviceTransferModal({
   onDismiss,
 }: Props) {
   const stableBottom = useStableBottomInset();
-  const tabClearance = useTabBarOverlayInset();
   const opacity = useRef(new Animated.Value(0)).current;
   const slide = useRef(new Animated.Value(48)).current;
 
@@ -86,14 +85,11 @@ export default function DeviceTransferModal({
 
   if (!visible) return null;
 
-  const sheetBottomPad =
-    tabClearance > 0 ? tabClearance : getSheetBottomPadding(stableBottom);
+  const sheetBottomPad = getSheetBottomPadding(stableBottom);
 
   return (
     <View style={styles.host} pointerEvents="box-none">
-      <Animated.View
-        style={[styles.dim, { bottom: tabClearance, opacity }]}
-      >
+      <Animated.View style={[styles.dim, { opacity }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} />
       </Animated.View>
 
@@ -164,6 +160,7 @@ const styles = themedStyles(() =>
     top: 0,
     left: 0,
     right: 0,
+    bottom: 0,
     backgroundColor: C.backdrop,
   },
   sheetWrap: {
@@ -172,30 +169,32 @@ const styles = themedStyles(() =>
     right: 0,
     bottom: 0,
     width: "100%",
-    paddingHorizontal: 10,
-    gap: 8,
+    maxWidth: 540,
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    gap: 10,
   },
   sheetCard: {
-    backgroundColor: "#F5F6F8",
-    borderRadius: 22,
+    backgroundColor: C.card,
+    borderRadius: 24,
     overflow: "hidden",
   },
   sheetHeader: {
     paddingTop: 20,
     paddingBottom: 16,
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     alignItems: "center",
   },
   alertText: {
-    fontSize: 13,
-    fontWeight: "600",
+    fontSize: 14,
+    fontWeight: "700",
     color: C.danger,
     textAlign: "center",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   sheetMessage: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
     color: C.message,
     textAlign: "center",
   },
@@ -204,34 +203,34 @@ const styles = themedStyles(() =>
     backgroundColor: C.divider,
   },
   sheetBtn: {
-    minHeight: 56,
+    minHeight: 54,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: C.card,
   },
   sheetBtnDisabled: {
     opacity: 0.5,
   },
   sheetBtnText: {
-    fontSize: 17,
-    fontWeight: "400",
+    fontSize: 16.5,
+    fontWeight: "600",
     color: C.accent,
   },
   sheetBtnTextDisabled: {
     color: "#8E8E93",
   },
   sheetCancel: {
-    minHeight: 56,
-    borderRadius: 28,
-    backgroundColor: "#FFFFFF",
+    minHeight: 54,
+    borderRadius: 24,
+    backgroundColor: C.card,
     alignItems: "center",
     justifyContent: "center",
   },
   sheetCancelText: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: "600",
-    color: C.accent,
+    color: C.title,
   },
 }),
 );

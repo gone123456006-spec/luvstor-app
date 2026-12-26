@@ -229,6 +229,149 @@ export async function initiateSubscriptionPurchase(
   }
 }
 
+export async function initiateDiscoverPremiumPurchase(
+  authToken: string,
+  userName: string,
+  userEmail: string,
+  targetUserId?: string,
+): Promise<{
+  success: boolean;
+  discoverPremiumActive?: boolean;
+  discoverPremiumExpiresAt?: string;
+  error?: string;
+  orderId?: string;
+}> {
+  let orderId: string | undefined;
+  try {
+    if (!isRazorpayAvailable || !RazorpayCheckout) {
+      return {
+        success: false,
+        error:
+          "Payments need the Luvstor APK (Razorpay is not in Expo Go).",
+      };
+    }
+
+    const order = await apiRequest(
+      "/api/subscriptions/discover-premium/create-order",
+      authToken,
+      {
+        method: "POST",
+        body: JSON.stringify(targetUserId ? { targetUserId } : {}),
+      },
+    );
+
+    if (!order.success || !order.orderId) {
+      return {
+        success: false,
+        error: order.error || "Failed to create order",
+      };
+    }
+
+    orderId = String(order.orderId);
+
+    const payment = await RazorpayCheckout.open({
+      description: "Discover Plus — ₹49 / Week",
+      currency: order.currency || "INR",
+      key: order.keyId,
+      amount: order.amount,
+      name: "Luvstor",
+      order_id: order.orderId,
+      prefill: {
+        name: userName || "User",
+        email: userEmail || "",
+      },
+      theme: { color: "#6750A4" },
+      retry: { enabled: true, max_count: 2 },
+      ...razorpayCheckoutMethods(),
+    });
+
+    try {
+      const verified = await apiRequest(
+        "/api/subscriptions/discover-premium/verify",
+        authToken,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            razorpay_order_id: payment.razorpay_order_id,
+            razorpay_payment_id: payment.razorpay_payment_id,
+            razorpay_signature: payment.razorpay_signature,
+          }),
+        },
+      );
+
+      if (verified.success && verified.verified) {
+        return {
+          success: true,
+          discoverPremiumActive: true,
+          discoverPremiumExpiresAt: verified.discoverPremiumExpiresAt,
+          orderId,
+        };
+      }
+      return { success: false, error: "Verification failed", orderId };
+    } catch (verifyErr: any) {
+      try {
+        const recovered = await apiRequest(
+          "/api/subscriptions/discover-premium/recover",
+          authToken,
+          {
+            method: "POST",
+            body: JSON.stringify({ orderId }),
+          },
+        );
+        if (recovered.success && recovered.verified) {
+          return {
+            success: true,
+            discoverPremiumActive: true,
+            discoverPremiumExpiresAt: recovered.discoverPremiumExpiresAt,
+            orderId,
+          };
+        }
+      } catch {
+        /* surface verify error below */
+      }
+      return {
+        success: false,
+        error: apiErrorMessage(verifyErr, "Verification failed"),
+        orderId,
+      };
+    }
+  } catch (error: any) {
+    if (
+      error?.code === 0 ||
+      /cancel/i.test(String(error?.description || error?.message || ""))
+    ) {
+      return { success: false, error: "Payment cancelled", orderId };
+    }
+    if (orderId) {
+      try {
+        const recovered = await apiRequest(
+          "/api/subscriptions/discover-premium/recover",
+          authToken,
+          {
+            method: "POST",
+            body: JSON.stringify({ orderId }),
+          },
+        );
+        if (recovered.success && recovered.verified) {
+          return {
+            success: true,
+            discoverPremiumActive: true,
+            discoverPremiumExpiresAt: recovered.discoverPremiumExpiresAt,
+            orderId,
+          };
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return {
+      success: false,
+      error: apiErrorMessage(error, "Payment failed"),
+      orderId,
+    };
+  }
+}
+
 export const COMPARISON_ROWS: {
   key: keyof PlanFeatureSet | "chatAccess" | "monthlyTokens";
   label: string;

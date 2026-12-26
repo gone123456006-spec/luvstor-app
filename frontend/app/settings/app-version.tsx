@@ -1,103 +1,93 @@
-import { Ionicons } from '@expo/vector-icons';
-import Constants from 'expo-constants';
-import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import React from 'react';
+import Constants from "expo-constants";
+import { Image } from "expo-image";
+import { useRouter } from "expo-router";
+import React from "react";
+import { Platform, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { NAV_ICON } from "../../utils/platformIcons";
-import { statusBarStyle, themedPalette, themedStyles } from "../../utils/theme";
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsHeader,
+  settingsLayout,
+  SettingsRow,
+} from "../../components/SettingsGroupedUI";
+import { useResponsive } from "../../hooks/useResponsive";
+import { btnBg, statusBarStyle, themedStyles } from "../../utils/theme";
 
-const C = themedPalette({
-  bg: '#F5F5F7',
-  text: '#1C1B1F',
-  secondary: '#49454F',
-  border: '#E7E0EC',
-  purple: '#370372',
-  header: '#F5F5F7',
-});
-
-const LOGO = require('../../assets/images/luvstoer logo.png');
+const LOGO = require("../../assets/images/luvstoer logo.png");
 
 export default function AppVersionScreen() {
   const router = useRouter();
+  const { bottomInset } = useResponsive();
 
   const appVersion =
-    Constants.expoConfig?.version ||
-    Constants.nativeAppVersion ||
-    '1.0.0';
+    Constants.expoConfig?.version || Constants.nativeAppVersion || "1.0.0";
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={C.header} />
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar barStyle={statusBarStyle()} />
 
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.backBtn}
-          activeOpacity={0.7}
-        >
-          <Ionicons name={NAV_ICON.back} size={24} color={C.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>App version</Text>
-      </View>
+      <SettingsHeader title="App version" onBack={() => router.back()} />
 
-      <View style={styles.center}>
-        <Image
-          source={LOGO}
-          style={[styles.logo, { tintColor: C.purple }]}
-          contentFit="contain"
-        />
-        <Text style={styles.version}>Version {appVersion}</Text>
-      </View>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: bottomInset + 28 },
+        ]}
+      >
+        <View style={settingsLayout.contentWrap}>
+          <SettingsCard style={styles.heroCard}>
+            <Image
+              source={LOGO}
+              style={[styles.logo, { tintColor: btnBg() }]}
+              contentFit="contain"
+            />
+            <Text style={styles.caption}>Luvstor</Text>
+          </SettingsCard>
+
+          <SettingsCard style={styles.infoCard}>
+            <SettingsRow label="Version" value={appVersion} />
+            <SettingsDivider />
+            <SettingsRow
+              label="Platform"
+              value={Platform.OS === "ios" ? "iOS" : "Android"}
+            />
+          </SettingsCard>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: C.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    backgroundColor: C.header,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: C.border,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#EFE8F8',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerTitle: { fontSize: 20, fontWeight: '600', color: C.text },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingBottom: 48,
-  },
-  logo: {
-    width: 180,
-    height: 60,
-    marginBottom: 16,
-  },
-  version: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: C.secondary,
-  },
-}),
+    scroll: {
+      paddingTop: 8,
+    },
+    heroCard: {
+      marginTop: 16,
+      paddingVertical: 32,
+      paddingHorizontal: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    logo: {
+      width: 180,
+      height: 60,
+      marginBottom: 10,
+    },
+    caption: {
+      fontSize: 15,
+      fontWeight: "500",
+      color: SETTINGS_UI.secondary,
+    },
+    infoCard: {
+      marginTop: 16,
+    },
+  }),
 );

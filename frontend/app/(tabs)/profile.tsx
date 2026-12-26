@@ -60,21 +60,28 @@ import {
 import { useLiveSubscriptionBadge } from "../../utils/subscriptions";
 import { useTabBarOverlayInset } from "../../hooks/useTabBarOverlayInset";
 import { openPlayStoreToRate } from "../../utils/rateApp";
-import { SHOW_ROW_CHEVRON } from "../../utils/platformIcons";
-import ListRowTouchable from "../../components/ListRowTouchable";
-import { statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+  settingsLayout,
+  SettingsRow,
+  SettingsSectionHeader,
+} from "../../components/SettingsGroupedUI";
+import { btnBg, btnFg, statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
 
-// ── Luvstor theme + WhatsApp-style layout ───────────────────
+// ── Luvstor theme + iOS grouped inset-card layout ───────────
 const WA = themedPalette({
-  bg: "#F5F5F7",
+  bg: "#F2F2F7",
   white: "#FFFFFF",
-  text: "#1C1B1F",
-  secondary: "#49454F",
-  border: "#E7E0EC",
+  text: "#000000",
+  secondary: "#8E8E93",
+  border: "#E5E5EA",
   teal: "#6750A4",
   green: "#6750A4",
   danger: "#FF4B6E",
-  header: "#F5F5F7",
+  header: "#F2F2F7",
   accent: "#FF4B6E",
   primaryContainer: "#EADDFF",
 });
@@ -1249,50 +1256,10 @@ export default function ProfileScreen() {
     }, [sessionVersion, applyProfileSnapshot]),
   );
 
-  const MENU_ITEMS = [
-    {
-      icon: "settings",
-      label: "Settings",
-      color: tc("#6750A4", "fg"),
-      route: "/settings",
-    },
-    {
-      icon: "card",
-      label: "Subscription",
-      color: "#FF4B6E",
-      route: "/subscription",
-    },
-    {
-      icon: "shield-checkmark",
-      label: "Photo verification",
-      color: "#22C55E",
-      route: "/photo-verify",
-    },
-    {
-      icon: "gift",
-      label: "Refer & Get 50 Tokens",
-      color: "#7C3AED",
-      route: "/refer",
-    },
-    {
-      icon: "shield-checkmark",
-      label: "Safety Center",
-      color: "#4CAF50",
-      route: "/safety-center",
-    },
-    {
-      icon: "help-circle",
-      label: "Help & Support",
-      color: "#2196F3",
-      route: "/help-support",
-    },
-    {
-      icon: "star",
-      label: "Rate us",
-      color: "#F59E0B",
-      action: "rate-play-store",
-    },
-  ];
+  const isPhotoVerified =
+    !!profile?.photoVerification?.photoVerified ||
+    profile?.photoVerification?.status === "approved";
+  const brandBg = tc("#6750A4", "bg");
 
   const coverHeight = 148 + Math.max(insets.top, 0);
   const coverUri =
@@ -1300,16 +1267,15 @@ export default function ProfileScreen() {
 
   return (
     <View style={styles.root}>
-    <SafeAreaView style={styles.container} edges={["bottom"]}>
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor="transparent"
-        translucent
-      />
+    <SafeAreaView style={styles.container} edges={["left", "right"]}>
+      <StatusBar barStyle="light-content" translucent />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(tabClearance + 28, 120) },
+        ]}
         style={styles.scrollView}
         bounces={false}
         overScrollMode="never"
@@ -1420,79 +1386,96 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        <ProfileInstagramSection
-          bio={profile?.bio}
-          relationshipGoal={profile?.relationshipGoal}
-          interests={profile?.interests}
-          gallery={gallery}
-          maxSlots={MAX_PROFILE_GALLERY}
-          manageGallery
-          gallerySlotBusy={gallerySlotBusy}
-          onPhotoPress={handleGallerySlotPress}
-          onPhotoLongPress={handleGallerySlotLongPress}
-          onEditPress={openEditProfile}
-          onInfoPress={() => setInfoVisible(true)}
-        />
+        <View style={settingsLayout.contentWrap}>
+          <SettingsCard style={styles.sectionCard}>
+            <ProfileInstagramSection
+              bio={profile?.bio}
+              relationshipGoal={profile?.relationshipGoal}
+              interests={profile?.interests}
+              gallery={gallery}
+              maxSlots={MAX_PROFILE_GALLERY}
+              manageGallery
+              gallerySlotBusy={gallerySlotBusy}
+              onPhotoPress={handleGallerySlotPress}
+              onPhotoLongPress={handleGallerySlotLongPress}
+              onEditPress={openEditProfile}
+              onInfoPress={() => setInfoVisible(true)}
+            />
+          </SettingsCard>
 
-        {/* ── Settings Menu ── */}
-        <Text style={styles.waSectionHint}>More</Text>
-        <View style={[styles.waListGroup, { marginBottom: 40 }]}>
-          {MENU_ITEMS.map((item, index) => (
-            <View key={item.label}>
-              <ListRowTouchable
-                style={styles.waListRow}
-                activeOpacity={0.7}
-                onPress={() => {
-                  if (item.label === "Refer & Get 50 Tokens") {
-                    router.push("/refer" as any);
-                  } else if (item.label === "Settings") {
-                    router.push((item as any).route);
-                  } else if (item.label === "Photo verification") {
-                    router.push("/photo-verify" as any);
-                  } else if (item.label === "Safety Center") {
-                    router.push("/safety-center" as any);
-                  } else if (item.label === "Help & Support") {
-                    router.push("/help-support" as any);
-                  } else if (
-                    item.label === "Rate us" ||
-                    (item as any).action === "rate-play-store"
-                  ) {
-                    void openPlayStoreToRate();
-                  } else if (item.label === "Subscription") {
-                    router.push("/subscription" as any);
-                  } else if ((item as any).route) {
-                    router.push((item as any).route);
-                  } else {
-                    Alert.alert(
-                      item.label,
-                      `Welcome to the ${item.label} section of Luvstor.`,
-                    );
-                  }
-                }}
-              >
-                <View
-                  style={[styles.waIconCircle, { backgroundColor: item.color }]}
-                >
-                  <Ionicons name={item.icon as any} size={20} color="#fff" />
-                </View>
-                <View style={styles.waRowContent}>
-                  <Text style={[styles.waRowLabel, { flex: 0 }]}>
-                    {item.label}
-                  </Text>
-                </View>
-                {SHOW_ROW_CHEVRON ? (
-                  <Ionicons
-                    name="chevron-forward"
-                    size={18}
-                    color={WA.secondary}
-                  />
-                ) : null}
-              </ListRowTouchable>
-              {index < MENU_ITEMS.length - 1 && (
-                <View style={styles.waDivider} />
-              )}
-            </View>
-          ))}
+          {/* ── Grouped Profile Menus ── */}
+          <SettingsSectionHeader title="Account & perks" />
+          <SettingsCard>
+            <SettingsRow
+              icon="settings"
+              iconBg={brandBg}
+              label="Settings"
+              subtitle="Account, notifications, theme, privacy"
+              onPress={() => router.push("/settings" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="card"
+              iconBg="#FF4B6E"
+              label="Subscription"
+              value={liveSubscriptionBadge || undefined}
+              subtitle={
+                !liveSubscriptionBadge ? "Upgrade for extra perks" : undefined
+              }
+              onPress={() => router.push("/subscription" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="shield-checkmark"
+              iconBg="#34C759"
+              label="Photo verification"
+              value={isPhotoVerified ? "Verified" : "Verify"}
+              onPress={() => router.push("/photo-verify" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="gift"
+              iconBg="#7C3AED"
+              label="Refer & Get 50 Tokens"
+              onPress={() => router.push("/refer" as any)}
+              showChevron
+            />
+          </SettingsCard>
+
+          <SettingsSectionHeader title="Support & safety" />
+          <SettingsCard>
+            <SettingsRow
+              icon="shield-checkmark"
+              iconBg="#34C759"
+              label="Safety Center"
+              onPress={() => router.push("/safety-center" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="help-circle"
+              iconBg="#0A84FF"
+              label="Help & Support"
+              onPress={() => router.push("/help-support" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="star"
+              iconBg="#FF9500"
+              label="Rate us"
+              onPress={() => void openPlayStoreToRate()}
+              showChevron
+            />
+          </SettingsCard>
+
+          <SettingsFootnote>
+            Manage your profile details, subscription, verification, and app
+            preferences.
+          </SettingsFootnote>
         </View>
       </ScrollView>
 
@@ -1512,7 +1495,7 @@ export default function ProfileScreen() {
         statusBarTranslucent
       >
         <View style={styles.igEditRoot}>
-          <StatusBar barStyle={statusBarStyle()} backgroundColor={WA.bg} />
+          <StatusBar barStyle={statusBarStyle()} />
           <View style={{ paddingTop: Math.max(insets.top, 0) }}>
             <View style={styles.igEditHeader}>
               <TouchableOpacity
@@ -1558,6 +1541,7 @@ export default function ProfileScreen() {
               ]}
               showsVerticalScrollIndicator={false}
             >
+              <View style={settingsLayout.contentWrap}>
               {/* Avatar — photo edit only here (pencil badge) */}
               <View style={styles.igEditAvatarBlock}>
                 <TouchableOpacity
@@ -1599,7 +1583,7 @@ export default function ProfileScreen() {
               </View>
 
               {/* Fields */}
-              <View style={styles.igEditFields}>
+              <SettingsCard>
                 <View style={styles.igEditRow}>
                   <Text style={styles.igEditLabel}>Name</Text>
                   <TextInput
@@ -1613,6 +1597,7 @@ export default function ProfileScreen() {
                     editable={!savingEdit}
                   />
                 </View>
+                <SettingsDivider />
 
                 <View style={styles.igEditRow}>
                   <Text style={styles.igEditLabel}>Age</Text>
@@ -1629,6 +1614,7 @@ export default function ProfileScreen() {
                     editable={!savingEdit}
                   />
                 </View>
+                <SettingsDivider />
 
                 <View style={styles.igEditRow}>
                   <Text style={styles.igEditLabel}>Height</Text>
@@ -1645,6 +1631,7 @@ export default function ProfileScreen() {
                     editable={!savingEdit}
                   />
                 </View>
+                <SettingsDivider />
 
                 <View style={[styles.igEditRow, styles.igEditRowBio]}>
                   <Text style={[styles.igEditLabel, { paddingTop: 4 }]}>
@@ -1667,153 +1654,166 @@ export default function ProfileScreen() {
                     </Text>
                   </View>
                 </View>
-              </View>
+              </SettingsCard>
 
-              <Text style={styles.igEditSection}>Gender</Text>
-              <View style={styles.igEditChipWrap}>
-                {GENDER_EDIT_OPTIONS.map((g) => {
-                  const selected = editGender === g;
-                  return (
-                    <TouchableOpacity
-                      key={g}
-                      style={[
-                        styles.igEditChip,
-                        selected && styles.igEditChipOn,
-                      ]}
-                      onPress={() => {
-                        if (savingEdit) return;
-                        setEditShowMe((prev) =>
-                          followGenderChange(editGender, prev, g),
-                        );
-                        setEditGender(g);
-                      }}
-                      activeOpacity={0.8}
-                      disabled={savingEdit}
-                    >
-                      <Text
+              <SettingsSectionHeader title="Gender" />
+              <SettingsCard style={styles.igEditChipCard}>
+                <View style={styles.igEditChipWrap}>
+                  {GENDER_EDIT_OPTIONS.map((g) => {
+                    const selected = editGender === g;
+                    return (
+                      <TouchableOpacity
+                        key={g}
                         style={[
-                          styles.igEditChipText,
-                          selected && styles.igEditChipTextOn,
+                          styles.igEditChip,
+                          selected && styles.igEditChipOn,
                         ]}
+                        onPress={() => {
+                          if (savingEdit) return;
+                          setEditShowMe((prev) =>
+                            followGenderChange(editGender, prev, g),
+                          );
+                          setEditGender(g);
+                        }}
+                        activeOpacity={0.8}
+                        disabled={savingEdit}
                       >
-                        {g}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                        <Text
+                          style={[
+                            styles.igEditChipText,
+                            selected && styles.igEditChipTextOn,
+                          ]}
+                        >
+                          {g}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SettingsCard>
 
-              <Text style={styles.igEditSection}>Show me</Text>
-              <View style={styles.igEditChipWrap}>
-                {SHOW_ME_OPTIONS.map((option) => {
-                  const selected = editShowMe === option.value;
-                  return (
-                    <TouchableOpacity
-                      key={option.value}
-                      style={[
-                        styles.igEditChip,
-                        selected && styles.igEditChipOn,
-                      ]}
-                      onPress={() => !savingEdit && setEditShowMe(option.value)}
-                      activeOpacity={0.8}
-                      disabled={savingEdit}
-                    >
-                      <Text
+              <SettingsSectionHeader title="Show me" />
+              <SettingsCard style={styles.igEditChipCard}>
+                <View style={styles.igEditChipWrap}>
+                  {SHOW_ME_OPTIONS.map((option) => {
+                    const selected = editShowMe === option.value;
+                    return (
+                      <TouchableOpacity
+                        key={option.value}
                         style={[
-                          styles.igEditChipText,
-                          selected && styles.igEditChipTextOn,
+                          styles.igEditChip,
+                          selected && styles.igEditChipOn,
                         ]}
+                        onPress={() => !savingEdit && setEditShowMe(option.value)}
+                        activeOpacity={0.8}
+                        disabled={savingEdit}
                       >
-                        {option.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                        <Text
+                          style={[
+                            styles.igEditChipText,
+                            selected && styles.igEditChipTextOn,
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SettingsCard>
 
-              <Text style={styles.igEditSection}>Looking for</Text>
-              <View style={styles.igEditChipWrap}>
-                {GOAL_OPTIONS.map((label) => {
-                  const selected = editGoal === label;
-                  return (
-                    <TouchableOpacity
-                      key={label}
-                      style={[
-                        styles.igEditChip,
-                        selected && styles.igEditChipOn,
-                      ]}
-                      onPress={() => !savingEdit && setEditGoal(label)}
-                      activeOpacity={0.8}
-                      disabled={savingEdit}
-                    >
-                      <Text
+              <SettingsSectionHeader title="Looking for" />
+              <SettingsCard style={styles.igEditChipCard}>
+                <View style={styles.igEditChipWrap}>
+                  {GOAL_OPTIONS.map((label) => {
+                    const selected = editGoal === label;
+                    return (
+                      <TouchableOpacity
+                        key={label}
                         style={[
-                          styles.igEditChipText,
-                          selected && styles.igEditChipTextOn,
+                          styles.igEditChip,
+                          selected && styles.igEditChipOn,
                         ]}
+                        onPress={() => !savingEdit && setEditGoal(label)}
+                        activeOpacity={0.8}
+                        disabled={savingEdit}
                       >
-                        {label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                        <Text
+                          style={[
+                            styles.igEditChipText,
+                            selected && styles.igEditChipTextOn,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SettingsCard>
 
-              <Text style={styles.igEditSection}>Discovery distance</Text>
-              <View style={styles.igEditChipWrap}>
-                {DISTANCE_EDIT_OPTIONS.map((km) => {
-                  const selected = editDistance === km;
-                  return (
-                    <TouchableOpacity
-                      key={km}
-                      style={[
-                        styles.igEditChip,
-                        selected && styles.igEditChipOn,
-                      ]}
-                      onPress={() => !savingEdit && setEditDistance(km)}
-                      activeOpacity={0.8}
-                      disabled={savingEdit}
-                    >
-                      <Text
+              <SettingsSectionHeader title="Discovery distance" />
+              <SettingsCard style={styles.igEditChipCard}>
+                <View style={styles.igEditChipWrap}>
+                  {DISTANCE_EDIT_OPTIONS.map((km) => {
+                    const selected = editDistance === km;
+                    return (
+                      <TouchableOpacity
+                        key={km}
                         style={[
-                          styles.igEditChipText,
-                          selected && styles.igEditChipTextOn,
+                          styles.igEditChip,
+                          selected && styles.igEditChipOn,
                         ]}
+                        onPress={() => !savingEdit && setEditDistance(km)}
+                        activeOpacity={0.8}
+                        disabled={savingEdit}
                       >
-                        {km} km
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                        <Text
+                          style={[
+                            styles.igEditChipText,
+                            selected && styles.igEditChipTextOn,
+                          ]}
+                        >
+                          {km} km
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SettingsCard>
 
-              <Text style={styles.igEditSection}>Interests</Text>
-              <Text style={styles.igEditHint}>Select at least 1</Text>
-              <View style={styles.igEditChipWrap}>
-                {INTEREST_OPTIONS.map((label) => {
-                  const selected = editInterests.includes(label);
-                  return (
-                    <TouchableOpacity
-                      key={label}
-                      style={[
-                        styles.igEditChip,
-                        selected && styles.igEditChipOn,
-                      ]}
-                      onPress={() => !savingEdit && toggleEditInterest(label)}
-                      activeOpacity={0.8}
-                      disabled={savingEdit}
-                    >
-                      <Text
+              <SettingsSectionHeader title="Interests" />
+              <SettingsCard style={styles.igEditChipCard}>
+                <View style={styles.igEditChipWrap}>
+                  {INTEREST_OPTIONS.map((label) => {
+                    const selected = editInterests.includes(label);
+                    return (
+                      <TouchableOpacity
+                        key={label}
                         style={[
-                          styles.igEditChipText,
-                          selected && styles.igEditChipTextOn,
+                          styles.igEditChip,
+                          selected && styles.igEditChipOn,
                         ]}
+                        onPress={() => !savingEdit && toggleEditInterest(label)}
+                        activeOpacity={0.8}
+                        disabled={savingEdit}
                       >
-                        {label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                        <Text
+                          style={[
+                            styles.igEditChipText,
+                            selected && styles.igEditChipTextOn,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </SettingsCard>
+              <SettingsFootnote>
+                Select at least 1 interest to help matches connect with you.
+              </SettingsFootnote>
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
@@ -2712,8 +2712,14 @@ const styles = themedStyles(() =>
     flexGrow: 1,
   },
   coverBlock: {
-    backgroundColor: WA.white,
-    paddingBottom: 16,
+    backgroundColor: SETTINGS_UI.card,
+    paddingBottom: 18,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: "hidden",
+  },
+  sectionCard: {
+    marginTop: 16,
   },
   coverWrap: {
     width: "100%",
@@ -2727,11 +2733,12 @@ const styles = themedStyles(() =>
   coverEditBtn: {
     position: "absolute",
     bottom: 12,
+    minHeight: 32,
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 4,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 100,
     backgroundColor: "rgba(0,0,0,0.55)",
   },
@@ -2767,9 +2774,10 @@ const styles = themedStyles(() =>
     maxWidth: "90%",
   },
   userName: {
-    fontSize: 20,
-    fontWeight: "600",
+    fontSize: 24,
+    fontWeight: "700",
     color: WA.text,
+    letterSpacing: -0.3,
   },
   subBadge: {
     flexDirection: "row",
@@ -2835,12 +2843,12 @@ const styles = themedStyles(() =>
   },
   waRowLabel: {
     flex: 1,
-    fontSize: 17,
+    fontSize: 17.5,
     color: WA.text,
     fontWeight: "400",
   },
   waRowSub: {
-    fontSize: 13,
+    fontSize: 14,
     color: WA.secondary,
     marginTop: 2,
   },
@@ -3007,7 +3015,7 @@ const styles = themedStyles(() =>
   },
   igEditRoot: {
     flex: 1,
-    backgroundColor: "#F5F5F7",
+    backgroundColor: SETTINGS_UI.bg,
     position: "relative",
     overflow: "hidden",
   },
@@ -3015,33 +3023,33 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingTop: 6,
     paddingBottom: 12,
-    minHeight: 44,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#E5E5E5",
-    backgroundColor: "#F5F5F7",
+    minHeight: 48,
+    backgroundColor: SETTINGS_UI.bg,
   },
   igEditHeaderBtn: {
     minWidth: 64,
+    minHeight: 36,
+    justifyContent: "center",
     paddingHorizontal: 4,
     paddingVertical: 4,
   },
   igEditCancel: {
     fontSize: 16,
-    color: WA.secondary,
+    color: SETTINGS_UI.secondary,
     fontWeight: "500",
   },
   igEditTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "700",
-    color: WA.text,
+    color: SETTINGS_UI.text,
   },
   igEditDone: {
     fontSize: 16,
     fontWeight: "700",
-    color: WA.teal,
+    color: SETTINGS_UI.primary,
     textAlign: "right",
   },
   igEditScroll: {
@@ -3049,7 +3057,7 @@ const styles = themedStyles(() =>
   },
   igEditAvatarBlock: {
     alignItems: "center",
-    paddingTop: 28,
+    paddingTop: 22,
     paddingBottom: 20,
   },
   igEditAvatarTap: {
@@ -3078,61 +3086,61 @@ const styles = themedStyles(() =>
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: "#262626",
+    backgroundColor: tc("#6750A4", "bg"),
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,
-    borderColor: "#F5F5F7",
+    borderColor: SETTINGS_UI.bg,
     zIndex: 2,
   },
   igEditIdRow: {
     marginTop: 12,
   },
   igEditFields: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: WA.border,
-    paddingHorizontal: 16,
-    backgroundColor: WA.white,
+    paddingHorizontal: 18,
+    backgroundColor: SETTINGS_UI.card,
   },
   igEditRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: WA.border,
-    minHeight: 48,
+    minHeight: 52,
+    paddingHorizontal: 18,
     paddingVertical: 4,
   },
   igEditRowBio: {
     alignItems: "flex-start",
     paddingTop: 12,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
   igEditLabel: {
-    width: 88,
-    fontSize: 15,
-    color: WA.text,
+    width: 82,
+    fontSize: 16.5,
+    color: SETTINGS_UI.text,
     fontWeight: "500",
   },
   igEditInput: {
     flex: 1,
-    fontSize: 15,
-    color: WA.text,
+    fontSize: 16.5,
+    color: SETTINGS_UI.text,
     paddingVertical: 12,
     paddingRight: 4,
   },
   igEditBioInput: {
     minHeight: 72,
     paddingTop: 0,
-    lineHeight: 20,
+    lineHeight: 22,
   },
   igEditCharCount: {
     alignSelf: "flex-end",
-    fontSize: 12,
-    color: WA.secondary,
+    fontSize: 12.5,
+    color: SETTINGS_UI.secondary,
     marginTop: 4,
   },
+  igEditChipCard: {
+    padding: 14,
+  },
   igEditSection: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "700",
     color: WA.text,
     paddingHorizontal: 16,
@@ -3140,7 +3148,7 @@ const styles = themedStyles(() =>
     paddingBottom: 8,
   },
   igEditHint: {
-    fontSize: 12,
+    fontSize: 13,
     color: WA.secondary,
     paddingHorizontal: 16,
     marginTop: -4,
@@ -3150,28 +3158,26 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    paddingHorizontal: 16,
-    paddingBottom: 4,
   },
   igEditChip: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: WA.white,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: SETTINGS_UI.bg,
     borderWidth: 0,
   },
   igEditChipOn: {
-    backgroundColor: WA.primaryContainer,
+    backgroundColor: btnBg(),
     borderWidth: 0,
   },
   igEditChipText: {
-    fontSize: 13,
-    color: WA.text,
+    fontSize: 14.5,
+    color: SETTINGS_UI.text,
     fontWeight: "500",
   },
   igEditChipTextOn: {
-    color: WA.teal,
-    fontWeight: "700",
+    color: btnFg(),
+    fontWeight: "600",
   },
   waEditRoot: {
     flex: 1,
@@ -3479,19 +3485,19 @@ const styles = themedStyles(() =>
     flex: 1,
   },
   ruleTitle: {
-    fontSize: 15,
+    fontSize: 16.5,
     fontWeight: "700",
     color: "#1C1B1F",
   },
   ruleDesc: {
-    fontSize: 13,
+    fontSize: 14.5,
     color: "#49454F",
-    lineHeight: 18,
+    lineHeight: 20,
     marginTop: 4,
   },
 
   modalDoneBtn: {
-    backgroundColor: "#6750A4",
+    backgroundColor: btnBg(),
     borderRadius: 100,
     height: 48,
     justifyContent: "center",
@@ -3499,8 +3505,8 @@ const styles = themedStyles(() =>
     marginTop: 12,
   },
   modalDoneBtnText: {
-    color: "#FFFFFF",
-    fontSize: 15,
+    color: btnFg(),
+    fontSize: 16,
     fontWeight: "700",
   },
 
@@ -3523,20 +3529,20 @@ const styles = themedStyles(() =>
     borderRadius: 100,
   },
   tabButtonActive: {
-    backgroundColor: "#6750A4",
-    shadowColor: "#6750A4",
+    backgroundColor: btnBg(),
+    shadowColor: "#000000",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.12,
     shadowRadius: 4,
     elevation: 2,
   },
   tabButtonText: {
-    fontSize: 13,
+    fontSize: 14.5,
     fontWeight: "600",
     color: "#49454F",
   },
   tabButtonTextActive: {
-    color: "#FFFFFF",
+    color: btnFg(),
   },
   checklistIntroCard: {
     flexDirection: "row",
@@ -3591,7 +3597,7 @@ const styles = themedStyles(() =>
   },
   checklistText: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15.5,
     color: "#1C1B1F",
     fontWeight: "600",
   },
@@ -3687,7 +3693,7 @@ const styles = themedStyles(() =>
     textAlignVertical: "top",
   },
   submitTicketBtn: {
-    backgroundColor: "#6750A4",
+    backgroundColor: btnBg(),
     borderRadius: 100,
     height: 48,
     justifyContent: "center",
@@ -3704,8 +3710,8 @@ const styles = themedStyles(() =>
     elevation: 0,
   },
   submitTicketText: {
-    color: "#FFFFFF",
-    fontSize: 15,
+    color: btnFg(),
+    fontSize: 16,
     fontWeight: "700",
   },
 
@@ -3880,9 +3886,9 @@ const styles = themedStyles(() =>
     color: "#007AFF",
   },
   photoOptionsContainer: {
-    backgroundColor: "#F5F6F8",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    backgroundColor: SETTINGS_UI.bg,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingTop: 10,
     paddingHorizontal: 16,
     paddingBottom: 8,
@@ -3894,7 +3900,7 @@ const styles = themedStyles(() =>
   photoOptionsTitle: {
     fontSize: 16,
     fontWeight: "700",
-    color: C.onSurface,
+    color: SETTINGS_UI.text,
     textAlign: "center",
     marginBottom: 16,
   },
@@ -3902,10 +3908,10 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     alignItems: "center",
     gap: 16,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    borderRadius: 28,
-    backgroundColor: "#FFFFFF",
+    paddingVertical: 15,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    backgroundColor: SETTINGS_UI.card,
     marginBottom: 8,
   },
   photoOptionText: {

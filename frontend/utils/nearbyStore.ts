@@ -528,6 +528,19 @@ export function removeUser(id: string) {
   );
 }
 
+/** Unlock the 50 additional Discover users in memory & silently re-hydrate full profiles. */
+export function unlockDiscoverPremiumLocally() {
+  if (state.users.some((u) => u.discoverPremiumLocked)) {
+    const next = state.users.map((u) =>
+      u.discoverPremiumLocked ? { ...u, discoverPremiumLocked: false } : u,
+    );
+    applyUsers(next, {}, true);
+  }
+  if (state.email && lastPrefs) {
+    void refresh({ prefs: lastPrefs, reason: 'sync' });
+  }
+}
+
 export function ensureAppStateBound() {
   if (appStateBound) return;
   appStateBound = true;

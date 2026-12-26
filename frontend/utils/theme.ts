@@ -11,20 +11,20 @@ export const themeState = { dark: false };
 
 export type ColorRole = "bg" | "fg" | "line";
 
-/** Dark palette */
+/** Dark palette — YouTube dark mode neutral charcoal */
 export const D = {
-  page: "#0F0F13",
-  sheet: "#141418",
-  surface: "#1E1E24",
-  fill: "#2A2A31",
-  line: "#2E2E36",
-  text: "#ECECF1",
-  text2: "#A7A7B2",
-  text3: "#80808B",
-  tint: "#2B2240",
-  tintLine: "#3A2F55",
+  page: "#0F0F0F",
+  sheet: "#181818",
+  surface: "#212121",
+  fill: "#272727",
+  line: "#303030",
+  text: "#F1F1F1",
+  text2: "#AAAAAA",
+  text3: "#717171",
+  tint: "#272727",
+  tintLine: "#383838",
   primary: "#9473EC",
-  chat: "#0C0B10",
+  chat: "#0F0F0F",
 } as const;
 
 /** Text on the yellow brand button; kept out of the maps so it stays dark in both themes */
@@ -36,6 +36,7 @@ const AMBER_TINT = "#3A2F16";
 const BG: Record<string, string> = {
   "#FFFFFF": D.surface,
   "#F5F5F7": D.page,
+  "#F2F2F7": D.page,
   "#F2F2F2": D.page,
   "#F5F5F5": D.page,
   "#FAFAFA": D.page,
@@ -80,7 +81,8 @@ const BG: Record<string, string> = {
   "#FFF3E0": AMBER_TINT,
   "#DCF8C6": "#1F3A26",
   "#ECE5DD": D.chat,
-  "#111111": "#2B2738",
+  "#111111": "#272727",
+  "#0F0F0F": "#FFFFFF",
   "#370372": D.primary,
   "#6750A4": "#7A5FC8",
 };
@@ -105,12 +107,16 @@ const FG: Record<string, string> = {
   "#666666": D.text2,
   "#6B6B6B": D.text2,
   "#79747E": D.text3,
+  "#8E8E93": D.text2,
+  "#AEAEB2": D.text3,
+  "#C7C7CC": D.text3,
   "#8E8E8E": D.text3,
   "#999999": D.text3,
   "#777777": D.text3,
   "#8696A0": D.text3,
   "#3B4A54": D.text2,
   "#9AA3A9": D.text3,
+  "#FEFEFE": "#0F0F0F",
   "#370372": D.primary,
   "#6750A4": D.primary,
   "#4C1D95": D.primary,
@@ -119,6 +125,7 @@ const FG: Record<string, string> = {
 const LINE: Record<string, string> = {
   "#FFFFFF": D.surface,
   "#E7E0EC": D.line,
+  "#E5E5EA": D.line,
   "#E8E8ED": D.line,
   "#DBDBDB": D.line,
   "#E5E5E5": D.line,
@@ -153,7 +160,7 @@ function darkRgba(c: string, role: ColorRole): string | undefined {
   if (!m) return undefined;
   const [r, g, b, a] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
   if (r + g + b <= 60 && a <= 0.15) return `rgba(255,255,255,${Math.min(0.2, a * 1.4).toFixed(2)})`;
-  if (role === "bg" && r > 220 && g > 220 && b > 220 && a >= 0.5) return `rgba(20,20,24,${a})`;
+  if (role === "bg" && r > 220 && g > 220 && b > 220 && a >= 0.5) return `rgba(15,15,15,${a})`;
   return undefined;
 }
 
@@ -256,4 +263,14 @@ export function themedPalette<T extends Record<string, string>>(palette: T): T {
 /** RN <StatusBar barStyle> for the current theme */
 export function statusBarStyle(): "light-content" | "dark-content" {
   return themeState.dark ? "light-content" : "dark-content";
+}
+
+/** Primary action button & brand logo fill: black in light mode, white in dark mode */
+export function btnBg(): string {
+  return themeState.dark && !buildingLight ? "#FFFFFF" : "#0F0F0F";
+}
+
+/** Primary action button text/icon: white in light mode, black in dark mode */
+export function btnFg(): string {
+  return themeState.dark && !buildingLight ? "#0F0F0F" : "#FEFEFE";
 }

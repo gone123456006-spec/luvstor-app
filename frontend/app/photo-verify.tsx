@@ -15,6 +15,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+  SettingsHeader,
+  settingsLayout,
+  SettingsRow,
+  SettingsSectionHeader,
+} from '../components/SettingsGroupedUI';
+import { useResponsive } from '../hooks/useResponsive';
 import { getAuthToken } from '../utils/auth';
 import { uploadImageDurable } from '../utils/uploadMedia';
 import { userFacingMessage } from '../utils/userFacingError';
@@ -25,14 +36,13 @@ import {
   PhotoVerification,
   submitPhotoVerification,
 } from '../utils/verification';
-import { NAV_ICON } from "../utils/platformIcons";
-import { statusBarStyle, tc, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, statusBarStyle, tc, themedStyles } from "../utils/theme";
 import { useAccessibility } from "../contexts/AccessibilityContext";
 
 const ANALYSIS_MS = 30 * 60 * 1000;
 const POLL_MS = 20_000;
 const COUNTDOWN_SEC = 3;
-const BRAND = '#370372';
+const BRAND = '#6750A4';
 
 type PoseId = 'smile' | 'turn_left' | 'turn_right';
 
@@ -304,6 +314,7 @@ function LiveAutoCaptureModal({
  */
 export default function PhotoVerifyScreen() {
   const router = useRouter();
+  const { bottomInset } = useResponsive();
   const { isDark } = useAccessibility();
   const [status, setStatus] = useState<PhotoVerification | null>(null);
   const [challenge, setChallenge] = useState<PhotoChallenge | null>(null);
@@ -582,97 +593,178 @@ export default function PhotoVerifyScreen() {
         ? 'Not matched — try again'
         : 'Auto live verification';
 
+  const statusValue = isApproved
+    ? 'Verified'
+    : isPending
+      ? 'Analysing'
+      : isRejected
+        ? 'Not matched'
+        : 'Not verified';
+  const statusIcon: keyof typeof Ionicons.glyphMap = isApproved
+    ? 'shield-checkmark'
+    : isPending
+      ? 'time'
+      : 'camera';
+  const statusIconBg = isApproved
+    ? '#34C759'
+    : isPending
+      ? '#FF9500'
+      : tc(BRAND, 'bg');
+
+  const VERIFY_STEPS = [
+    'Keep a clear face photo as your DP',
+    'Smile — camera auto-clicks',
+    'Turn left — auto-clicks',
+    'Turn right — auto-clicks',
+    'Wait ~30 min for approve or reject',
+  ];
+
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={['top', 'left', 'right']}
+    >
       <StatusBar barStyle={statusBarStyle()} />
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.back}>
-          <Ionicons name={NAV_ICON.back} size={24} color={tc("#1C1B1F", "fg")} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Photo verification</Text>
-      </View>
+      <SettingsHeader title="Photo verification" onBack={() => router.back()} />
 
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator size="large" color={tc(BRAND, "fg")} />
+          <ActivityIndicator size="large" color={tc(BRAND, 'fg')} />
           <Text style={styles.loadingText}>Loading verification…</Text>
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingBottom: bottomInset + 28 },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
-          {!isApproved ? (
-            <View style={[styles.badge, isDark && fixed.badgeDark]}>
-              <Ionicons
-                name="shield-outline"
-                size={40}
-                color={isDark ? '#D8CCFF' : BRAND}
+          <View style={settingsLayout.contentWrap}>
+            <SettingsCard style={styles.heroCard}>
+              <View
+                style={[
+                  styles.badge,
+                  isApproved && styles.badgeApproved,
+                  !isApproved && isDark && fixed.badgeDark,
+                ]}
+              >
+                <Ionicons
+                  name={isApproved ? 'shield-checkmark' : 'shield-outline'}
+                  size={34}
+                  color={
+                    isApproved
+                      ? SETTINGS_UI.ok
+                      : isDark
+                        ? '#D8CCFF'
+                        : SETTINGS_UI.primary
+                  }
+                />
+              </View>
+              <Text style={[styles.heading, isApproved && fixed.verifiedHeading]}>
+                {heading}
+              </Text>
+              <Text style={styles.copy}>
+                {isApproved
+                  ? 'Your live selfie matched your profile photos. Badge is on Nearby and Explore.'
+                  : isPending
+                    ? 'We are comparing your display photo, gallery images, and this live selfie. About 30 minutes.'
+                    : 'Front camera opens and auto-clicks for Smile, Turn left, and Turn right. Hold each pose — no shutter button.'}
+              </Text>
+
+              {uploading ? (
+                <View style={styles.busyPill}>
+                  <ActivityIndicator color={SETTINGS_UI.primary} size="small" />
+                  <Text style={styles.busyText}>Uploading live selfie…</Text>
+                </View>
+              ) : null}
+
+              {isPending ? (
+                <View style={styles.busyPill}>
+                  <ActivityIndicator color={SETTINGS_UI.primary} size="small" />
+                  <Text style={styles.busyText}>
+                    {remainingMs > 0
+                      ? `Analysing DP + photos + selfie · ${formatRemaining(remainingMs)}`
+                      : 'Almost done…'}
+                  </Text>
+                </View>
+              ) : null}
+            </SettingsCard>
+
+            <SettingsCard style={styles.statusCard}>
+              <SettingsRow
+                icon={statusIcon}
+                iconBg={statusIconBg}
+                label="Status"
+                value={statusValue}
               />
-            </View>
-          ) : null}
-          <Text style={[styles.heading, isApproved && fixed.verifiedHeading]}>{heading}</Text>
-          <Text style={styles.copy}>
-            {isApproved
-              ? 'Your live selfie matched your profile photos. Badge is on Nearby and Explore.'
-              : isPending
-                ? 'We are comparing your display photo, gallery images, and this live selfie. About 30 minutes.'
-                : 'Front camera opens and auto-clicks for Smile, Turn left, and Turn right. Hold each pose — no shutter button.'}
-          </Text>
+            </SettingsCard>
 
-          {loadError ? <Text style={styles.note}>{loadError}</Text> : null}
+            {loadError ? (
+              <SettingsFootnote style={styles.errorNote}>
+                {loadError}
+              </SettingsFootnote>
+            ) : null}
 
-          {!isApproved ? (
-            <View style={styles.steps}>
-              <Text style={styles.stepsTitle}>How it works</Text>
-              <Text style={styles.stepLine}>1. Keep a clear face photo as your DP</Text>
-              <Text style={styles.stepLine}>2. Smile — camera auto-clicks</Text>
-              <Text style={styles.stepLine}>3. Turn left — auto-clicks</Text>
-              <Text style={styles.stepLine}>4. Turn right — auto-clicks</Text>
-              <Text style={styles.stepLine}>5. Wait ~30 min for approve or reject</Text>
-            </View>
-          ) : null}
+            {isRejected && status?.reviewNote ? (
+              <SettingsFootnote style={styles.errorNote}>
+                {status.reviewNote}
+              </SettingsFootnote>
+            ) : null}
 
-          {isRejected && status?.reviewNote ? (
-            <Text style={styles.note}>{status.reviewNote}</Text>
-          ) : null}
+            {!isApproved ? (
+              <>
+                <SettingsSectionHeader title="How it works" />
+                <SettingsCard>
+                  {VERIFY_STEPS.map((step, i) => (
+                    <React.Fragment key={step}>
+                      {i > 0 ? <SettingsDivider inset="icon" /> : null}
+                      <SettingsRow
+                        iconNode={
+                          <View style={styles.stepNumBadge}>
+                            <Text style={styles.stepNumText}>{i + 1}</Text>
+                          </View>
+                        }
+                        label={step}
+                      />
+                    </React.Fragment>
+                  ))}
+                </SettingsCard>
+                <SettingsFootnote>
+                  Front camera clicks automatically for Smile, Turn left, and
+                  Turn right — no shutter button needed.
+                </SettingsFootnote>
+              </>
+            ) : null}
 
-          {uploading ? (
-            <View style={styles.busyRow}>
-              <ActivityIndicator color={tc(BRAND, "fg")} />
-              <Text style={styles.busyText}>Uploading live selfie…</Text>
-            </View>
-          ) : null}
+            {canTakeSelfie ? (
+              <TouchableOpacity
+                style={styles.btn}
+                onPress={() => void startAutoVerify()}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <Ionicons name="scan-outline" size={21} color={btnFg()} />
+                <Text style={styles.btnText}>
+                  {isRejected ? 'Retake auto verify' : 'Start auto verify'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
-          {isPending ? (
-            <View style={styles.busyRow}>
-              <ActivityIndicator color={tc(BRAND, "fg")} />
-              <Text style={styles.busyText}>
-                {remainingMs > 0
-                  ? `Analysing DP + photos + selfie · ${formatRemaining(remainingMs)}`
-                  : 'Almost done…'}
-              </Text>
-            </View>
-          ) : null}
-
-          {canTakeSelfie ? (
-            <TouchableOpacity
-              style={styles.btn}
-              onPress={() => void startAutoVerify()}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="scan-outline" size={22} color="#fff" />
-              <Text style={styles.btnText}>
-                {isRejected ? 'Retake auto verify' : 'Start auto verify'}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-
-          {loadError ? (
-            <TouchableOpacity style={styles.linkBtn} onPress={() => void load()}>
-              <Text style={styles.newPose}>Retry</Text>
-            </TouchableOpacity>
-          ) : null}
+            {loadError ? (
+              <SettingsCard style={styles.retryCard}>
+                <TouchableOpacity
+                  style={styles.retryRow}
+                  onPress={() => void load()}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.newPose}>Retry</Text>
+                </TouchableOpacity>
+              </SettingsCard>
+            ) : null}
+          </View>
         </ScrollView>
       )}
 
@@ -807,106 +899,133 @@ const live = themedStyles(() =>
     marginBottom: 20,
   },
   permBtn: {
-    backgroundColor: BRAND,
+    backgroundColor: btnBg(),
     paddingHorizontal: 22,
     paddingVertical: 14,
     borderRadius: 12,
   },
-  permBtnText: { color: '#fff', fontWeight: '700' },
+  permBtnText: { color: btnFg(), fontWeight: '700', fontSize: 16 },
   cancelText: { color: 'rgba(255,255,255,0.7)' },
 }),
 );
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5F7' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E7E0EC',
-  },
-  back: { padding: 6, marginRight: 4 },
-  title: { fontSize: 18, fontWeight: '700', color: '#1C1B1F' },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingText: { color: '#49454F' },
-  scroll: { padding: 24, alignItems: 'center', paddingBottom: 48 },
-  badge: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: '#EFE8F8',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  heading: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#1C1B1F',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  copy: {
-    textAlign: 'center',
-    color: '#49454F',
-    lineHeight: 20,
-    marginBottom: 16,
-    paddingHorizontal: 4,
-  },
-  steps: {
-    width: '100%',
-    backgroundColor: '#FFF',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E7E0EC',
-  },
-  stepsTitle: {
-    fontWeight: '700',
-    color: '#1C1B1F',
-    marginBottom: 8,
-    fontSize: 15,
-  },
-  stepLine: { color: '#49454F', lineHeight: 22, fontSize: 14 },
-  newPose: { color: BRAND, fontWeight: '600', fontSize: 15 },
-  note: {
-    color: '#B3261E',
-    marginBottom: 12,
-    textAlign: 'center',
-    paddingHorizontal: 8,
-  },
-  busyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginVertical: 10,
-    paddingHorizontal: 8,
-  },
-  busyText: { color: BRAND, fontWeight: '600', flexShrink: 1 },
-  btn: {
-    marginTop: 12,
-    backgroundColor: BRAND,
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderRadius: 14,
-    minWidth: 220,
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  btnText: { color: '#fff', fontWeight: '700', fontSize: 17 },
-  linkBtn: { marginTop: 16, padding: 8 },
-}),
+    centered: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+      backgroundColor: SETTINGS_UI.bg,
+    },
+    loadingText: {
+      color: SETTINGS_UI.secondary,
+      fontSize: 15,
+    },
+    scroll: {
+      paddingTop: 4,
+    },
+    heroCard: {
+      marginTop: 12,
+      paddingVertical: 24,
+      paddingHorizontal: 20,
+      alignItems: 'center',
+    },
+    badge: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      backgroundColor: SETTINGS_UI.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 14,
+    },
+    badgeApproved: {
+      backgroundColor: tc('#E7F8EF', 'bg'),
+    },
+    heading: {
+      fontSize: 22,
+      fontWeight: '700',
+      color: SETTINGS_UI.text,
+      marginBottom: 8,
+      textAlign: 'center',
+    },
+    copy: {
+      textAlign: 'center',
+      color: SETTINGS_UI.secondary,
+      fontSize: 15,
+      lineHeight: 22,
+      paddingHorizontal: 4,
+    },
+    busyPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginTop: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 16,
+      backgroundColor: SETTINGS_UI.primarySoft,
+    },
+    busyText: {
+      color: SETTINGS_UI.primary,
+      fontWeight: '600',
+      fontSize: 14.5,
+      flexShrink: 1,
+    },
+    statusCard: {
+      marginTop: 16,
+    },
+    errorNote: {
+      color: SETTINGS_UI.danger,
+      marginTop: 10,
+    },
+    stepNumBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: SETTINGS_UI.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepNumText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: SETTINGS_UI.primary,
+    },
+    btn: {
+      marginHorizontal: 16,
+      marginTop: 18,
+      minHeight: 52,
+      backgroundColor: btnBg(),
+      paddingHorizontal: 24,
+      paddingVertical: 14,
+      borderRadius: 24,
+      alignItems: 'center',
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: 10,
+    },
+    btnText: {
+      color: btnFg(),
+      fontWeight: '700',
+      fontSize: 17,
+    },
+    retryCard: {
+      marginTop: 14,
+    },
+    retryRow: {
+      minHeight: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 18,
+    },
+    newPose: {
+      color: SETTINGS_UI.primary,
+      fontWeight: '600',
+      fontSize: 16.5,
+    },
+  }),
 );
 
 const fixed = StyleSheet.create({

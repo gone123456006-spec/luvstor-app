@@ -1,38 +1,37 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import OemBatteryCard from "../../components/OemBatteryCard";
+import {
+  SETTINGS_UI,
+  SettingsCard,
+  SettingsDivider,
+  SettingsFootnote,
+  SettingsHeader,
+  settingsLayout,
+  SettingsRow,
+  SettingsSectionHeader,
+} from "../../components/SettingsGroupedUI";
+import { useResponsive } from "../../hooks/useResponsive";
 import {
   AppPermissionId,
   getAllPermissionStatuses,
   PermStatus,
   requestEssentialPermissions,
   requestPermissionById,
-} from '../../utils/appPermissions';
-import { NAV_ICON } from "../../utils/platformIcons";
-import { statusBarStyle, themedPalette, themedStyles } from "../../utils/theme";
-
-const WA = themedPalette({
-  bg: '#F5F5F7',
-  white: '#FFFFFF',
-  text: '#1C1B1F',
-  secondary: '#6B7280',
-  border: '#E8E8ED',
-  primary: '#370372',
-  ok: '#25D366',
-  warn: '#F59E0B',
-  header: '#F5F5F7',
-});
+} from "../../utils/appPermissions";
+import { btnBg, btnFg, statusBarStyle, tc, themedStyles } from "../../utils/theme";
 
 type RowDef = {
   id: AppPermissionId;
@@ -46,68 +45,62 @@ type RowDef = {
 
 const ROWS: RowDef[] = [
   {
-    id: 'calls',
-    icon: 'call',
-    color: '#128C7E',
-    label: 'Calls',
-    sub: 'Microphone + camera for voice & video calls',
+    id: "calls",
+    icon: "call",
+    color: "#128C7E",
+    label: "Calls",
+    sub: "Microphone + camera for voice & video calls",
   },
   {
-    id: 'microphone',
-    icon: 'mic',
-    color: '#EA4335',
-    label: 'Microphone',
-    sub: 'Voice messages and calls',
+    id: "microphone",
+    icon: "mic",
+    color: "#FF3B30",
+    label: "Microphone",
+    sub: "Voice messages and calls",
   },
   {
-    id: 'music',
-    icon: 'musical-notes',
-    color: '#9C27B0',
-    label: 'Music and audio',
-    sub: 'Access audio files on this device',
+    id: "music",
+    icon: "musical-notes",
+    color: "#9C27B0",
+    label: "Music and audio",
+    sub: "Access audio files on this device",
     androidOnly: true,
   },
   {
-    id: 'photos',
-    icon: 'images',
-    color: '#4285F4',
-    label: 'Images and videos',
-    sub: 'Photos and videos for chat & profile',
+    id: "photos",
+    icon: "images",
+    color: "#0A84FF",
+    label: "Images and videos",
+    sub: "Photos and videos for chat & profile",
   },
   {
-    id: 'camera',
-    icon: 'camera',
-    color: '#34A853',
-    label: 'Camera',
-    sub: 'Photos, verification and video calls',
+    id: "camera",
+    icon: "camera",
+    color: "#34C759",
+    label: "Camera",
+    sub: "Photos, verification and video calls",
   },
   {
-    id: 'notifications',
-    icon: 'notifications',
-    color: '#25D366',
-    label: 'Notifications',
-    sub: 'Messages, matches and incoming calls',
+    id: "notifications",
+    icon: "notifications",
+    color: "#34C759",
+    label: "Notifications",
+    sub: "Messages, matches and incoming calls",
   },
 ];
 
 function statusLabel(s: PermStatus): string {
-  if (s === 'granted') return 'Allowed';
-  if (s === 'unavailable') return 'Not needed';
-  if (s === 'undetermined') return 'Not set';
-  return 'Denied';
-}
-
-function statusColor(s: PermStatus): string {
-  if (s === 'granted') return WA.ok;
-  if (s === 'unavailable') return WA.secondary;
-  if (s === 'undetermined') return WA.warn;
-  return '#EA4335';
+  if (s === "granted") return "Allowed";
+  if (s === "unavailable") return "Not needed";
+  if (s === "undetermined") return "Not set";
+  return "Denied";
 }
 
 export default function PermissionsScreen() {
   const router = useRouter();
+  const { bottomInset } = useResponsive();
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<AppPermissionId | 'all' | null>(null);
+  const [busyId, setBusyId] = useState<AppPermissionId | "all" | null>(null);
   const [statuses, setStatuses] = useState<
     Partial<Record<AppPermissionId, PermStatus>>
   >({});
@@ -142,7 +135,7 @@ export default function PermissionsScreen() {
 
   const onAllowAll = async () => {
     if (busyId) return;
-    setBusyId('all');
+    setBusyId("all");
     try {
       await requestEssentialPermissions();
       const snap = await getAllPermissionStatuses();
@@ -153,129 +146,132 @@ export default function PermissionsScreen() {
   };
 
   const visibleRows = ROWS.filter(
-    (r) => !(r.androidOnly && Platform.OS !== 'android'),
+    (r) => !(r.androidOnly && Platform.OS !== "android"),
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={WA.header} />
+    <SafeAreaView
+      style={settingsLayout.container}
+      edges={["top", "left", "right"]}
+    >
+      <StatusBar barStyle={statusBarStyle()} />
 
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.backBtn}
-          activeOpacity={0.7}
-        >
-          <Ionicons name={NAV_ICON.back} size={24} color={WA.text} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Permissions</Text>
-      </View>
+      <SettingsHeader title="Permissions" onBack={() => router.back()} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: bottomInset + 28 },
+        ]}
       >
-        <Text style={styles.sectionHint}>
-          Allow access here — the system will ask inside the app. You do not
-          need to open phone Settings unless you previously blocked a
-          permission.
-        </Text>
+        <View style={settingsLayout.contentWrap}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.allowAllBtn,
+              pressed && styles.btnPressed,
+            ]}
+            android_ripple={{ color: "rgba(255,255,255,0.22)" }}
+            disabled={!!busyId}
+            onPress={onAllowAll}
+            accessibilityRole="button"
+            accessibilityLabel="Allow all permissions"
+          >
+            {busyId === "all" ? (
+              <ActivityIndicator color={btnFg()} />
+            ) : (
+              <>
+                <Ionicons name="checkmark-circle" size={20} color={btnFg()} />
+                <Text style={styles.allowAllText}>Allow all</Text>
+              </>
+            )}
+          </Pressable>
 
-        <TouchableOpacity
-          style={styles.allowAllBtn}
-          activeOpacity={0.85}
-          disabled={!!busyId}
-          onPress={onAllowAll}
-        >
-          {busyId === 'all' ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Ionicons name="checkmark-circle" size={20} color="#fff" />
-              <Text style={styles.allowAllText}>Allow all</Text>
-            </>
-          )}
-        </TouchableOpacity>
+          <SettingsFootnote>
+            Allow access here — the system will ask inside the app. You do not
+            need to open phone Settings unless you previously blocked a
+            permission.
+          </SettingsFootnote>
 
-        <Text style={styles.sectionHint}>All info</Text>
-
-        <View style={styles.listGroup}>
-          {/* Call logs — Luvstor never reads the phone dialer log (Play policy) */}
-          <View style={styles.listRow}>
-            <View style={[styles.iconCircle, { backgroundColor: '#54656F' }]}>
-              <Ionicons name="call-outline" size={20} color="#fff" />
-            </View>
-            <View style={styles.rowContent}>
-              <Text style={styles.rowLabel}>Call logs</Text>
-              <Text style={styles.rowSub}>
-                Phone dialer logs are not used. Luvstor only stores its own
-                voice/video call history.
-              </Text>
-              <Text style={[styles.statusText, { color: WA.secondary }]}>
-                Not used
-              </Text>
-            </View>
-            <Ionicons name="remove-circle-outline" size={22} color={WA.secondary} />
-          </View>
-          <View style={styles.divider} />
-
-          {loading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={WA.primary} />
-            </View>
-          ) : (
-            visibleRows.map((row, i) => {
-              const st = statuses[row.id] || 'undetermined';
-              const granted = st === 'granted' || st === 'unavailable';
-              return (
-                <React.Fragment key={row.id}>
-                  {i > 0 ? <View style={styles.divider} /> : null}
-                  <View style={styles.listRow}>
-                    <View
-                      style={[styles.iconCircle, { backgroundColor: row.color }]}
-                    >
-                      <Ionicons name={row.icon} size={20} color="#fff" />
-                    </View>
-                    <View style={styles.rowContent}>
-                      <Text style={styles.rowLabel}>{row.label}</Text>
-                      <Text style={styles.rowSub}>{row.sub}</Text>
-                      <Text
-                        style={[styles.statusText, { color: statusColor(st) }]}
-                      >
-                        {statusLabel(st)}
-                      </Text>
-                    </View>
-                    {!granted ? (
-                      <TouchableOpacity
-                        style={styles.allowBtn}
-                        activeOpacity={0.8}
-                        disabled={!!busyId}
-                        onPress={() => void onAllow(row.id)}
-                      >
-                        {busyId === row.id ? (
-                          <ActivityIndicator color="#fff" size="small" />
+          <SettingsSectionHeader title="App permissions" />
+          <SettingsCard>
+            {loading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color={SETTINGS_UI.primary} />
+              </View>
+            ) : (
+              visibleRows.map((row, i) => {
+                const st = statuses[row.id] || "undetermined";
+                const granted = st === "granted" || st === "unavailable";
+                return (
+                  <React.Fragment key={row.id}>
+                    {i > 0 ? <SettingsDivider inset="icon" /> : null}
+                    <SettingsRow
+                      icon={row.icon}
+                      iconBg={row.color}
+                      label={row.label}
+                      subtitle={row.sub}
+                      value={granted ? statusLabel(st) : undefined}
+                      right={
+                        !granted ? (
+                          <Pressable
+                            style={({ pressed }) => [
+                              styles.allowBtn,
+                              pressed && styles.btnPressed,
+                            ]}
+                            hitSlop={6}
+                            android_ripple={{ color: "rgba(255,255,255,0.22)" }}
+                            disabled={!!busyId}
+                            onPress={() => void onAllow(row.id)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Allow ${row.label}`}
+                          >
+                            {busyId === row.id ? (
+                              <ActivityIndicator color={btnFg()} size="small" />
+                            ) : (
+                              <Text style={styles.allowBtnText}>Allow</Text>
+                            )}
+                          </Pressable>
                         ) : (
-                          <Text style={styles.allowBtnText}>Allow</Text>
-                        )}
-                      </TouchableOpacity>
-                    ) : (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={22}
-                        color={WA.ok}
-                      />
-                    )}
-                  </View>
-                </React.Fragment>
-              );
-            })
-          )}
-        </View>
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={20}
+                            color={
+                              st === "granted"
+                                ? SETTINGS_UI.ok
+                                : SETTINGS_UI.secondary
+                            }
+                          />
+                        )
+                      }
+                    />
+                  </React.Fragment>
+                );
+              })
+            )}
+          </SettingsCard>
 
-        <Text style={[styles.sectionHint, { paddingTop: 8 }]}>
-          Tap Allow to show the system permission popup inside the app. Only if
-          you previously chose “Don’t ask again” will you need phone Settings.
-        </Text>
+          <SettingsCard style={styles.callLogsCard}>
+            <SettingsRow
+              icon="call-outline"
+              iconBg="#54656F"
+              label="Call logs"
+              value="Not used"
+            />
+          </SettingsCard>
+          <SettingsFootnote>
+            Phone dialer logs are not used. Luvstor only stores its own
+            voice/video call history.
+          </SettingsFootnote>
+
+          <OemBatteryCard />
+
+          <SettingsFootnote style={styles.bottomNote}>
+            Tap Allow to show the system permission popup inside the app. Only
+            if you previously chose “Don’t ask again” will you need phone
+            Settings.
+          </SettingsFootnote>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -283,98 +279,57 @@ export default function PermissionsScreen() {
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  container: { flex: 1, backgroundColor: WA.bg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    backgroundColor: WA.header,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: WA.border,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#EFE8F8',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerTitle: { fontSize: 20, fontWeight: '600', color: WA.text },
-  scroll: { paddingBottom: 40, paddingTop: 4 },
-  sectionHint: {
-    fontSize: 14,
-    color: WA.secondary,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 10,
-    lineHeight: 20,
-  },
-  allowAllBtn: {
-    marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 8,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: WA.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  allowAllText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  listGroup: { backgroundColor: WA.bg },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: WA.border,
-    marginLeft: 72,
-  },
-  loadingRow: {
-    paddingVertical: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  listRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 16,
-  },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  rowContent: { flex: 1 },
-  rowLabel: { fontSize: 17, fontWeight: '400', color: WA.text },
-  rowSub: { fontSize: 13, color: WA.secondary, marginTop: 2 },
-  statusText: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  allowBtn: {
-    minWidth: 72,
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    backgroundColor: WA.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  allowBtnText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-}),
+    scroll: {
+      paddingTop: 8,
+    },
+    allowAllBtn: {
+      marginHorizontal: 16,
+      marginTop: 12,
+      minHeight: 50,
+      paddingVertical: 12,
+      paddingHorizontal: 18,
+      borderRadius: 24,
+      backgroundColor: btnBg(),
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      overflow: "hidden",
+    },
+    btnPressed: {
+      opacity: 0.86,
+    },
+    allowAllText: {
+      color: btnFg(),
+      fontSize: 17,
+      fontWeight: "700",
+    },
+    loadingRow: {
+      paddingVertical: 28,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    allowBtn: {
+      minWidth: 72,
+      minHeight: 36,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: 18,
+      backgroundColor: btnBg(),
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    allowBtnText: {
+      color: btnFg(),
+      fontSize: 14,
+      fontWeight: "700",
+    },
+    callLogsCard: {
+      marginTop: 18,
+    },
+    bottomNote: {
+      marginTop: 12,
+    },
+  }),
 );

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -10,14 +9,15 @@ import {
 } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import FloatingTabBar from '../../components/FloatingTabBar';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
-import { useStableBottomInset } from '../../hooks/useStableBottomInset';
-import { tabScreenOptions, getTabBarBottomInset, getTabBarHeight } from '../../utils/navigation';
+import { tabScreenOptions } from '../../utils/navigation';
 import { runWhenIdle } from '../../utils/idle';
 import {
   checkProfileSetup,
   getAuthToken,
+  getLocalProfile,
   type ProfileSetupState,
 } from '../../utils/auth';
 import {
@@ -26,11 +26,13 @@ import {
 } from '../../utils/tokenCache';
 import {
   clearProfileCache,
+  getCachedProfile,
   preloadProfile,
 } from '../../utils/profileCache';
 import { pingAppOpen } from '../../utils/retention';
 import { needsLocationSetup } from '../../utils/locationSetup';
-import { tc, themedStyles } from '../../utils/theme';
+import { resolveMediaUrl } from '../../utils/media';
+import { btnBg, btnFg, tc, themedStyles } from '../../utils/theme';
 
 const TAB_PREFETCH = [
   { href: '/chat', delayMs: 800 },
@@ -39,52 +41,52 @@ const TAB_PREFETCH = [
 
 export default function TabLayout() {
   const router = useRouter();
-  // Latch inset — Modals must not resize / teleport the absolute tab bar
-  const stableBottom = useStableBottomInset();
   const { sessionVersion, user, signOut } = useAuth();
-  const { socket, unreadCount, refreshUnread } = useSocket();
+  const { socket, unreadCount, refreshUnread, profileTick, lastProfileUpdate } = useSocket();
   const hadUserRef = useRef(false);
+  const [myPhoto, setMyPhoto] = useState<string>(
+    () => getCachedProfile()?.profile?.photo || '',
+  );
   const [profileGate, setProfileGate] = useState<
     'checking' | 'ok' | 'need-profile' | 'need-location' | 'offline'
   >('checking');
   const [gateAttempt, setGateAttempt] = useState(0);
 
-  // WhatsApp-style: sit above 3-button / gesture nav; height stays fixed across popups
-  const bottomInset = getTabBarBottomInset(stableBottom);
-  const tabBarHeight = getTabBarHeight(stableBottom);
-
   const screenOptions = useMemo(
     () => ({
       ...tabScreenOptions,
-      tabBarActiveTintColor: tc('#370372', "fg"),
-      tabBarInactiveTintColor: tc('#999', "fg"),
-      tabBarStyle: {
-        position: 'absolute' as const,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: tc('#E5E5E5', "line"),
-        elevation: 8,
-        height: tabBarHeight,
-        paddingTop: 6,
-        paddingBottom: bottomInset,
-        backgroundColor: tc('#FFFFFF', "bg"),
-      },
-      tabBarItemStyle: {
-        paddingTop: 2,
-        height: 52,
-      },
-      tabBarLabelStyle: {
-        fontSize: 11,
-        fontWeight: '500' as const,
-        marginBottom: 0,
-        lineHeight: 14,
-        ...(Platform.OS === 'android' ? { includeFontPadding: false } : null),
-      },
+      tabBarStyle: { display: 'none' as const },
     }),
-    [bottomInset, tabBarHeight],
+    [],
   );
+
+  // Keep the Profile tab avatar synced with local/cached profile & live updates
+  useEffect(() => {
+    let cancelled = false;
+    if (!user?.email) {
+      setMyPhoto('');
+      return;
+    }
+    const cachedPhoto = getCachedProfile()?.profile?.photo;
+    if (cachedPhoto) setMyPhoto(resolveMediaUrl(cachedPhoto) || cachedPhoto);
+    void getLocalProfile(user.email).then((local) => {
+      if (cancelled) return;
+      const p = local?.photo ? resolveMediaUrl(local.photo) || local.photo : '';
+      if (p) setMyPhoto(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email, sessionVersion, profileGate]);
+
+  useEffect(() => {
+    if (profileTick === 0 || !lastProfileUpdate?.userId || !user?.id) return;
+    if (String(lastProfileUpdate.userId) !== String(user.id)) return;
+    if (lastProfileUpdate.photo !== undefined) {
+      const next = String(lastProfileUpdate.photo || '').trim();
+      setMyPhoto(next ? resolveMediaUrl(next) || next : '');
+    }
+  }, [profileTick, lastProfileUpdate, user?.id]);
   // Kick to login only after a previously active session is revoked
   useEffect(() => {
     if (user) {
@@ -247,6 +249,14 @@ export default function TabLayout() {
     <Tabs
       key={`tabs-${sessionVersion}`}
       screenOptions={screenOptions}
+      tabBar={(props) => (
+        <FloatingTabBar
+          {...props}
+          unreadCount={unreadCount}
+          profilePhoto={myPhoto}
+          profileName={user?.name}
+        />
+      )}
     >
       <Tabs.Screen
         name="index"
@@ -333,14 +343,14 @@ const styles = themedStyles(() =>
   },
   gateTitle: {
     marginTop: 14,
-    fontSize: 18,
+    fontSize: 19.5,
     fontWeight: '700',
     color: '#1C1B1F',
     textAlign: 'center',
   },
   gateBody: {
     marginTop: 6,
-    fontSize: 14,
+    fontSize: 15,
     color: '#49454F',
     textAlign: 'center',
   },
@@ -349,11 +359,11 @@ const styles = themedStyles(() =>
     paddingHorizontal: 28,
     paddingVertical: 12,
     borderRadius: 24,
-    backgroundColor: '#6750A4',
+    backgroundColor: btnBg(),
   },
   gateBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
+    color: btnFg(),
+    fontSize: 16,
     fontWeight: '700',
   },
 }),

@@ -1,33 +1,31 @@
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useState } from "react";
 import {
-    ActivityIndicator,
-    Dimensions,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
 } from "react-native";
 
 import { MAX_PROFILE_GALLERY } from "../constants/profile";
 import MediaImage from "./MediaImage";
 import { tc, themedPalette, themedStyles } from "../utils/theme";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const GRID_COLS = 3;
-const GRID_GAP = 6;
-const GRID_PAD = 10;
-const GRID_RADIUS = 14;
-const GRID_CELL = Math.floor(
-  (SCREEN_WIDTH - GRID_PAD * 2 - GRID_GAP * (GRID_COLS - 1)) / GRID_COLS,
-);
+const GRID_GAP = 8;
+const GRID_PAD = 12;
+const GRID_RADIUS = 16;
 
 const IG = themedPalette({
   bg: "#FFFFFF",
-  text: "#262626",
-  secondary: "#8E8E8E",
-  border: "#DBDBDB",
-  chipBg: "#FAFAFA",
+  text: "#000000",
+  secondary: "#8E8E93",
+  border: "#E5E5EA",
+  chipBg: "#F2F2F7",
+  softPurple: "#EFE8F8",
+  primary: "#6750A4",
 });
 
 const INTEREST_EMOJIS: Record<string, string> = {
@@ -95,6 +93,17 @@ export default function ProfileInstagramSection({
   editHint,
   onInfoPress,
 }: ProfileInstagramSectionProps) {
+  const { width: winW } = useWindowDimensions();
+  const [containerW, setContainerW] = useState(0);
+  const effectiveW = containerW > 0 ? containerW : Math.min(winW, 680);
+  const cellSize = Math.max(
+    64,
+    Math.floor(
+      (effectiveW - GRID_PAD * 2 - GRID_GAP * (GRID_COLS - 1)) / GRID_COLS,
+    ),
+  );
+  const cellDim = { width: cellSize, height: cellSize };
+
   const bioText = bio?.trim() || bioFallback;
   const slots = Array.from({ length: maxSlots }, (_, i) => gallery[i] || "");
   const filledCount = gallery.filter(Boolean).length;
@@ -104,7 +113,13 @@ export default function ProfileInstagramSection({
     : "";
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      onLayout={(e) => {
+        const nextW = Math.round(e.nativeEvent.layout.width);
+        if (nextW > 0 && nextW !== containerW) setContainerW(nextW);
+      }}
+    >
       {lookingForLabel ? (
         <View style={styles.lookingForBlock}>
           <View style={styles.lookingForChip}>
@@ -145,10 +160,12 @@ export default function ProfileInstagramSection({
               activeOpacity={0.7}
               onPress={onInfoPress}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Profile info"
             >
               <Ionicons
                 name="information-circle-outline"
-                size={18}
+                size={19}
                 color={tc("#6750A4", "fg")}
               />
             </TouchableOpacity>
@@ -156,11 +173,8 @@ export default function ProfileInstagramSection({
         </View>
       ) : null}
 
-      {/* IG-style tab bar */}
+      {/* Posts header bar */}
       <View style={styles.tabBar}>
-        <View style={styles.tabActive}>
-          <Ionicons name="grid" size={22} color={IG.text} />
-        </View>
         <Text style={styles.postCount}>
           {filledCount} {filledCount === 1 ? "post" : "posts"}
         </Text>
@@ -171,14 +185,21 @@ export default function ProfileInstagramSection({
         {manageGallery
           ? slots.map((uri, index) => {
               const busy = gallerySlotBusy === index;
-              const canAdd = !uri && index === gallery.filter(Boolean).length;
-              const locked = !uri && index > gallery.filter(Boolean).length;
+              const canAdd = !uri && index === filledCount;
+              const locked = !uri && index > filledCount;
 
               if (locked) {
                 return (
-                  <View key={`ig-slot-${index}`} style={styles.gridCell}>
+                  <View
+                    key={`ig-slot-${index}`}
+                    style={[styles.gridCell, cellDim]}
+                  >
                     <View style={[styles.gridEmpty, styles.gridEmptyLocked]}>
-                      <Ionicons name="lock-closed" size={20} color="#C7C7CC" />
+                      <Ionicons
+                        name="lock-closed"
+                        size={20}
+                        color={IG.secondary}
+                      />
                     </View>
                   </View>
                 );
@@ -188,7 +209,7 @@ export default function ProfileInstagramSection({
                 return (
                   <TouchableOpacity
                     key={`ig-slot-${index}`}
-                    style={styles.gridCell}
+                    style={[styles.gridCell, cellDim]}
                     activeOpacity={0.85}
                     onPress={() => onPhotoPress(index)}
                   >
@@ -207,7 +228,7 @@ export default function ProfileInstagramSection({
               return (
                 <TouchableOpacity
                   key={`ig-slot-${index}`}
-                  style={styles.gridCell}
+                  style={[styles.gridCell, cellDim]}
                   activeOpacity={0.85}
                   disabled={busy}
                   onPress={() => onPhotoPress(index)}
@@ -225,7 +246,7 @@ export default function ProfileInstagramSection({
                   />
                   {busy ? (
                     <View style={styles.gridBusy}>
-                      <ActivityIndicator color="#fff" size="small" />
+                      <ActivityIndicator color="#FFFFFF" size="small" />
                     </View>
                   ) : null}
                 </TouchableOpacity>
@@ -234,8 +255,8 @@ export default function ProfileInstagramSection({
           : gallery.map((uri, index) =>
               uri ? (
                 <TouchableOpacity
-                  key={`ig-photo-${index}`}
-                  style={styles.gridCell}
+                  key={`ig-photo-${index}-${uri}`}
+                  style={[styles.gridCell, cellDim]}
                   activeOpacity={0.85}
                   onPress={() => onPhotoPress(index)}
                 >
@@ -244,7 +265,7 @@ export default function ProfileInstagramSection({
                     style={styles.gridImage}
                     contentFit="cover"
                     cachePolicy="memory-disk"
-                    recyclingKey={`ig-photo-${index}`}
+                    recyclingKey={`ig-photo-${index}-${uri}`}
                   />
                 </TouchableOpacity>
               ) : null,
@@ -256,167 +277,156 @@ export default function ProfileInstagramSection({
 
 const styles = themedStyles(() =>
   StyleSheet.create({
-  root: {
-    backgroundColor: IG.bg,
-  },
-  lookingForBlock: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 2,
-  },
-  lookingForChip: {
-    alignSelf: "flex-start",
-    backgroundColor: "#262626",
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  lookingForValue: {
-    fontSize: 10,
-    fontWeight: "500",
-    color: "#FFFFFF",
-    lineHeight: 13,
-  },
-  bioBlock: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 12,
-  },
-  bioText: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: IG.text,
-    fontWeight: "400",
-  },
-  editHint: {
-    marginTop: 6,
-    fontSize: 12,
-    color: IG.secondary,
-  },
-  interestsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 6,
-  },
-  interestsChips: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "stretch",
-    gap: 6,
-    minWidth: 0,
-  },
-  interestChip: {
-    flex: 1,
-    minWidth: 0,
-    backgroundColor: IG.chipBg,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: IG.border,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  interestText: {
-    fontSize: 11,
-    lineHeight: 14,
-    color: IG.text,
-    fontWeight: "500",
-    textAlign: "center",
-    width: "100%",
-  },
-  infoBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#F3EEFF",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#EADDFF",
-    flexShrink: 0,
-  },
-  tabBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: IG.border,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: IG.border,
-    paddingVertical: 10,
-    gap: 12,
-  },
-  tabActive: {
-    borderBottomWidth: 1,
-    borderBottomColor: IG.text,
-    paddingBottom: 8,
-    marginBottom: -10,
-  },
-  postCount: {
-    position: "absolute",
-    right: 16,
-    fontSize: 12,
-    color: IG.secondary,
-    fontWeight: "500",
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: GRID_GAP,
-    paddingHorizontal: GRID_PAD,
-    paddingTop: GRID_GAP,
-    paddingBottom: 18,
-  },
-  gridCell: {
-    width: GRID_CELL,
-    height: GRID_CELL,
-    borderRadius: GRID_RADIUS,
-    backgroundColor: "#EFEFEF",
-    overflow: "hidden",
-  },
-  gridImage: {
-    width: "100%",
-    height: "100%",
-    // Android doesn't always clip images to the parent's radius
-    borderRadius: GRID_RADIUS,
-  },
-  gridEmpty: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FAFAFA",
-  },
-  plus: {
-    width: 26,
-    height: 26,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  plusBarH: {
-    position: "absolute",
-    width: 26,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "#262626",
-  },
-  plusBarV: {
-    position: "absolute",
-    width: 4,
-    height: 26,
-    borderRadius: 2,
-    backgroundColor: "#262626",
-  },
-  gridEmptyLocked: {
-    backgroundColor: "#F5F5F5",
-  },
-  gridBusy: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.35)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-}),
+    root: {
+      backgroundColor: IG.bg,
+    },
+    lookingForBlock: {
+      paddingHorizontal: 18,
+      paddingTop: 16,
+      paddingBottom: 4,
+    },
+    lookingForChip: {
+      alignSelf: "flex-start",
+      backgroundColor: IG.softPurple,
+      borderRadius: 14,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    lookingForValue: {
+      fontSize: 13.5,
+      fontWeight: "600",
+      color: IG.primary,
+      lineHeight: 17,
+    },
+    bioBlock: {
+      paddingHorizontal: 18,
+      paddingTop: 8,
+      paddingBottom: 12,
+    },
+    bioText: {
+      fontSize: 16,
+      lineHeight: 23,
+      color: IG.text,
+      fontWeight: "400",
+    },
+    editHint: {
+      marginTop: 6,
+      fontSize: 12,
+      color: IG.secondary,
+    },
+    interestsRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingHorizontal: 18,
+      paddingBottom: 14,
+      gap: 8,
+    },
+    interestsChips: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "stretch",
+      gap: 6,
+      minWidth: 0,
+    },
+    interestChip: {
+      flex: 1,
+      minWidth: 0,
+      backgroundColor: IG.chipBg,
+      borderRadius: 16,
+      borderWidth: 0,
+      paddingHorizontal: 8,
+      paddingVertical: 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    interestText: {
+      fontSize: 13,
+      lineHeight: 16,
+      color: IG.text,
+      fontWeight: "500",
+      textAlign: "center",
+      width: "100%",
+    },
+    infoBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: IG.softPurple,
+      borderWidth: 0,
+      flexShrink: 0,
+    },
+    tabBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: IG.border,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: IG.border,
+      paddingVertical: 10,
+      paddingHorizontal: 18,
+    },
+    postCount: {
+      fontSize: 14,
+      color: IG.secondary,
+      fontWeight: "500",
+    },
+    grid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: GRID_GAP,
+      paddingHorizontal: GRID_PAD,
+      paddingTop: GRID_PAD,
+      paddingBottom: 14,
+    },
+    gridCell: {
+      borderRadius: GRID_RADIUS,
+      backgroundColor: IG.chipBg,
+      overflow: "hidden",
+    },
+    gridImage: {
+      width: "100%",
+      height: "100%",
+      // Android doesn't always clip images to the parent's radius
+      borderRadius: GRID_RADIUS,
+    },
+    gridEmpty: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: IG.chipBg,
+    },
+    plus: {
+      width: 26,
+      height: 26,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    plusBarH: {
+      position: "absolute",
+      width: 24,
+      height: 3.5,
+      borderRadius: 2,
+      backgroundColor: tc("#6750A4", "fg"),
+    },
+    plusBarV: {
+      position: "absolute",
+      width: 3.5,
+      height: 24,
+      borderRadius: 2,
+      backgroundColor: tc("#6750A4", "fg"),
+    },
+    gridEmptyLocked: {
+      backgroundColor: IG.chipBg,
+      opacity: 0.72,
+    },
+    gridBusy: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: "rgba(0,0,0,0.35)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  }),
 );
