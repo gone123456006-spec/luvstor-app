@@ -68,10 +68,11 @@ const io = new Server(server, {
     origin: process.env.CORS_ORIGIN || '*',
     methods: ['GET', 'POST'],
   },
-  // Slightly larger buffer for media signaling; still keep payloads lean
+  // Slightly larger buffer for media signaling; disable deflate CPU overhead on tiny JSON frames
   maxHttpBufferSize: 1e6,
-  pingInterval: 25_000,
-  pingTimeout: 20_000,
+  pingInterval: 15_000,
+  pingTimeout: 10_000,
+  perMessageDeflate: false,
 });
 app.set('io', io);
 

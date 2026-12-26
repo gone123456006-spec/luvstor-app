@@ -104,8 +104,12 @@ test('public media: long immutable cache, 304 on ETag, HEAD, Range', async () =>
   });
 });
 
-test('private media: enforce=on blocks unsigned, allows signed; log mode serves', async () => {
+test('private media: default (unset) and enforce=on block unsigned, allow signed; log mode serves', async () => {
   await withServer(async (port) => {
+    delete process.env.MEDIA_PRIVATE_ENFORCE;
+    const defaultBlocked = await request(port, `/api/media/${PRIV}`);
+    assert.equal(defaultBlocked.status, 403);
+
     process.env.MEDIA_PRIVATE_ENFORCE = 'on';
     const blocked = await request(port, `/api/media/${PRIV}`);
     assert.equal(blocked.status, 403);

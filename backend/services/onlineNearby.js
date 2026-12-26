@@ -25,7 +25,9 @@ const CONFIG = {
 async function getOnlineNearbyPulse(viewerId, options = {}) {
   try {
     const viewer = await User.findById(viewerId)
-      .select('location gender showMe discoveryPrefs')
+      .select(
+        'location gender showMe discoveryPrefs discoverPremiumExpiresAt discoverPremiumLockedIds',
+      )
       .lean();
     
     if (!viewer || !hasRealLocation(viewer.location?.coordinates)) {
@@ -136,6 +138,9 @@ async function getOnlineNearbyPulse(viewerId, options = {}) {
         subscriptionBadge: sub.badge,
         subscriptionExpiresAt: sub.expiresAt,
         photoVerified: doc.photoVerification?.status === 'approved',
+        discoverPremiumLocked:
+          !areFriends &&
+          require('./discoverPremium').isTargetLockedInList(viewer, id, now),
       };
     });
     

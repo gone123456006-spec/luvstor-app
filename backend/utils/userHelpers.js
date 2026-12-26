@@ -3,9 +3,7 @@ function isProfileComplete(user) {
   if (!user) return false;
   const name = String(user.name || '').trim();
   const gender = String(user.gender || '').trim();
-  const photo = String(
-    user.photo || (Array.isArray(user.photos) && user.photos[0]) || '',
-  ).trim();
+  const photo = String(user.photo || '').trim();
   const age = Number(user.age);
   const ageOk = Number.isFinite(age) && age >= 18;
   const bio = String(user.bio || '').trim();

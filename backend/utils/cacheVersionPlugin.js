@@ -79,13 +79,14 @@ module.exports = function cacheVersionPlugin(schema, { scope, fields, roomField,
     }
   };
 
-  schema.post('save', async function postSave(doc) {
-    await bumpSafe(usersFromDoc(doc, fields, roomField));
+  schema.post('save', function postSave(doc) {
+    // Non-blocking: don't stall Message.create() waiting on a Redis INCR RTT
+    void bumpSafe(usersFromDoc(doc, fields, roomField));
   });
 
-  schema.post('insertMany', async function postInsertMany(docs) {
+  schema.post('insertMany', function postInsertMany(docs) {
     const list = Array.isArray(docs) ? docs : [docs];
-    await bumpSafe(list.flatMap((d) => usersFromDoc(d, fields, roomField)));
+    void bumpSafe(list.flatMap((d) => usersFromDoc(d, fields, roomField)));
   });
 
   schema.pre(QUERY_OPS, { document: false, query: true }, async function preWrite() {

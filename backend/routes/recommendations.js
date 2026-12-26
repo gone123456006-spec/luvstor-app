@@ -25,7 +25,7 @@ router.get('/for-you', auth, forYouRedisGuard, readLimiter, async (req, res) => 
     // Independent of each other — one wave instead of two sequential reads
     const [viewer] = await Promise.all([
       User.findById(req.userId).select(
-        'location distance interests gender showMe discoveryPrefs subscriptionPlan subscriptionExpiresAt',
+        'location distance interests gender showMe discoveryPrefs subscriptionPlan subscriptionExpiresAt discoverPremiumExpiresAt discoverPremiumLockedIds',
       ),
       syncExpiredSubscription(req.userId),
     ]);

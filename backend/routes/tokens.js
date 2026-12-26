@@ -157,6 +157,13 @@ router.post('/ensure-session', auth, async (req, res) => {
     const otherUserId = req.body?.otherUserId
       ? String(req.body.otherUserId)
       : null;
+    if (otherUserId && /^[0-9a-f]{24}$/i.test(otherUserId)) {
+      const { checkDiscoverPremiumAccess } = require('../services/discoverPremium');
+      const discoverPrem = await checkDiscoverPremiumAccess(req.userId, otherUserId);
+      if (!discoverPrem.allowed) {
+        return res.status(402).json(discoverPrem);
+      }
+    }
     const result = await ensureChatSession(req.userId, otherUserId);
     if (!result.ok) {
       if (result.code === 'INSUFFICIENT_TOKENS') {

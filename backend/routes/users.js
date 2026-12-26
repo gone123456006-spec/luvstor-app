@@ -22,6 +22,7 @@ const {
 } = require("../services/discovery");
 const nearbyRequestCache = require("../services/nearbyRequestCache");
 const { recordProfileView } = require("../services/profileViews");
+const { checkDiscoverPremiumAccess } = require("../services/discoverPremium");
 const {
   canonicalShowMe,
   resolveShowMe,
@@ -60,7 +61,7 @@ function shapeOwnerMediaFields(user) {
   );
   const photos = sanitizePhotosArray(user.photos || [], MAX_PROFILE_PHOTOS)
     .map((p) => keepIfUploadPresent(p))
-    .filter(Boolean);
+    .filter((p) => p && p !== photo);
   const prevPhoto = String(user.photo || "");
   const prevCover = String(user.coverPhoto || "");
   const prevPhotos = Array.isArray(user.photos)
@@ -428,6 +429,15 @@ router.put("/me", auth, async (req, res) => {
       )
       .lean();
     if (!before) return res.status(404).json({ error: "User not found" });
+    if (Array.isArray(updates.photos)) {
+      const effectiveDp =
+        updates.photo !== undefined
+          ? updates.photo
+          : keepIfUploadPresent(toPersistentMediaUrl(before.photo));
+      if (effectiveDp) {
+        updates.photos = updates.photos.filter((p) => p && p !== effectiveDp);
+      }
+    }
     const wasComplete = isProfileComplete(before);
 
     // Update only own profile by userId
@@ -774,6 +784,10 @@ router.get("/profile/:userId", auth, async (req, res) => {
         .json({ error: "Use GET /me to view your own profile" });
     }
 
+    // Full profile & gallery are visible; liking and messaging remain locked until ₹49/week payment is verified
+    const discoverPrem = await checkDiscoverPremiumAccess(req.userId, userId);
+    const discoverPremiumLocked = !discoverPrem.allowed;
+
     // Fetch public fields + location so we can show distance
     const user = await User.findById(userId).select(
       "publicId name age bio photo coverPhoto photos gender interests height relationshipGoal isOnline lastSeen location subscriptionPlan subscriptionExpiresAt photoVerification",
@@ -845,17 +859,22 @@ router.get("/profile/:userId", auth, async (req, res) => {
     }
 
     // Return LIMITED profile (safe for discovery/matching)
+    const publicDp = safe.privacyHidden
+      ? ""
+      : keepIfUploadPresent(toPersistentMediaUrl(safe.photo)) || "";
     res.json({
       id: safe._id || safe.id,
       publicId: safe.publicId || "",
       name: safe.name,
       age: safe.age ?? null,
       bio: safe.bio || "",
-      photo: safe.privacyHidden ? "" : keepIfUploadPresent(toPersistentMediaUrl(safe.photo)) || "",
+      photo: publicDp,
       coverPhoto: safe.privacyHidden ? "" : keepIfUploadPresent(toPersistentMediaUrl(safe.coverPhoto)) || "",
       photos: safe.privacyHidden
         ? []
-        : sanitizePhotosArray(safe.photos || [], MAX_PROFILE_PHOTOS),
+        : sanitizePhotosArray(safe.photos || [], MAX_PROFILE_PHOTOS).filter(
+            (p) => p && p !== publicDp,
+          ),
       gender: safe.gender || "",
       interests: safe.interests || [],
       height: safe.height ?? null,
@@ -872,6 +891,7 @@ router.get("/profile/:userId", auth, async (req, res) => {
       blockedAt: safe.blockedAt || null,
       subscriptionBadge: safe.privacyHidden ? null : sub.badge,
       subscriptionExpiresAt: safe.privacyHidden ? null : sub.expiresAt,
+      discoverPremiumLocked,
     });
   } catch (err) {
     res.status(500).json({ error: "Server error" });
@@ -956,22 +976,27 @@ router.get("/search-by-id", auth, async (req, res) => {
 
     const { mongoLooksOnline } = require("../utils/onlineStatus");
     const presence = require("../utils/presence");
-    let isOnline = false;
-    try {
-      isOnline = !!(await presence.isUserOnline(String(user._id)));
-    } catch {
-      isOnline = mongoLooksOnline(user);
-    }
+    const [isOnline, discoverPrem] = await Promise.all([
+      presence
+        .isUserOnline(String(user._id))
+        .then((v) => !!v)
+        .catch(() => mongoLooksOnline(user)),
+      checkDiscoverPremiumAccess(req.userId, user._id),
+    ]);
 
+    const searchedDp =
+      keepIfUploadPresent(toPersistentMediaUrl(user.photo)) || "";
     res.json({
       id: user._id,
       publicId: user.publicId || "",
       name: user.name,
       age: user.age,
       bio: user.bio,
-      photo: keepIfUploadPresent(toPersistentMediaUrl(user.photo)) || "",
+      photo: searchedDp,
       coverPhoto: keepIfUploadPresent(toPersistentMediaUrl(user.coverPhoto)) || "",
-      photos: sanitizePhotosArray(user.photos || [], MAX_PROFILE_PHOTOS),
+      photos: sanitizePhotosArray(user.photos || [], MAX_PROFILE_PHOTOS).filter(
+        (p) => p && p !== searchedDp,
+      ),
       gender: user.gender,
       interests: user.interests,
       height: user.height,
@@ -986,6 +1011,7 @@ router.get("/search-by-id", auth, async (req, res) => {
       theyLiked,
       subscriptionBadge: sub.badge,
       subscriptionExpiresAt: sub.expiresAt,
+      discoverPremiumLocked: !discoverPrem.allowed,
     });
   } catch (err) {
     console.error("GET /search-by-id error:", err);
@@ -1052,7 +1078,7 @@ router.get("/nearby", auth, async (req, res) => {
   try {
     const me = await User.findById(req.userId)
       .select(
-        "location gender showMe discoveryPrefs subscriptionPlan subscriptionExpiresAt chatSessionExpiresAt chatSessionStartedAt discoverTopSpotUntil discoverTopSpotDate",
+        "location gender showMe discoveryPrefs subscriptionPlan subscriptionExpiresAt discoverPremiumExpiresAt chatSessionExpiresAt chatSessionStartedAt discoverTopSpotUntil discoverTopSpotDate",
       )
       .lean();
     if (!me) return res.status(404).json({ error: "User not found" });

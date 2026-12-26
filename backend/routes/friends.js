@@ -6,6 +6,7 @@ const auth = require('../middleware/auth');
 const { emitFriendUpdate, emitFriendSync } = require('../utils/realtime');
 const { createNotification } = require('../services/notifications');
 const { hasBidirectionalChat } = require('../utils/chatMediaAccess');
+const { checkDiscoverPremiumAccess } = require('../services/discoverPremium');
 
 /**
  * List endpoints return plain arrays (app contract), so paging is a hard cap
@@ -42,6 +43,12 @@ router.post('/like', auth, async (req, res) => {
     const targetUser = await User.findById(targetUserId);
     if (!targetUser) {
       return res.status(404).json({ error: 'User not found' });
+    }
+
+    // Gate liking the 50 extra Discover profiles until ₹49/week subscription is active
+    const discoverPrem = await checkDiscoverPremiumAccess(req.userId, targetUserId);
+    if (!discoverPrem.allowed) {
+      return res.status(402).json(discoverPrem);
     }
 
     // Get sorted pair for consistent storage

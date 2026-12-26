@@ -20,6 +20,10 @@ const { keepIfUploadPresent } = require('../utils/uploadExists');
 const { MAX_PROFILE_PHOTOS } = require('../config/profileLimits');
 const timeBasedDiscovery = require('./timeBasedDiscovery');
 const { resolveOnlineMap } = require('../utils/onlineStatus');
+const {
+  DISCOVER_PREMIUM_EXTRA_COUNT,
+  hasDiscoverPremium,
+} = require('./discoverPremium');
 
 /**
  * Timezone used to decide when the rotation day flips. Server-side only, so a
@@ -1084,7 +1088,7 @@ async function buildNearbyBatch({
   };
 }
 
-function toPublicNearbyUser(candidate, { friendships, onlineMap, viewerId, now, lat, lng }) {
+function toPublicNearbyUser(candidate, { friendships, onlineMap, viewerId, now, lat, lng, viewerHasPremium = false }) {
   const doc = candidate.doc;
   const id = String(candidate.id || doc._id);
   const friendship = friendships.get(id) || null;
@@ -1106,21 +1110,28 @@ function toPublicNearbyUser(candidate, { friendships, onlineMap, viewerId, now, 
     metres,
     isNearby ? 'nearby' : candidate.source,
   );
+  const isPremiumExtra = !!candidate.isDiscoverPremiumExtra;
+  const isLocked =
+    isPremiumExtra &&
+    !viewerHasPremium &&
+    !areFriends;
+  const dpPhoto = keepIfUploadPresent(toPersistentMediaUrl(doc.photo)) || '';
 
   return {
     id: doc._id,
     publicId: doc.publicId || '',
     name: doc.name,
     age: doc.age,
-    bio: doc.bio,
-    photo: keepIfUploadPresent(toPersistentMediaUrl(doc.photo)) || '',
-    coverPhoto: keepIfUploadPresent(toPersistentMediaUrl(doc.coverPhoto)) || '',
+    bio: doc.bio || '',
+    photo: dpPhoto,
+    coverPhoto:
+      keepIfUploadPresent(toPersistentMediaUrl(doc.coverPhoto)) || '',
     photos: sanitizePhotosArray(doc.photos || [], MAX_PROFILE_PHOTOS)
       .map((p) => keepIfUploadPresent(p))
-      .filter(Boolean),
+      .filter((p) => p && p !== dpPhoto),
     gender: doc.gender,
-    interests: doc.interests,
-    height: doc.height,
+    interests: doc.interests || [],
+    height: doc.height ?? null,
     relationshipGoal: doc.relationshipGoal || '',
     isOnline: onlineMap.get(id) === true,
     distance: distanceM,
@@ -1139,6 +1150,7 @@ function toPublicNearbyUser(candidate, { friendships, onlineMap, viewerId, now, 
     subscriptionBadge: sub.badge,
     subscriptionExpiresAt: sub.expiresAt,
     photoVerified: doc.photoVerification?.status === 'approved',
+    ...(isPremiumExtra ? { discoverPremiumLocked: isLocked } : {}),
   };
 }
 
@@ -1309,6 +1321,38 @@ async function buildNearbyFeed({
     if (unique.length >= NEARBY_MAX_RESPONSE) break;
   }
 
+  // Append up to 50 additional Discover users (positions 51–100), gated behind Discover Plus (₹49/week)
+  const viewerHasPremium = hasDiscoverPremium(viewer, now);
+  if (already === 0 && DISCOVER_PREMIUM_EXTRA_COUNT > 0) {
+    const extraItems = [];
+    for (const item of widerPool) {
+      const id = candidateId(item);
+      if (!id || seen.has(id) || excludeSet.has(id)) continue;
+      seen.add(id);
+      extraItems.push({ ...item, id, isDiscoverPremiumExtra: true });
+      if (extraItems.length >= DISCOVER_PREMIUM_EXTRA_COUNT) break;
+    }
+    if (extraItems.length < DISCOVER_PREMIUM_EXTRA_COUNT) {
+      const skipExtra = new Set([...excludeSet, ...seen]);
+      const topped = await fillRemainingRandom({
+        lat,
+        lng,
+        skip: skipExtra,
+        genderFilter,
+        activeWithinMinutes,
+        need: DISCOVER_PREMIUM_EXTRA_COUNT - extraItems.length,
+      });
+      for (const item of topped) {
+        const id = candidateId(item);
+        if (!id || seen.has(id) || excludeSet.has(id)) continue;
+        seen.add(id);
+        extraItems.push({ ...item, id, isDiscoverPremiumExtra: true });
+        if (extraItems.length >= DISCOVER_PREMIUM_EXTRA_COUNT) break;
+      }
+    }
+    for (const extra of extraItems) unique.push(extra);
+  }
+
   const friendships = await getFriendshipMap(
     viewer._id,
     unique.map((item) => item.id),
@@ -1322,11 +1366,26 @@ async function buildNearbyFeed({
       now,
       lat,
       lng,
+      viewerHasPremium,
     }),
   );
 
+  // Persist locked extra user IDs on viewer for server-side profile & chat lock enforcement
+  if (already === 0) {
+    const lockedIds = viewerHasPremium
+      ? []
+      : users
+          .filter((u) => u.discoverPremiumLocked)
+          .map((u) => String(u.id));
+    void User.findByIdAndUpdate(viewer._id, {
+      $set: { discoverPremiumLockedIds: lockedIds },
+    }).catch(() => {});
+  }
+
   if (trackImpressions && unique.length) {
-    const nearbyShown = unique.filter((item) => item.source === 'nearby');
+    const nearbyShown = unique.filter(
+      (item) => item.source === 'nearby' && !item.isDiscoverPremiumExtra,
+    );
     if (nearbyShown.length) {
       await recordImpressions(
         viewer._id,
@@ -1366,6 +1425,8 @@ module.exports = {
   NEARBY_SECTION_SIZE,
   WIDER_SECTION_SIZE,
   NEARBY_MAX_RESPONSE,
+  DISCOVER_PREMIUM_EXTRA_COUNT,
+  DISCOVER_TOTAL_MAX: NEARBY_MAX_RESPONSE + DISCOVER_PREMIUM_EXTRA_COUNT,
   hasRealLocation,
   distanceMetres,
   getBlockedUserIds,
