@@ -25,7 +25,8 @@ export default function Overview() {
         <Stat label="Open reports" value={queues.openReports} tone={queues.openReports ? 'warn' : undefined} to={can('moderation.view') ? '/moderation' : undefined} />
         <Stat label="Pending photo checks" value={queues.pendingVerifications} tone={queues.pendingVerifications ? 'warn' : undefined} to={can('moderation.view') ? '/moderation?tab=verification' : undefined} />
         <Stat label="Open support tickets" value={queues.openTickets} tone={queues.openTickets ? 'warn' : undefined} to={can('support.view') ? '/support' : undefined} />
-        <Stat label="Online now" value={users.onlineNow} tone="good" />
+        <Stat label="Shadow-throttled" value={queues.shadowThrottled || 0} tone={queues.shadowThrottled ? 'warn' : undefined} to={can('users.view') ? '/users?throttled=1' : undefined} />
+        <Stat label="Online now" value={users.onlineNow} tone="good" to={can('users.view') ? '/users?view=map' : undefined} />
       </div>
 
       <div className="stats">
@@ -34,7 +35,7 @@ export default function Overview() {
         <Stat label="Daily active" value={users.dau} hint={`${num(users.wau)} weekly · ${num(users.mau)} monthly`} />
         <Stat label="Finished profile setup" value={pct(users.profileCompletionRate)} hint={`${num(users.profileCompleted)} of ${num(users.total)}`} />
         <Stat label="Active subscriptions" value={subscriptions.active} />
-        <Stat label="Calls today" value={activity.callsToday} hint={`${num(activity.liveCalls)} live now`} />
+        <Stat label="Calls today" value={activity.callsToday} hint={`${num(activity.liveCalls)} live · ${num(activity.activeAutomations || 0)} automations`} />
         <Stat label="Messages today" value={activity.messagesToday} />
         {revenue ? (
           revenue.configured === false ? (

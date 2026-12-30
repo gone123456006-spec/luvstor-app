@@ -95,10 +95,63 @@ const adminSettingSchema = new Schema(
   { timestamps: true, collection: 'admin_settings' },
 );
 
+const automationRuleSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    description: { type: String, default: '', maxlength: 500 },
+    category: { type: String, enum: ['safety', 'revenue', 'operations', 'retention'], default: 'operations' },
+    enabled: { type: Boolean, default: false },
+    intervalMinutes: { type: Number, default: 15, min: 5, max: 10080 },
+    config: { type: Schema.Types.Mixed, default: {} },
+    lastRunAt: { type: Date, default: null },
+    nextRunAt: { type: Date, default: null },
+    lastStatus: { type: String, enum: ['idle', 'ok', 'error'], default: 'idle' },
+    lastSummary: { type: String, default: '' },
+    lastAffectedCount: { type: Number, default: 0 },
+    claimedAt: { type: Date, default: null },
+    updatedBy: { type: Schema.Types.ObjectId, default: null },
+    updatedByEmail: { type: String, default: '' },
+  },
+  { timestamps: true, collection: 'admin_automation_rules' },
+);
+automationRuleSchema.index({ enabled: 1, nextRunAt: 1 });
+
+const automationRunSchema = new Schema(
+  {
+    ruleKey: { type: String, required: true, index: true },
+    ruleName: { type: String, default: '' },
+    trigger: { type: String, enum: ['scheduled', 'manual'], default: 'scheduled' },
+    triggeredByEmail: { type: String, default: 'scheduler' },
+    status: { type: String, enum: ['ok', 'error'], default: 'ok' },
+    affectedCount: { type: Number, default: 0 },
+    summary: { type: String, default: '' },
+    details: { type: Schema.Types.Mixed, default: {} },
+    durationMs: { type: Number, default: 0 },
+    startedAt: { type: Date, default: Date.now },
+    finishedAt: { type: Date, default: Date.now },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, collection: 'admin_automation_runs' },
+);
+automationRunSchema.index({ createdAt: -1 });
+automationRunSchema.index({ ruleKey: 1, createdAt: -1 });
+
 const AdminUser = mongoose.model('AdminUser', adminUserSchema);
 const AdminSetting = mongoose.model('AdminSetting', adminSettingSchema);
 const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 const TicketNote = mongoose.model('TicketNote', ticketNoteSchema);
 const Campaign = mongoose.model('Campaign', campaignSchema);
+const AutomationRule = mongoose.model('AutomationRule', automationRuleSchema);
+const AutomationRun = mongoose.model('AutomationRun', automationRunSchema);
 
-module.exports = { AdminUser, AuditLog, TicketNote, Campaign, AdminSetting, ROLES, CAMPAIGN_STATUSES };
+module.exports = {
+  AdminUser,
+  AuditLog,
+  TicketNote,
+  Campaign,
+  AdminSetting,
+  AutomationRule,
+  AutomationRun,
+  ROLES,
+  CAMPAIGN_STATUSES,
+};

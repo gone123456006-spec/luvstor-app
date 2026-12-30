@@ -1,5 +1,6 @@
 const express = require('express');
-const { User, Report, SupportTicket, Call, Message } = require('../models/app');
+const { User, Report, SupportTicket, Call, Message, PaymentTransaction } = require('../models/app');
+const { AutomationRule } = require('../models/admin');
 const { asyncHandler, daysAgo, startOfUtcDay, fillDaySeries } = require('../lib/http');
 const { cached } = require('../lib/cache');
 const razorpay = require('../lib/razorpay');
@@ -33,6 +34,8 @@ async function loadOverview() {
     callsToday,
     liveCalls,
     messagesToday,
+    shadowThrottled,
+    activeAutomations,
     signupRows,
   ] = await Promise.all([
     User.estimatedDocumentCount(),
@@ -56,6 +59,8 @@ async function loadOverview() {
     Call.countDocuments({ startedAt: { $gte: today } }).maxTimeMS(MAX_MS),
     Call.countDocuments({ status: { $in: LIVE_CALL_STATUSES }, startedAt: { $gte: daysAgo(1 / 8) } }).maxTimeMS(MAX_MS),
     Message.countDocuments({ createdAt: { $gte: today } }).maxTimeMS(MAX_MS),
+    User.countDocuments({ shadowThrottled: true }).maxTimeMS(MAX_MS),
+    AutomationRule.countDocuments({ enabled: true }).catch(() => 0),
     User.aggregate([
       { $match: { createdAt: { $gte: new Date(today.getTime() - 29 * 86_400_000) } } },
       { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, count: { $sum: 1 } } },
@@ -81,17 +86,46 @@ async function loadOverview() {
       mau,
       onlineNow,
     },
-    queues: { openReports, pendingVerifications, openTickets },
+    queues: { openReports, pendingVerifications, openTickets, shadowThrottled },
     subscriptions: {
       active: Object.values(plans).reduce((a, b) => a + b, 0),
       byPlan: plans,
     },
-    activity: { callsToday, liveCalls, messagesToday },
+    activity: { callsToday, liveCalls, messagesToday, activeAutomations },
     signupsSeries: fillDaySeries(signupRows, 30),
   };
 }
 
 async function loadRevenue() {
+  try {
+    const today = startOfUtcDay();
+    const monthStart = new Date(today.getTime() - 29 * 86_400_000);
+    const [ledger] = await PaymentTransaction.aggregate([
+      { $match: { status: 'paid' } },
+      {
+        $group: {
+          _id: null,
+          revenueAllTime: { $sum: { $ifNull: ['$amountInr', 0] } },
+          paidOrders: { $sum: 1 },
+          revenueToday: { $sum: { $cond: [{ $gte: ['$paidAt', today] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+          revenueMonth: { $sum: { $cond: [{ $gte: ['$paidAt', monthStart] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+        },
+      },
+    ]);
+    if (ledger && ledger.paidOrders > 0) {
+      return {
+        configured: true,
+        source: 'ledger',
+        revenueToday: Math.round(ledger.revenueToday * 100) / 100,
+        revenueMonth: Math.round(ledger.revenueMonth * 100) / 100,
+        revenueAllTime: Math.round(ledger.revenueAllTime * 100) / 100,
+        paidOrders: ledger.paidOrders,
+        currency: 'INR',
+      };
+    }
+  } catch {
+    /* fall through to Razorpay check */
+  }
   if (!razorpay.isConfigured()) return { configured: false };
   try {
     const { orders } = await razorpay.paidOrders(30);
@@ -102,7 +136,7 @@ async function loadRevenue() {
       revenueMonth += o.amount;
       if (new Date(o.createdAt).getTime() >= today) revenueToday += o.amount;
     }
-    return { configured: true, revenueToday, revenueMonth, paidOrders: orders.length, currency: 'INR' };
+    return { configured: true, source: 'razorpay', revenueToday, revenueMonth, paidOrders: orders.length, currency: 'INR' };
   } catch (err) {
     return { configured: true, error: err.message };
   }

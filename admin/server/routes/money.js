@@ -1,10 +1,11 @@
 const express = require('express');
-const { User, Referral } = require('../models/app');
+const { User, Referral, PaymentTransaction } = require('../models/app');
 const { asyncHandler, oneOf, daysAgo, startOfUtcDay, fillDaySeries } = require('../lib/http');
 const { cached } = require('../lib/cache');
 const razorpay = require('../lib/razorpay');
 const { loadUserRefs } = require('../lib/users');
 const { summarizeOrders } = require('../lib/revenue');
+const { loadPlatformLedgerSummary } = require('../lib/spending');
 const { requirePermission } = require('../middleware/auth');
 
 const router = express.Router();
@@ -12,9 +13,13 @@ router.use(requirePermission('money.view'));
 const MAX_MS = 20_000;
 
 // Keep in sync with backend/services/chatTokens.js (display only)
-const WELCOME_PROFILE_TOKENS = 50;
+const WELCOME_PROFILE_TOKENS = 10;
 const PHOTO_VERIFICATION_TOKENS = 30;
 const GALLERY_POST_TOKENS_PER_IMAGE = 5;
+
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
 
 async function loadSummary() {
   const now = new Date();
@@ -48,7 +53,6 @@ async function loadSummary() {
 
   const e = economy[0] || {};
   const r = referralTokens[0] || { tokens: 0, n: 0 };
-  // Referral tokens go to the referrer; the referee's side is not recorded separately
   const granted = {
     welcome: (e.welcomeGrants || 0) * WELCOME_PROFILE_TOKENS,
     photoVerification: (e.verificationGrants || 0) * PHOTO_VERIFICATION_TOKENS,
@@ -85,11 +89,73 @@ const REVENUE_RANGES = { today: 1, '7': 7, '30': 30, '90': 90, '365': 365, all: 
 router.get(
   '/revenue',
   asyncHandler(async (req, res) => {
-    if (!razorpay.isConfigured()) return res.json({ configured: false });
     const range = Object.hasOwn(REVENUE_RANGES, String(req.query.range)) ? String(req.query.range) : '30';
     const days = REVENUE_RANGES[range];
-    const { orders, truncated } = await razorpay.paidOrders(days);
-    res.json({ configured: true, range, currency: 'INR', truncated, ...summarizeOrders(orders, days) });
+    const requestedSource = oneOf(req.query.source, ['auto', 'ledger', 'razorpay'], 'auto');
+
+    if (requestedSource === 'razorpay') {
+      if (!razorpay.isConfigured()) return res.json({ configured: false, source: 'razorpay' });
+      const { orders, truncated } = await razorpay.paidOrders(days);
+      return res.json({ configured: true, source: 'razorpay', range, currency: 'INR', truncated, ...summarizeOrders(orders, days) });
+    }
+
+    const ledger = await loadPlatformLedgerSummary(days).catch(() => null);
+    if (ledger && (ledger.orders > 0 || requestedSource === 'ledger' || !razorpay.isConfigured())) {
+      return res.json({ configured: true, source: 'ledger', range, currency: 'INR', ...ledger });
+    }
+
+    if (razorpay.isConfigured()) {
+      const { orders, truncated } = await razorpay.paidOrders(days);
+      return res.json({ configured: true, source: 'razorpay', range, currency: 'INR', truncated, ...summarizeOrders(orders, days) });
+    }
+
+    return res.json({
+      configured: true,
+      source: 'ledger',
+      range,
+      currency: 'INR',
+      ...(ledger || summarizeOrders([], days)),
+    });
+  }),
+);
+
+/** Top spenders across coins, subscriptions, Discover Plus, and Chat Pass */
+router.get(
+  '/top-spenders',
+  asyncHandler(async (_req, res) => {
+    const data = await cached('money:top-spenders', 60_000, async () => {
+      const rows = await PaymentTransaction.aggregate([
+        { $match: { status: 'paid' } },
+        {
+          $group: {
+            _id: '$userId',
+            totalInr: { $sum: { $ifNull: ['$amountInr', 0] } },
+            coinsInr: { $sum: { $cond: [{ $eq: ['$type', 'token_pack'] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+            subscriptionInr: { $sum: { $cond: [{ $eq: ['$type', 'subscription'] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+            discoverPremiumInr: { $sum: { $cond: [{ $eq: ['$type', 'discover_premium'] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+            chatPassInr: { $sum: { $cond: [{ $eq: ['$type', 'chat_pass'] }, { $ifNull: ['$amountInr', 0] }, 0] } },
+            orderCount: { $sum: 1 },
+            lastPaidAt: { $max: '$paidAt' },
+          },
+        },
+        { $sort: { totalInr: -1 } },
+        { $limit: 50 },
+      ]).option({ maxTimeMS: MAX_MS });
+      const refs = await loadUserRefs(User, rows.map((r) => r._id));
+      return {
+        spenders: rows.map((r) => ({
+          user: refs.get(String(r._id)) || { id: String(r._id), name: '(deleted)' },
+          totalInr: round2(r.totalInr),
+          coinsInr: round2(r.coinsInr),
+          subscriptionInr: round2(r.subscriptionInr),
+          discoverPremiumInr: round2(r.discoverPremiumInr),
+          chatPassInr: round2(r.chatPassInr),
+          orderCount: r.orderCount,
+          lastPaidAt: r.lastPaidAt || null,
+        })),
+      };
+    }).catch(() => ({ spenders: [] }));
+    res.json(data);
   }),
 );
 
@@ -142,21 +208,59 @@ router.get(
 router.get(
   '/payments',
   asyncHandler(async (req, res) => {
-    if (!razorpay.isConfigured()) return res.json({ configured: false, payments: [] });
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = 50;
-    const status = oneOf(req.query.status, ['captured', 'failed', 'refunded', 'authorized', 'created'], '');
+    const status = oneOf(req.query.status, ['captured', 'paid', 'failed', 'refunded', 'authorized', 'created'], '');
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 90);
+    const requestedSource = oneOf(req.query.source, ['auto', 'ledger', 'razorpay'], 'auto');
+
+    if (requestedSource !== 'razorpay') {
+      const ledgerFilter = {};
+      if (status === 'captured' || status === 'paid') ledgerFilter.status = 'paid';
+      else if (status === 'failed' || status === 'refunded') ledgerFilter.status = status;
+      const total = await PaymentTransaction.countDocuments(ledgerFilter).catch(() => 0);
+      if (total > 0 || requestedSource === 'ledger' || !razorpay.isConfigured()) {
+        const rows = await PaymentTransaction.find(ledgerFilter)
+          .sort({ paidAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean()
+          .catch(() => []);
+        const refs = await loadUserRefs(User, rows.map((r) => r.userId));
+        return res.json({
+          configured: true,
+          source: 'ledger',
+          page,
+          hasMore: page * limit < total,
+          payments: rows.map((tx) => ({
+            id: tx.razorpayPaymentId || tx.invoiceNumber || String(tx._id),
+            invoiceNumber: tx.invoiceNumber || '',
+            orderId: tx.razorpayOrderId || '',
+            amount: round2(tx.amountInr || 0),
+            status: tx.status === 'paid' ? 'captured' : tx.status,
+            method: tx.paymentMethod || 'UPI / Card (Razorpay)',
+            email: tx.customerEmail || '',
+            description: tx.title || tx.type,
+            type: tx.type,
+            createdAt: tx.paidAt || tx.createdAt,
+            user: refs.get(String(tx.userId)) || null,
+          })),
+        });
+      }
+    }
+
+    if (!razorpay.isConfigured()) return res.json({ configured: false, source: 'razorpay', payments: [] });
     let payments;
     if (status) {
       const all = await razorpay.recentPayments(days);
-      const filtered = all.filter((p) => p.status === status);
+      const normStatus = status === 'paid' ? 'captured' : status;
+      const filtered = all.filter((p) => p.status === normStatus);
       payments = filtered.slice((page - 1) * limit, page * limit);
-      return res.json({ configured: true, payments, page, hasMore: filtered.length > page * limit });
+      return res.json({ configured: true, source: 'razorpay', payments, page, hasMore: filtered.length > page * limit });
     }
     const from = new Date(startOfUtcDay().getTime() - (days - 1) * 86_400_000);
     payments = await razorpay.listPayments({ from, count: limit, skip: (page - 1) * limit });
-    return res.json({ configured: true, payments, page, hasMore: payments.length === limit });
+    return res.json({ configured: true, source: 'razorpay', payments, page, hasMore: payments.length === limit });
   }),
 );
 
@@ -175,7 +279,6 @@ router.get(
           { $match: { createdAt: { $gte: new Date(startOfUtcDay().getTime() - 29 * 86_400_000) } } },
           { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, count: { $sum: 1 } } },
         ]).option({ maxTimeMS: MAX_MS }),
-        // Fraud signal: many rewarded referrals in the last 24h
         Referral.aggregate([
           { $match: { createdAt: { $gte: daysAgo(1) } } },
           { $group: { _id: '$referrerId', n: { $sum: 1 } } },

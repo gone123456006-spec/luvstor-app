@@ -2,6 +2,7 @@ const { Campaign } = require('../models/admin');
 const { User } = require('../models/app');
 const { mainApi } = require('./mainApi');
 const { segmentFilter, audienceQuery } = require('./segments');
+const { runDueAutomations } = require('./automations');
 
 const TICK_MS = 30_000;
 const STUCK_MS = 10 * 60_000;
@@ -9,9 +10,8 @@ let timer = null;
 let running = false;
 
 /**
- * Atomically claims due campaigns, so running several admin instances never
- * sends a campaign twice. A campaign stuck in "sending" (crash mid-send) is
- * marked failed rather than retried, to avoid double pushes.
+ * Atomically claims due campaigns and automation rules, so running several
+ * admin instances never executes the same job twice.
  */
 async function tick() {
   if (running) return;
@@ -32,7 +32,12 @@ async function tick() {
       await sendCampaign(campaign);
     }
   } catch (err) {
-    console.error('[scheduler] tick failed:', err.message);
+    console.error('[scheduler] campaign tick failed:', err.message);
+  }
+  try {
+    await runDueAutomations();
+  } catch (err) {
+    console.error('[scheduler] automation tick failed:', err.message);
   } finally {
     running = false;
   }

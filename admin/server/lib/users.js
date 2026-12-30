@@ -3,7 +3,8 @@
 const LIST_FIELDS =
   'name email publicId photo gender age authProvider isVerified isOnline lastSeen createdAt ' +
   'isDeactivated deletionScheduledAt deletionReason subscriptionPlan subscriptionExpiresAt ' +
-  'tokenBalance photoVerification.status profileCompleted isBanned';
+  'tokenBalance photoVerification.status profileCompleted isBanned ' +
+  'shadowThrottled spamScore discoverPremiumExpiresAt dailyChatPassExpiresAt location.coordinates';
 
 const PLAN_LABELS = { free: 'Free', explore: 'Explore Plus', gold: 'Gold', platinum: 'Platinum', black: 'Black' };
 const PAID_PLANS = ['explore', 'gold', 'platinum', 'black'];
@@ -24,8 +25,19 @@ function activePlan(u) {
   return exp && exp > new Date() ? plan : 'free';
 }
 
+function hasValidLocation(u) {
+  const coords = u?.location?.coordinates;
+  if (!Array.isArray(coords) || coords.length !== 2) return false;
+  const lng = Number(coords[0]);
+  const lat = Number(coords[1]);
+  return Number.isFinite(lng) && Number.isFinite(lat) && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001);
+}
+
 function listUser(u) {
   if (!u) return null;
+  const now = Date.now();
+  const discExp = u.discoverPremiumExpiresAt ? new Date(u.discoverPremiumExpiresAt).getTime() : 0;
+  const passExp = u.dailyChatPassExpiresAt ? new Date(u.dailyChatPassExpiresAt).getTime() : 0;
   return {
     id: String(u._id),
     name: u.name || '',
@@ -43,6 +55,11 @@ function listUser(u) {
     tokenBalance: Number(u.tokenBalance) || 0,
     photoVerification: u.photoVerification?.status || 'none',
     profileCompleted: !!u.profileCompleted,
+    shadowThrottled: !!u.shadowThrottled,
+    spamScore: Number(u.spamScore) || 0,
+    hasDiscoverPremium: discExp > now,
+    hasChatPass: passExp > now,
+    hasLocation: hasValidLocation(u),
   };
 }
 

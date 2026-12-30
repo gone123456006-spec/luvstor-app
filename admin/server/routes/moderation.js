@@ -186,18 +186,45 @@ router.post(
     const reviewNote = cleanText(req.body?.reviewNote, 500);
     if (!decision) throw new HttpError(400, 'decision must be approve or reject');
     if (decision === 'reject' && !reviewNote) throw new HttpError(400, 'A reason is required to reject');
-    // App endpoint grants the one-time tokens + sends the notification
-    const result = await mainApi(`/api/verification/admin/${userId}`, {
-      method: 'PATCH',
-      body: { decision, reviewNote },
-    });
+    let result = null;
+    let mode = 'main_api';
+    try {
+      // App endpoint grants the one-time tokens + sends the notification
+      result = await mainApi(`/api/verification/admin/${userId}`, {
+        method: 'PATCH',
+        body: { decision, reviewNote },
+      });
+    } catch (err) {
+      if (err?.code !== 'MAIN_API_DOWN') throw err;
+      mode = 'direct';
+      const now = new Date();
+      const target = await User.findById(userId)
+        .select('photo photoVerificationTokensGrantedAt')
+        .lean();
+      if (!target) throw new HttpError(404, 'User not found');
+      const setFields = {
+        'photoVerification.status': decision === 'approve' ? 'approved' : 'rejected',
+        'photoVerification.reviewedAt': now,
+        'photoVerification.reviewNote': reviewNote,
+      };
+      const update = { $set: setFields };
+      if (decision === 'approve') {
+        setFields['photoVerification.verifiedMainPhoto'] = target.photo || '';
+        if (!target.photoVerificationTokensGrantedAt) {
+          setFields.photoVerificationTokensGrantedAt = now;
+          update.$inc = { tokenBalance: 30 };
+        }
+      }
+      await User.updateOne({ _id: userId }, update);
+      result = { status: setFields['photoVerification.status'], direct: true };
+    }
     invalidate('overview');
     await audit(req, `moderation.verification_${decision}`, {
       targetType: 'user',
       targetId: userId,
-      details: { reviewNote },
+      details: { reviewNote, mode },
     });
-    res.json({ ok: true, result });
+    res.json({ ok: true, mode, result });
   }),
 );
 

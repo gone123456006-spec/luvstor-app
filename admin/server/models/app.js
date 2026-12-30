@@ -33,4 +33,7 @@ module.exports = {
   DeviceToken: appModel('DeviceToken', 'devicetokens'),
   ProfileView: appModel('ProfileView', 'profileviews'),
   ShortLink: appModel('ShortLink', 'shortlinks'),
+  PaymentTransaction: appModel('PaymentTransaction', 'paymenttransactions'),
+  ConversationState: appModel('ConversationState', 'conversationstates'),
+  Notification: appModel('Notification', 'notifications'),
 };
