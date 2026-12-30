@@ -1,6 +1,7 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Alert, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import { Alert, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { sharePublicProfile } from "../../components/CopyablePublicId";
 import {
@@ -14,6 +15,7 @@ import {
 import ThemePickerDialog, {
   THEME_LABELS,
 } from "../../components/ThemePickerDialog";
+import EncryptedBackupModal from "../../components/EncryptedBackupModal";
 import { getDisplayName } from "../../components/WhatsAppAvatar";
 import { useAccessibility } from "../../contexts/AccessibilityContext";
 import { useResponsive } from "../../hooks/useResponsive";
@@ -27,6 +29,7 @@ export default function SettingsScreen() {
   const [publicId, setPublicId] = useState("");
   const [name, setName] = useState("");
   const [themeOpen, setThemeOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const { prefs } = useAccessibility();
 
   useFocusEffect(
@@ -127,6 +130,27 @@ export default function SettingsScreen() {
             />
             <SettingsDivider inset="icon" />
             <SettingsRow
+              icon="albums"
+              iconBg="#FF2D55"
+              label="Insta Feed mode"
+              subtitle="Full-screen Instagram-style cards in Discover"
+              onPress={() =>
+                Alert.alert("Coming Soon", "Insta Feed mode is coming soon!")
+              }
+              accessibilityLabel="Insta Feed mode, coming soon"
+              right={
+                <View style={styles.soonPill}>
+                  <Ionicons
+                    name="lock-closed"
+                    size={12}
+                    color={tc("#6E6E73", "fg")}
+                  />
+                  <Text style={styles.soonPillText}>Soon</Text>
+                </View>
+              }
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
               icon="image"
               iconBg="#FF2D55"
               label="Chat wallpaper"
@@ -157,6 +181,15 @@ export default function SettingsScreen() {
             />
             <SettingsDivider inset="icon" />
             <SettingsRow
+              icon="lock-closed"
+              iconBg="#1F8A4C"
+              label="Encrypted chat backup"
+              subtitle="End-to-end encrypted keys & sessions"
+              onPress={() => setBackupOpen(true)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
               icon="ban"
               iconBg="#FF3B30"
               label="Blocked"
@@ -178,6 +211,10 @@ export default function SettingsScreen() {
         onClose={() => setThemeOpen(false)}
         returnTo="/settings"
       />
+      <EncryptedBackupModal
+        visible={backupOpen}
+        onClose={() => setBackupOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -192,6 +229,23 @@ const styles = themedStyles(() =>
     },
     groupSpaced: {
       marginTop: 18,
+    },
+    soonPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: tc("#EFEFF4", "bg"),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: tc("#D1D1D6", "line"),
+    },
+    soonPillText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: tc("#6E6E73", "fg"),
+      letterSpacing: 0.2,
     },
   }),
 );

@@ -780,14 +780,6 @@ export default function ProfileScreen() {
       } as any,
     });
 
-    const granted = Number(res?.galleryPostTokensGranted || 0);
-    if (granted > 0) {
-      Alert.alert(
-        "Post photo bonus!",
-        `You received ${granted} free tokens for adding post photo(s).`,
-      );
-    }
-
     const authUser = await getCurrentAuthUser();
     if (authUser?.email) {
       const current = await getLocalProfile(authUser.email);

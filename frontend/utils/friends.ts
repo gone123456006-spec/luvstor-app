@@ -1,5 +1,9 @@
 import { fetchWithTimeout, getApiBase } from './api';
 import { noteConnectionMade } from './inAppReview';
+import {
+  markDailyLikeLimitReached,
+  setCachedLikeQuota,
+} from './likeQuotaCache';
 
 export interface FriendshipStatus {
   status: 'stranger' | 'pending_like' | 'mutual_match' | 'friends' | 'declined' | 'blocked' | 'self';
@@ -50,11 +54,25 @@ export async function sendLike(token: string, userId: string): Promise<{ message
   });
   
   if (!res.ok) {
-    const error = await res.json();
-    throw new Error(error.error || 'Failed to send like');
+    const error = await res.json().catch(() => ({}));
+    if (error?.code === 'DAILY_LIKE_LIMIT') {
+      markDailyLikeLimitReached(error);
+    }
+    const err = new Error(error.error || 'Failed to send like') as Error & {
+      code?: string;
+      status?: number;
+      data?: any;
+    };
+    err.code = error.code;
+    err.status = res.status;
+    err.data = error;
+    throw err;
   }
 
   const data = await res.json();
+  if (data?.likesQuota) {
+    setCachedLikeQuota(data.likesQuota);
+  }
   if (data?.status === 'friends' && data?.message === 'You are now friends!') {
     void noteConnectionMade();
   }

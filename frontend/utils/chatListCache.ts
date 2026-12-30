@@ -21,14 +21,19 @@ export type ConversationItem = {
   iBlocked?: boolean;
   theyBlocked?: boolean;
   discoverPremiumLocked?: boolean;
+  pinned?: boolean;
+  pinnedAt?: string | null;
+  muted?: boolean;
+  disappearingTtlSec?: number;
 };
 
 export type ChatFilterKey =
   | 'All'
+  | 'Unread'
   | 'Friend'
   | 'Request'
+  | 'Groups'
   | 'Online'
-  | 'Unread'
   | 'Archive';
 
 export type ChatListSnapshot = {
@@ -133,9 +138,17 @@ function mergeFreshRows(
       });
     }
   }
-  return Array.from(byId.values()).sort(
-    (a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0),
-  );
+  return Array.from(byId.values()).sort((a, b) => {
+    const ap = !!a.pinned;
+    const bp = !!b.pinned;
+    if (ap !== bp) return ap ? -1 : 1;
+    if (ap && bp) {
+      const pa = a.pinnedAt ? new Date(a.pinnedAt).getTime() : 0;
+      const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
+      if (pa !== pb) return pb - pa;
+    }
+    return (b.lastMessageAt || 0) - (a.lastMessageAt || 0);
+  });
 }
 
 /** Load last chat list for this account from disk (instant restore without clobbering live patches). */

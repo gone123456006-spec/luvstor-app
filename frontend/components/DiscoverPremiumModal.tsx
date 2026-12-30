@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
 import { useResponsive } from '../hooks/useResponsive';
 import { getAuthToken } from '../utils/auth';
@@ -21,6 +22,7 @@ import { btnBg, btnFg, tc, themedPalette, themedStyles } from '../utils/theme';
 import { SETTINGS_UI } from './SettingsGroupedUI';
 import { SmoothBottomSheet } from './SmoothPopup';
 import FooterTransparentFade from './FooterTransparentFade';
+import PaymentTrustStrip from './PaymentTrustStrip';
 import WhatsAppAvatar, { getDisplayName } from './WhatsAppAvatar';
 
 const C = themedPalette({
@@ -40,17 +42,17 @@ const BENEFITS = [
   {
     icon: 'heart-outline' as const,
     title: 'Like & match freely',
-    sub: 'Send likes and match with all 50 extra Discover profiles.',
+    sub: 'Access all 50 extra profiles.',
   },
   {
     icon: 'chatbubbles-outline' as const,
-    title: 'Chat freely both ways',
-    sub: 'Start conversations right away and receive replies normally.',
+    title: 'Chat both ways',
+    sub: 'Message and reply freely.',
   },
   {
     icon: 'shield-checkmark-outline' as const,
-    title: 'Verified & instant access',
-    sub: 'Unlocks automatically on your account right after secure payment verification.',
+    title: 'Instant unlock',
+    sub: 'Active right after payment.',
   },
 ];
 
@@ -70,6 +72,7 @@ export default function DiscoverPremiumModal({
   onUnlocked,
   inTree = false,
 }: Props) {
+  const router = useRouter();
   const { user } = useAuth();
   const { bottomInset, height, insets } = useResponsive();
   const maxSheetHeight = Math.round(height * 0.88);
@@ -175,10 +178,10 @@ export default function DiscoverPremiumModal({
           ) : null}
 
           <Text style={styles.title}>
-            Like &amp; chat with {displayName}
+            Unlock {displayName}
           </Text>
           <Text style={styles.subtitle}>
-            Subscribe to Discover Plus to send likes and start chatting with all 50 extra profiles.
+            Unlock all 50 extra profiles.
           </Text>
 
           <View style={styles.priceCard}>
@@ -192,7 +195,7 @@ export default function DiscoverPremiumModal({
             </View>
           </View>
           <Text style={styles.caption}>
-            7 days full access · No auto-renewal
+            7 days · No auto-renewal
           </Text>
 
           <View style={styles.benefitsCard}>
@@ -253,9 +256,23 @@ export default function DiscoverPremiumModal({
             )}
           </Pressable>
 
-          <Text style={styles.secureNote}>
-            Secure payment powered by Razorpay · Verified before unlock
-          </Text>
+          <PaymentTrustStrip />
+
+          <TouchableOpacity
+            style={styles.includedLink}
+            activeOpacity={0.75}
+            disabled={busy}
+            onPress={() => {
+              onClose();
+              setTimeout(() => {
+                router.push('/subscription?reason=discover_extra&focus=gold' as any);
+              }, 220);
+            }}
+          >
+            <Text style={styles.includedLinkText}>
+              Included free with Gold, Platinum &amp; Black →
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
     </SmoothBottomSheet>
@@ -351,11 +368,10 @@ const styles = themedStyles(() =>
     },
     priceCard: {
       width: '100%',
-      marginTop: 14,
-      paddingVertical: 14,
+      marginTop: 12,
+      paddingVertical: 6,
       paddingHorizontal: 18,
-      borderRadius: 24,
-      backgroundColor: C.card,
+      backgroundColor: 'transparent',
       alignItems: 'center',
     },
     planPill: {
@@ -471,6 +487,17 @@ const styles = themedStyles(() =>
       color: btnFg(),
       fontSize: 17,
       fontWeight: '700',
+    },
+    includedLink: {
+      marginTop: 8,
+      paddingVertical: 6,
+      alignItems: 'center',
+    },
+    includedLinkText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: tc('#6750A4', 'fg'),
+      textAlign: 'center',
     },
     secureNote: {
       marginTop: 10,

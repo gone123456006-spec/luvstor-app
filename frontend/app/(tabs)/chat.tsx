@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React from "react";
 import {
     ActivityIndicator,
@@ -24,6 +24,8 @@ import MoodMascot from "../../components/MoodMascot";
 import SearchModeOverlay, {
   type SearchBarRect,
 } from "../../components/SearchModeOverlay";
+import CreateGroupModal from "../../components/CreateGroupModal";
+import { fetchMyGroups, type GroupSummary } from "../../utils/chatFeatures";
 import DiscoverPremiumModal from "../../components/DiscoverPremiumModal";
 import UserProfileModal from "../../components/UserProfileModal";
 import WhatsAppAvatar, {
@@ -56,6 +58,8 @@ import {
     type ChatFilterKey,
     type ConversationItem,
 } from "../../utils/chatListCache";
+import { pinConversation } from "../../utils/chatFeatures";
+import { decryptPayloadText } from "../../utils/e2ee/sessionManager";
 import {
     isIncomingRequestRow,
     patchListsForFriendAction,
@@ -94,6 +98,7 @@ import {
 } from "../../utils/threadCache";
 import { formatChatListTime } from "../../utils/timeFormat";
 import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../../utils/theme";
+import { adaptiveListProps } from "../../utils/deviceUi";
 
 /** Discover-matched theme — deep purple + black */
 const C = themedPalette({
@@ -337,16 +342,32 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
     lastMessage:
       msg.type === "call"
         ? msg.text || "📞 Voice call"
-        : msg.text ||
-          (msg.type === "image"
-            ? "📷 Photo"
-            : msg.type === "audio"
-              ? "🎵 Voice"
-              : "Message"),
+        : msg.isEncrypted && !msg.text
+          ? msg.type === "image"
+            ? "🔒 Photo"
+            : msg.type === "video"
+              ? "🔒 Video"
+              : msg.type === "document"
+                ? "🔒 Document"
+                : "🔒 Encrypted message"
+          : msg.text ||
+            (msg.type === "image"
+              ? "📷 Photo"
+              : msg.type === "video"
+                ? "🎬 Video"
+                : msg.type === "document"
+                  ? "📄 Document"
+                  : msg.type === "audio"
+                    ? "🎵 Voice"
+                    : "Message"),
     lastMessageAt: Number.isFinite(new Date(msg.createdAt).getTime())
       ? new Date(msg.createdAt).getTime()
       : Date.now(),
     unread: c.unreadCount || 0,
+    pinned: !!c.pinned,
+    pinnedAt: c.pinnedAt || null,
+    muted: !!c.muted,
+    disappearingTtlSec: Number(c.disappearingTtlSec) || 0,
     category,
     relationshipStatus: c.friendshipStatus || "none",
     areFriends: !!c.areFriends,
@@ -374,6 +395,8 @@ type ChatRowItemProps = {
   item: ConversationItem;
   activeFilter: FilterKey;
   updating: boolean;
+  selectionMode?: boolean;
+  isSelected?: boolean;
   onPress: (item: ConversationItem) => void;
   onPressIn: (otherId: string) => void;
   onLongPress: (item: ConversationItem) => void;
@@ -386,6 +409,8 @@ const ChatRowItem = React.memo(function ChatRowItem({
   item,
   activeFilter,
   updating,
+  selectionMode = false,
+  isSelected = false,
   onPress,
   onPressIn,
   onLongPress,
@@ -405,14 +430,6 @@ const ChatRowItem = React.memo(function ChatRowItem({
   const requestActions = (
     <View style={styles.requestActions}>
       <TouchableOpacity
-        style={styles.declineButton}
-        onPress={() => onDecline(item)}
-        disabled={updating}
-        activeOpacity={0.7}
-      >
-        <Ionicons name="close" size={16} color={C.muted} />
-      </TouchableOpacity>
-      <TouchableOpacity
         style={styles.likeBackButton}
         onPress={() => onAccept(item)}
         disabled={updating}
@@ -428,6 +445,14 @@ const ChatRowItem = React.memo(function ChatRowItem({
             </Text>
           </>
         )}
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.declineButton}
+        onPress={() => onDecline(item)}
+        disabled={updating}
+        activeOpacity={0.7}
+      >
+        <Ionicons name="close" size={16} color={C.muted} />
       </TouchableOpacity>
     </View>
   );
@@ -445,17 +470,33 @@ const ChatRowItem = React.memo(function ChatRowItem({
 
   return (
     <TouchableOpacity
-      style={styles.chatItem}
+      style={[styles.chatItem, isSelected && styles.chatItemSelected]}
       activeOpacity={0.55}
       onPressIn={() => onPressIn(item.otherId)}
       onPress={() => onPress(item)}
       onLongPress={() => onLongPress(item)}
-      delayLongPress={320}
+      delayLongPress={260}
     >
+      {selectionMode ? (
+        <View style={styles.selectCheckWrap}>
+          <View
+            style={[
+              styles.selectCheckCircle,
+              isSelected
+                ? { backgroundColor: btnBg(), borderColor: btnBg() }
+                : { borderColor: C.muted },
+            ]}
+          >
+            {isSelected ? (
+              <Ionicons name="checkmark" size={14} color={btnFg()} />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
       <TouchableOpacity
         style={styles.avatarWrap}
         activeOpacity={0.85}
-        onPress={() => onAvatarPress(item)}
+        onPress={() => (selectionMode ? onPress(item) : onAvatarPress(item))}
       >
         <WhatsAppAvatar
           photo={item.photo}
@@ -479,6 +520,14 @@ const ChatRowItem = React.memo(function ChatRowItem({
             <Text style={styles.chatName} numberOfLines={1}>
               {getDisplayName(item.name)}
             </Text>
+            {item.pinned ? (
+              <Ionicons
+                name="pin"
+                size={12}
+                color={tc("#79747E", "fg")}
+                style={{ marginLeft: 4 }}
+              />
+            ) : null}
             {item.category === "request" && activeFilter !== "Request" && (
               <View style={styles.requestTag}>
                 <Text style={styles.requestTagText}>Request</Text>
@@ -557,11 +606,61 @@ export default function ChatScreen() {
   );
   const [loading, setLoading] = React.useState(!cached.loaded);
   const [updatingId, setUpdatingId] = React.useState<string | null>(null);
+  const { filter: filterParam } = useLocalSearchParams<{ filter?: string }>();
   const [activeFilter, setActiveFilter] = React.useState<FilterKey>(
     cached.activeFilter,
   );
   const activeFilterRef = React.useRef(activeFilter);
   activeFilterRef.current = activeFilter;
+
+  React.useEffect(() => {
+    const allowed: FilterKey[] = [
+      "All",
+      "Unread",
+      "Friend",
+      "Request",
+      "Groups",
+      "Online",
+      "Archive",
+    ];
+    if (filterParam && allowed.includes(filterParam as FilterKey)) {
+      setActiveFilter(filterParam as FilterKey);
+    }
+  }, [filterParam]);
+  const [groupModalOpen, setGroupModalOpen] = React.useState(false);
+  const [selectionMode, setSelectionMode] = React.useState(false);
+  const [selectedOtherIds, setSelectedOtherIds] = React.useState<string[]>([]);
+  const selectedOtherIdSet = React.useMemo(
+    () => new Set(selectedOtherIds),
+    [selectedOtherIds],
+  );
+  React.useEffect(() => {
+    setSelectionMode(false);
+    setSelectedOtherIds([]);
+  }, [activeFilter]);
+  React.useEffect(() => {
+    if (!selectionMode) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelectionMode(false);
+      setSelectedOtherIds([]);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selectionMode]);
+  const [groups, setGroups] = React.useState<GroupSummary[]>([]);
+  const loadGroups = React.useCallback(async () => {
+    try {
+      const token = await getAuthToken();
+      if (!token) return;
+      const list = await fetchMyGroups(token);
+      setGroups(list);
+    } catch {
+      /* non-fatal */
+    }
+  }, []);
+  React.useEffect(() => {
+    void loadGroups();
+  }, [loadGroups, chatListTick]);
   const [searchQuery, setSearchQuery] = React.useState("");
   const [searchMode, setSearchMode] = React.useState(false);
   const [searchInstantClose, setSearchInstantClose] = React.useState(false);
@@ -817,9 +916,17 @@ export default function ChatScreen() {
         if (isPlaceholderRow(row)) continue;
         map.set(row.otherId, row);
       }
-      return Array.from(map.values()).sort(
-        (a, b) => b.lastMessageAt - a.lastMessageAt,
-      );
+      return Array.from(map.values()).sort((a, b) => {
+        const ap = !!a.pinned;
+        const bp = !!b.pinned;
+        if (ap !== bp) return ap ? -1 : 1;
+        if (ap && bp) {
+          const pa = a.pinnedAt ? new Date(a.pinnedAt).getTime() : 0;
+          const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
+          if (pa !== pb) return pb - pa;
+        }
+        return b.lastMessageAt - a.lastMessageAt;
+      });
     },
     [],
   );
@@ -1035,6 +1142,62 @@ export default function ChatScreen() {
                 .map((c: any) => apiConversationToItem(c, myId))
                 .filter(Boolean) as ConversationItem[])
             : [...prev.conversations];
+
+        // Batch-decrypt E2EE chat-list lastMessage previews after interactions settle
+        // so the list never re-renders once per row (fallback stays 🔒 Encrypted message)
+        if (data !== null && myId) {
+          const encryptedRows = data.filter((raw) => {
+            const msg = raw?.lastMessage;
+            return (
+              msg?.isEncrypted &&
+              Array.isArray(msg.encryptedPayloads) &&
+              msg.encryptedPayloads.length > 0
+            );
+          });
+          if (encryptedRows.length > 0) {
+            runWhenIdle(() => {
+              void (async () => {
+                const updates = new Map<string, { at: number; text: string }>();
+                for (const raw of encryptedRows) {
+                  if (loadId !== loadGenRef.current) return;
+                  const msg = raw.lastMessage;
+                  const targetOtherId =
+                    String(msg.senderId) === myId
+                      ? String(msg.receiverId)
+                      : String(msg.senderId);
+                  const dec = await decryptPayloadText(myId, {
+                    _id: String(msg._id || ""),
+                    senderId: String(msg.senderId || ""),
+                    receiverId: String(msg.receiverId || ""),
+                    roomId: raw?._id ? String(raw._id) : undefined,
+                    senderDeviceId: msg.senderDeviceId || null,
+                    isEncrypted: true,
+                    encryptedPayloads: msg.encryptedPayloads,
+                  });
+                  if (dec?.text) {
+                    updates.set(targetOtherId, {
+                      at: new Date(msg.createdAt).getTime(),
+                      text: dec.text,
+                    });
+                  }
+                }
+                if (!updates.size || loadId !== loadGenRef.current) return;
+                setConversations((cur) => {
+                  let changed = false;
+                  const next = cur.map((row) => {
+                    const u = updates.get(row.otherId);
+                    if (u && row.lastMessageAt === u.at && row.lastMessage !== u.text) {
+                      changed = true;
+                      return { ...row, lastMessage: u.text };
+                    }
+                    return row;
+                  });
+                  return changed ? next : cur;
+                });
+              })();
+            });
+          }
+        }
 
         const archivedData =
           archivedRes.status === "fulfilled" && Array.isArray(archivedRes.value)
@@ -2101,6 +2264,44 @@ export default function ChatScreen() {
     });
   };
 
+  const handleTogglePin = async (item: ConversationItem) => {
+    const nextPinned = !item.pinned;
+    try {
+      const token = await getAuthToken();
+      if (!token) return;
+      await pinConversation(token, item.otherId, nextPinned);
+      const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+      const sortRows = (rows: ConversationItem[]) =>
+        rows
+          .map((r) =>
+            r.otherId === item.otherId
+              ? { ...r, pinned: nextPinned, pinnedAt: nextPinnedAt }
+              : r,
+          )
+          .sort((a, b) => {
+            const ap = !!a.pinned;
+            const bp = !!b.pinned;
+            if (ap !== bp) return ap ? -1 : 1;
+            if (ap && bp) {
+              const pa = a.pinnedAt ? new Date(a.pinnedAt).getTime() : 0;
+              const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
+              if (pa !== pb) return pb - pa;
+            }
+            return b.lastMessageAt - a.lastMessageAt;
+          });
+      setConversations((prev) => sortRows(prev));
+      setChatListCache({
+        conversations: sortRows(listSnapshotRef.current.conversations),
+      });
+    } catch (e: any) {
+      showAlert({
+        title: "Pin failed",
+        message: e?.message || "Could not update pinned state.",
+        icon: "pin-outline",
+      });
+    }
+  };
+
   const showChatActions = (item: ConversationItem) => {
     const inArchive = activeFilter === "Archive";
     showAlert({
@@ -2108,6 +2309,11 @@ export default function ChatScreen() {
       icon: "chatbubbles",
       actionsLayout: "horizontal",
       buttons: [
+        {
+          text: item.pinned ? "Unpin" : "Pin",
+          icon: item.pinned ? "pin" : "pin-outline",
+          onPress: () => void handleTogglePin(item),
+        },
         {
           text: "Delete",
           icon: "trash-outline",
@@ -2371,14 +2577,6 @@ export default function ChatScreen() {
 
   const renderRequestActions = (item: ConversationItem) => (
     <View style={styles.requestActions}>
-    <TouchableOpacity
-        style={styles.declineButton}
-        onPress={() => handleDecline(item)}
-        disabled={updatingId === item.otherId}
-      activeOpacity={0.7}
-      >
-        <Ionicons name="close" size={16} color={C.muted} />
-      </TouchableOpacity>
       <TouchableOpacity
         style={styles.likeBackButton}
         onPress={() => handleRequestAction(item)}
@@ -2396,7 +2594,15 @@ export default function ChatScreen() {
           </>
         )}
       </TouchableOpacity>
-      </View>
+      <TouchableOpacity
+        style={styles.declineButton}
+        onPress={() => handleDecline(item)}
+        disabled={updatingId === item.otherId}
+        activeOpacity={0.7}
+      >
+        <Ionicons name="close" size={16} color={C.muted} />
+      </TouchableOpacity>
+    </View>
   );
 
   const renderUnreadBadge = (item: ConversationItem) => {
@@ -2426,6 +2632,105 @@ export default function ChatScreen() {
     return renderUnreadBadge(item);
   };
 
+  const exitSelectionMode = React.useCallback(() => {
+    setSelectionMode(false);
+    setSelectedOtherIds([]);
+  }, []);
+
+  const toggleSelectChat = React.useCallback((otherId: string) => {
+    setSelectedOtherIds((prev) =>
+      prev.includes(otherId)
+        ? prev.filter((id) => id !== otherId)
+        : [...prev, otherId],
+    );
+  }, []);
+
+  const startSelectMode = React.useCallback(() => {
+    setSelectionMode(true);
+    setSelectedOtherIds([]);
+  }, []);
+
+  const visibleOtherIds = React.useMemo(
+    () => source.map((r) => r.otherId),
+    [source],
+  );
+
+  const allVisibleSelected =
+    visibleOtherIds.length > 0 &&
+    visibleOtherIds.every((id) => selectedOtherIdSet.has(id));
+
+  const toggleSelectAllVisible = React.useCallback(() => {
+    if (!visibleOtherIds.length) return;
+    if (allVisibleSelected) {
+      setSelectedOtherIds([]);
+    } else {
+      setSelectedOtherIds(visibleOtherIds);
+    }
+  }, [visibleOtherIds, allVisibleSelected]);
+
+  const singleSelectedItem = React.useMemo(() => {
+    if (selectedOtherIds.length !== 1) return null;
+    const targetId = selectedOtherIds[0];
+    return source.find((r) => r.otherId === targetId) || null;
+  }, [selectedOtherIds, source]);
+
+  const deleteSelectedChats = () => {
+    if (!selectedOtherIds.length) return;
+    const idsToDelete = [...selectedOtherIds];
+    const count = idsToDelete.length;
+    showAlert({
+      title: `Delete ${count} chat${count > 1 ? "s" : ""}?`,
+      message: "All selected conversations and messages will be permanently removed.",
+      icon: "trash",
+      actionsLayout: "horizontal",
+      buttons: [
+        {
+          text: "Delete",
+          icon: "trash-outline",
+          style: "destructive",
+          onPress: async () => {
+            setSelectionMode(false);
+            setSelectedOtherIds([]);
+            for (const oid of idsToDelete) {
+              removeUserFromLists(oid);
+              void clearThreadCache(user?.email, oid);
+            }
+            try {
+              const token = await getAuthToken();
+              if (!token) {
+                for (const oid of idsToDelete) pendingDeletedRef.current.delete(oid);
+                loadConversations(true);
+                return;
+              }
+              const results = await Promise.allSettled(
+                idsToDelete.map((oid) => deleteConversationPermanently(token, oid)),
+              );
+              for (const oid of idsToDelete) pendingDeletedRef.current.delete(oid);
+              refreshUnread();
+              if (results.some((r) => r.status === "rejected")) {
+                loadConversations(true);
+                showAlert({
+                  title: "Some chats could not be deleted",
+                  message: "Please try again.",
+                  icon: "alert-circle",
+                });
+              }
+            } catch (e: any) {
+              for (const oid of idsToDelete) pendingDeletedRef.current.delete(oid);
+              loadConversations(true);
+              showAlert({
+                title: "Could not delete",
+                message: e?.message || "Please try again.",
+                icon: "alert-circle",
+              });
+            }
+          },
+        },
+        { text: "Cancel", icon: "close-circle-outline" },
+      ],
+    });
+  };
+
   const rowHandlersRef = React.useRef({
     goToChat,
     openPremiumFromRow,
@@ -2436,6 +2741,8 @@ export default function ChatScreen() {
     openUserProfile,
     handleDecline,
     handleRequestAction,
+    selectionMode,
+    toggleSelectChat,
     email: user?.email,
   });
   rowHandlersRef.current = {
@@ -2448,10 +2755,16 @@ export default function ChatScreen() {
     openUserProfile,
     handleDecline,
     handleRequestAction,
+    selectionMode,
+    toggleSelectChat,
     email: user?.email,
   };
 
   const handleRowPress = React.useCallback((item: ConversationItem) => {
+    if (rowHandlersRef.current.selectionMode) {
+      rowHandlersRef.current.toggleSelectChat(item.otherId);
+      return;
+    }
     if (
       !rowHandlersRef.current.chatPremiumUnlocked &&
       !item.areFriends &&
@@ -2482,7 +2795,12 @@ export default function ChatScreen() {
     void warmThreadsFromDisk(rowHandlersRef.current.email, [otherId]);
   }, []);
   const handleRowLongPress = React.useCallback((item: ConversationItem) => {
-    rowHandlersRef.current.showChatActions(item);
+    if (!rowHandlersRef.current.selectionMode) {
+      setSelectionMode(true);
+      setSelectedOtherIds([item.otherId]);
+    } else {
+      rowHandlersRef.current.toggleSelectChat(item.otherId);
+    }
   }, []);
   const handleRowAvatarPress = React.useCallback((item: ConversationItem) => {
     rowHandlersRef.current.openUserProfile(item);
@@ -2500,6 +2818,8 @@ export default function ChatScreen() {
         item={item}
         activeFilter={activeFilter}
         updating={updatingId === item.otherId}
+        selectionMode={selectionMode}
+        isSelected={selectionMode && selectedOtherIdSet.has(item.otherId)}
         onPress={handleRowPress}
         onPressIn={handleRowPressIn}
         onLongPress={handleRowLongPress}
@@ -2511,6 +2831,8 @@ export default function ChatScreen() {
     [
       activeFilter,
       updatingId,
+      selectionMode,
+      selectedOtherIdSet,
       handleRowPress,
       handleRowPressIn,
       handleRowLongPress,
@@ -2526,13 +2848,18 @@ export default function ChatScreen() {
   );
 
   /** Remount rows only when list identity / unread / preview change — not every presence tick */
+  const listContentContainerStyle = React.useMemo(
+    () => ({ paddingBottom: tabBarClearance }),
+    [tabBarClearance],
+  );
+
   const listExtraData = React.useMemo(
     () =>
-      `${activeFilter}:${source.length}:${chatPreviewTick}:${archiveUnread}:${source.reduce(
+      `${activeFilter}:${selectionMode ? 1 : 0}:${selectedOtherIds.length}:${selectedOtherIds.join(",")}:${source.length}:${chatPreviewTick}:${archiveUnread}:${source.reduce(
         (s, r) => s + (r.unread || 0),
         0,
       )}:${source[0]?.otherId || ""}:${source[0]?.lastMessageAt || 0}:${source[0]?.isOnline ? 1 : 0}`,
-    [activeFilter, source, chatPreviewTick, archiveUnread],
+    [activeFilter, selectionMode, selectedOtherIds, source, chatPreviewTick, archiveUnread],
   );
 
   const keyExtractConversation = React.useCallback(
@@ -2545,8 +2872,65 @@ export default function ChatScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <View style={[styles.responsiveShell, isTablet && styles.responsiveShellWide]}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Chats</Text>
+        <View style={[styles.header, { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }]}>
+          {selectionMode ? (
+            <>
+              <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
+                <TouchableOpacity
+                  onPress={exitSelectionMode}
+                  style={styles.headerActionBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel selection"
+                >
+                  <Ionicons name="close" size={24} color={tc("#111", "fg")} />
+                </TouchableOpacity>
+                <Text style={[styles.headerTitle, { marginLeft: 4 }]} numberOfLines={1}>
+                  {selectedOtherIds.length > 0
+                    ? `${selectedOtherIds.length} selected`
+                    : "Select"}
+                </Text>
+              </View>
+              <View style={styles.headerActionsRow}>
+                <TouchableOpacity
+                  onPress={toggleSelectAllVisible}
+                  style={styles.headerActionBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  disabled={!visibleOtherIds.length}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    allVisibleSelected ? "Deselect all" : "Select all"
+                  }
+                >
+                  <Ionicons
+                    name={
+                      allVisibleSelected
+                        ? "checkmark-done"
+                        : "checkmark-done-outline"
+                    }
+                    size={22}
+                    color={visibleOtherIds.length ? tc("#111", "fg") : C.muted}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={deleteSelectedChats}
+                  style={styles.headerActionBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  disabled={!selectedOtherIds.length}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete selected chats"
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={22}
+                    color={selectedOtherIds.length ? "#DC2626" : C.muted}
+                  />
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : (
+            <Text style={styles.headerTitle}>Chats</Text>
+          )}
         </View>
       <View style={styles.container}>
         {/* ── Search (opens search page) ── */}
@@ -2688,6 +3072,7 @@ export default function ChatScreen() {
               "Unread",
               "Friend",
               "Request",
+              "Groups",
               "Online",
               "Archive",
             ] as const
@@ -2698,19 +3083,21 @@ export default function ChatScreen() {
                 ? friendCount
                 : f === "Request"
                   ? requestCount
-                  : f === "Online"
-                    ? onlineRows.length
-                    : f === "Unread"
-                      ? unreadCount
-                      : f === "Archive"
-                        ? archiveCount
-                        : 0;
+                  : f === "Groups"
+                    ? groups.length
+                    : f === "Online"
+                      ? onlineRows.length
+                      : f === "Unread"
+                        ? unreadCount
+                        : f === "Archive"
+                          ? archiveCount
+                          : 0;
             const showCount =
               f === "Archive"
                 ? archiveUnread > 0
                 : f === "Unread"
                   ? unreadCount > 0
-                  : f === "Friend" || f === "Request" || f === "Online"
+                  : f === "Friend" || f === "Request" || f === "Groups" || f === "Online"
                     ? count > 0
                     : false;
             return (
@@ -2740,7 +3127,65 @@ export default function ChatScreen() {
         </ScrollView>
 
         {/* ── Content ── */}
-        {loading &&
+        {activeFilter === "Groups" ? (
+          groups.length === 0 ? (
+            <View style={styles.centered}>
+              <Ionicons name="people-outline" size={48} color={tc("#999", "fg")} />
+              <Text style={styles.emptyTitle}>No groups yet</Text>
+              <Text style={styles.emptyText}>
+                Create an end-to-end encrypted group chat with your friends.
+              </Text>
+              <TouchableOpacity
+                style={[styles.filterPill, styles.filterPillActive, { marginTop: 10 }]}
+                onPress={() => setGroupModalOpen(true)}
+              >
+                <Text style={styles.filterTextActive}>New Group</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={groups}
+              keyExtractor={(g) => g._id}
+              contentContainerStyle={{ paddingBottom: tabBarClearance }}
+              renderItem={({ item: g }) => (
+                <TouchableOpacity
+                  style={styles.chatItem}
+                  activeOpacity={0.75}
+                  onPress={() => router.push(`/groups/${g._id}` as any)}
+                >
+                  <WhatsAppAvatar name={g.name} photo={g.avatar} size={52} />
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1 }}>
+                        <Text style={{ fontSize: 16, fontWeight: "700", color: tc("#111", "fg") }} numberOfLines={1}>
+                          {g.name}
+                        </Text>
+                        <Ionicons name="lock-closed" size={12} color="#1F8A4C" />
+                      </View>
+                      {g.lastMessageAt ? (
+                        <Text style={{ fontSize: 12, color: tc("#777", "fg") }}>
+                          {formatChatListTime(new Date(g.lastMessageAt).getTime())}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
+                      <Text style={{ fontSize: 14, color: tc("#666", "fg"), flex: 1 }} numberOfLines={1}>
+                        {g.lastMessage?.isEncrypted
+                          ? "🔒 Encrypted message"
+                          : g.lastMessage?.text || `${g.members.length} members`}
+                      </Text>
+                      {!!g.unreadCount && g.unreadCount > 0 ? (
+                        <View style={{ backgroundColor: btnBg(), borderRadius: 999, minWidth: 20, height: 20, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", marginLeft: 8 }}>
+                          <Text style={{ color: btnFg(), fontSize: 11, fontWeight: "700" }}>{g.unreadCount}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              )}
+            />
+          )
+        ) : loading &&
         conversations.length === 0 &&
         friendRows.length === 0 &&
         requestRows.length === 0 ? (
@@ -2773,11 +3218,8 @@ export default function ChatScreen() {
             extraData={listExtraData}
             renderItem={renderConversationItem}
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: tabBarClearance }}
-            initialNumToRender={14}
-            maxToRenderPerBatch={12}
-            windowSize={9}
-            removeClippedSubviews={Platform.OS === "android"}
+            contentContainerStyle={listContentContainerStyle}
+            {...adaptiveListProps("chatList")}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -2815,6 +3257,16 @@ export default function ChatScreen() {
         onClose={() => setChatPremiumGateUser(null)}
         onUnlocked={unlockChatDiscoverPremium}
       />
+
+      <CreateGroupModal
+        visible={groupModalOpen}
+        friends={friendRows.map((r) => ({ otherId: r.otherId, name: r.name, photo: r.photo }))}
+        onClose={() => setGroupModalOpen(false)}
+        onCreated={(grp) => {
+          setGroups((prev) => [grp, ...prev.filter((x) => x._id !== grp._id)]);
+          router.push(`/groups/${grp._id}` as any);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -2825,6 +3277,34 @@ const styles = themedStyles(() =>
   responsiveShell: { flex: 1, width: "100%" },
   responsiveShellWide: { maxWidth: 760, alignSelf: "center" },
   container: { flex: 1, backgroundColor: C.bg },
+  headerActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  headerActionBtn: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 20,
+  },
+  selectCheckWrap: {
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
+  },
+  selectCheckCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatItemSelected: {
+    backgroundColor: tc("#EFE8F8", "bg"),
+  },
   header: {
     paddingHorizontal: 16,
     paddingTop: 4,

@@ -34,6 +34,12 @@ import {
 } from '../utils/chatListPreviewPatch';
 import type { ChatListSnapshot } from '../utils/chatListCache';
 import { canonicalRoomId } from '../utils/chatIsolation';
+import { resolveMessageOwnership } from '../utils/chatOwnership';
+import {
+  decryptDirectMessage,
+  ensureE2EEReady,
+} from '../utils/e2ee/sessionManager';
+import { flushOutbox } from '../utils/messageOutbox';
 import {
   appendMessageToThreadCache,
   setThreadCacheAccount,
@@ -165,6 +171,10 @@ type SocketContextValue = {
    * own delayed async socket listener.
    */
   subscribeChatMessage: (listener: (msg: any) => void) => () => void;
+  /** Subscribe to live messaging events (reactions, edits, pins, disappearing, groups). */
+  subscribeChatEvent: (
+    listener: (event: string, payload: any) => void,
+  ) => () => void;
   /** Explicitly register the peer ID currently open in messages/[id].tsx. */
   setActiveChatPeer: (peerId: string | null) => void;
   /** Keep nav badge strictly derived from the reconciled Chats list total. */
@@ -238,11 +248,23 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const chatMessageListenersRef = useRef(new Set<(msg: any) => void>());
+  const chatEventListenersRef = useRef(
+    new Set<(event: string, payload: any) => void>(),
+  );
   const subscribeChatMessage = useCallback(
     (listener: (msg: any) => void) => {
       chatMessageListenersRef.current.add(listener);
       return () => {
         chatMessageListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+  const subscribeChatEvent = useCallback(
+    (listener: (event: string, payload: any) => void) => {
+      chatEventListenersRef.current.add(listener);
+      return () => {
+        chatEventListenersRef.current.delete(listener);
       };
     },
     [],
@@ -566,12 +588,41 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         }
         refreshUnread();
         refreshNotifUnread();
+        // Bootstrap E2EE public keys + replenish one-time prekeys
+        void getAuthToken().then((tk) => {
+          if (tk && authUserId) {
+            void ensureE2EEReady(authUserId, tk);
+          }
+        });
+        // Flush queued outgoing messages with exponential backoff
+        const s = active;
+        void flushOutbox(async (item) => {
+          if (!s?.connected) return { ok: false, error: 'Offline' };
+          if (item.conversationType === 'direct') {
+            return new Promise((resolve) => {
+              s.timeout(10_000).emit('chat:message', item.payload, (err: Error | null, ack: any) => {
+                if (err || !ack?.ok) resolve({ ok: false, error: err?.message || ack?.error });
+                else resolve({ ok: true });
+              });
+            });
+          }
+          const tk = await getAuthToken();
+          if (!tk) return { ok: false, error: 'No auth' };
+          try {
+            await apiRequest(`/api/groups/${item.targetId}/messages`, tk, {
+              method: 'POST',
+              body: JSON.stringify(item.payload),
+            });
+            return { ok: true };
+          } catch (e: any) {
+            return { ok: false, error: e?.message || 'Send failed' };
+          }
+        }).catch(() => {});
         // Server reachable again → retry a failed / stale Nearby load now
         refreshNearbyOnReconnect();
         // Chat events emitted while we were disconnected were lost — resync the list
         if (everConnected) bumpChatList();
         everConnected = true;
-        const s = active;
         try {
           s?.timeout(RESUME_PROBE_TIMEOUT_MS).emit('presence:ping', (err: Error | null) => {
             if (!err) pingAckSupportedRef.current = true;
@@ -595,12 +646,27 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       active.on('chat:notification', (payload: any) => {
         const fromId = String(payload?.from || '');
         if (!fromId || fromId === authUserId) return;
-        const preview =
-          payload.type === 'image'
-            ? '📷 Photo'
-            : payload.type === 'audio'
-              ? '🎵 Voice message'
-              : payload.text || 'New message';
+        const preview = payload.isEncrypted
+          ? payload.preview ||
+            (payload.type === 'image'
+              ? '📷 Encrypted photo'
+              : payload.type === 'video'
+                ? '🎬 Encrypted video'
+                : payload.type === 'audio'
+                  ? '🎵 Voice message'
+                  : payload.type === 'document'
+                    ? '📎 Encrypted document'
+                    : '🔒 New encrypted message')
+          : payload.preview ||
+            (payload.type === 'image'
+              ? '📷 Photo'
+              : payload.type === 'video'
+                ? '🎬 Video'
+                : payload.type === 'audio'
+                  ? '🎵 Voice message'
+                  : payload.type === 'document'
+                    ? '📎 Document'
+                    : payload.text || 'New message');
         const onThatChat =
           activeChatPeerRef.current === fromId ||
           pathnameRef.current === `/messages/${fromId}` ||
@@ -653,127 +719,216 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         });
       });
 
+      // Forward rich messaging & group events synchronously
+      for (const evtName of [
+        'chat:reacted',
+        'chat:edited',
+        'chat:pinned',
+        'chat:disappearing',
+        'chat:pending-sync',
+        'group:created',
+        'group:updated',
+        'group:removed',
+        'group:rekey-required',
+        'group:message',
+        'group:sender-key',
+        'group:typing',
+      ]) {
+        active.on(evtName, (evtPayload: any) => {
+          if (evtName === 'chat:pending-sync') {
+            bumpChatList();
+            refreshUnread();
+          }
+          if (evtName === 'group:message' || evtName === 'group:created' || evtName === 'group:removed') {
+            bumpChatList();
+          }
+          chatEventListenersRef.current.forEach((listener) => {
+            try {
+              listener(evtName, evtPayload);
+            } catch (err) {
+              console.warn(`[Socket] ${evtName} listener failed:`, err);
+            }
+          });
+        });
+      }
+
       active.on('chat:message', (msg: any) => {
-        // Blocked / undelivered messages must not bump unread for the recipient
         if (msg?.undelivered && String(msg.receiverId) === authUserId) {
           return;
         }
         const myId = authUserId;
-        const senderId = String(msg?.senderId || '').trim();
+        const own = resolveMessageOwnership(msg, myId);
+        const senderId = own.senderId;
         const receiverId = String(msg?.receiverId || '').trim();
         if (!myId || !senderId || !receiverId) return;
         if (senderId !== myId && receiverId !== myId) return;
-        const otherId = senderId === myId ? receiverId : senderId;
+        const otherId = own.isMine ? receiverId : senderId;
         if (!otherId || otherId === myId) return;
         const expectedRoom = canonicalRoomId(myId, otherId);
         if (msg?.roomId && String(msg.roomId).trim() !== expectedRoom) return;
 
-        const fromMe = senderId === myId;
-        const onThatChat =
-          activeChatPeerRef.current === otherId ||
-          pathnameRef.current === `/messages/${otherId}` ||
-          pathnameRef.current?.includes(`/messages/${otherId}`);
-        const archived = isArchivedInChatCache(sessionVersion, otherId);
-        const createdMs = Number.isFinite(new Date(msg.createdAt).getTime())
-          ? new Date(msg.createdAt).getTime()
-          : Date.now();
+        const fromMe = own.isMine;
 
-        // Step A: Keep account/room-scoped threadCache up to date even while on Chats list / Discover
-        try {
-          const email = authEmailRef.current;
-          if (email && msg?._id) {
-            setThreadCacheAccount(email);
-            const isDeleted = Boolean(msg.isDeleted);
-            const mediaUrl = isDeleted
-              ? null
-              : resolveMediaUrl(msg.mediaUrl) || msg.mediaUrl || null;
-            const cachedMsg: CachedChatMsg = {
-              _id: String(msg._id),
+        // Honest delivery receipt: send ack ONLY after recipient device received the event!
+        if (!fromMe && msg?._id && active?.connected) {
+          try {
+            active.emit('chat:delivered-ack', {
+              messageIds: [String(msg._id)],
               roomId: expectedRoom,
-              sender: fromMe ? 'me' : 'other',
-              text: isDeleted ? '' : msg.text || '',
-              type: msg.type || 'text',
-              mediaUrl,
-              mediaThumb:
-                !isDeleted && !msg.viewOnce && typeof msg.mediaThumb === 'string'
-                  ? msg.mediaThumb
-                  : undefined,
-              localVoiceUri:
-                !isDeleted && msg.type === 'audio' && mediaUrl
-                  ? mediaUrl
-                  : undefined,
-              viewOnce: !!msg.viewOnce,
-              viewOnceOpened: !!msg.viewOnceOpened,
-              callMeta: msg.callMeta || undefined,
-              createdAt: createdMs,
-              pending: false,
-              undelivered: !!msg.undelivered,
-              delivered: msg.undelivered
-                ? false
-                : msg.delivered === true || msg.read === true || msg.delivered == null,
-              read: !!msg.read && !msg.undelivered,
-              isDeleted,
-            };
-            appendMessageToThreadCache(
-              otherId,
-              cachedMsg,
-              expectedRoom,
-              email,
-              msg.clientMsgId ? String(msg.clientMsgId) : null,
-            );
+            });
+          } catch {
+            /* best-effort */
           }
-        } catch {
-          /* thread cache is best-effort */
         }
 
-        // Step B: Synchronously deliver to the open conversation screen (zero async wait)
-        chatMessageListenersRef.current.forEach((listener) => {
+        const handleDecrypted = (resolvedText: string, resolvedMsg: any) => {
+          const onThatChat =
+            activeChatPeerRef.current === otherId ||
+            pathnameRef.current === `/messages/${otherId}` ||
+            pathnameRef.current?.includes(`/messages/${otherId}`);
+          const archived = isArchivedInChatCache(sessionVersion, otherId);
+          const createdMs = Number.isFinite(new Date(resolvedMsg.createdAt).getTime())
+            ? new Date(resolvedMsg.createdAt).getTime()
+            : Date.now();
+
           try {
-            listener(msg);
-          } catch (err) {
-            console.warn('[Socket] chatMessage listener failed:', err);
+            const email = authEmailRef.current;
+            if (email && resolvedMsg?._id) {
+              setThreadCacheAccount(email);
+              const isDeleted = Boolean(resolvedMsg.isDeleted);
+              const mediaUrl = isDeleted
+                ? null
+                : resolveMediaUrl(resolvedMsg.mediaUrl) || resolvedMsg.mediaUrl || null;
+              const cachedMsg: CachedChatMsg = {
+                _id: String(resolvedMsg._id),
+                roomId: expectedRoom,
+                senderId,
+                receiverId,
+                sender: own.sender,
+                text: isDeleted ? '' : resolvedText,
+                type: resolvedMsg.type || 'text',
+                mediaUrl,
+                mediaThumb:
+                  !isDeleted && !resolvedMsg.viewOnce && typeof resolvedMsg.mediaThumb === 'string'
+                    ? resolvedMsg.mediaThumb
+                    : undefined,
+                localVoiceUri:
+                  !isDeleted && resolvedMsg.type === 'audio' && mediaUrl
+                    ? mediaUrl
+                    : undefined,
+                encryptedMedia: !!resolvedMsg.encryptedMedia,
+                fileName: resolvedMsg.fileName || null,
+                fileSize: resolvedMsg.fileSize ?? null,
+                mimeType: resolvedMsg.mimeType || null,
+                durationSec: resolvedMsg.durationSec ?? null,
+                isEncrypted: !!resolvedMsg.isEncrypted,
+                reactions: Array.isArray(resolvedMsg.reactions) ? resolvedMsg.reactions : [],
+                editedAt: resolvedMsg.editedAt || null,
+                forwarded: !!resolvedMsg.forwarded,
+                expiresAt: resolvedMsg.expiresAt || null,
+                viewOnce: !!resolvedMsg.viewOnce,
+                viewOnceOpened: !!resolvedMsg.viewOnceOpened,
+                callMeta: resolvedMsg.callMeta || undefined,
+                createdAt: createdMs,
+                pending: false,
+                undelivered: !!resolvedMsg.undelivered,
+                delivered: resolvedMsg.undelivered
+                  ? false
+                  : resolvedMsg.delivered === true || resolvedMsg.read === true,
+                read: !!resolvedMsg.read && !resolvedMsg.undelivered,
+                isDeleted,
+              };
+              appendMessageToThreadCache(
+                otherId,
+                cachedMsg,
+                expectedRoom,
+                email,
+                resolvedMsg.clientMsgId ? String(resolvedMsg.clientMsgId) : null,
+              );
+            }
+          } catch {
+            /* thread cache is best-effort */
           }
-        });
 
-        // Step C: Atomically patch Chats list cache + synchronously notify chat.tsx
-        // CRITICAL: fromName/fromPhoto are always the SENDER.
-        // When fromMe, that is MY profile — never write it onto the peer row.
-        const peerProfile = fromMe
-          ? {}
-          : {
-              name: msg.fromName || msg.senderName,
-              photo: msg.fromPhoto || msg.senderPhoto,
-              gender: msg.fromGender || msg.senderGender,
-            };
-        const patched = bumpChatPreview({
-          otherUserId: otherId,
-          lastMessage: messagePreviewText(msg),
-          lastMessageAt: createdMs,
-          incrementUnread: !fromMe && !onThatChat,
-          resetUnread: fromMe || onThatChat,
-          fromMe,
-          ...peerProfile,
-        });
-
-        // Step D: Derive nav badge directly from the freshly patched Chats list (same tick!)
-        if (patched && patched.conversations.length > 0) {
-          const derivedUnread = patched.conversations.reduce(
-            (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
-            0,
-          );
-          prevUnreadRef.current = derivedUnread;
-          setUnreadCount(derivedUnread);
-        } else if (
-          !archived &&
-          !fromMe &&
-          receiverId === myId &&
-          !onThatChat
-        ) {
-          setUnreadCount((n) => {
-            const next = n + 1;
-            prevUnreadRef.current = next;
-            return next;
+          const enriched = {
+            ...resolvedMsg,
+            text: resolvedText,
+            senderId,
+          };
+          chatMessageListenersRef.current.forEach((listener) => {
+            try {
+              listener(enriched);
+            } catch (err) {
+              console.warn('[Socket] chatMessage listener failed:', err);
+            }
           });
+
+          const peerProfile = fromMe
+            ? {}
+            : {
+                name: resolvedMsg.fromName || resolvedMsg.senderName,
+                photo: resolvedMsg.fromPhoto || resolvedMsg.senderPhoto,
+                gender: resolvedMsg.fromGender || resolvedMsg.senderGender,
+              };
+          const patched = bumpChatPreview({
+            otherUserId: otherId,
+            lastMessage: messagePreviewText(enriched),
+            lastMessageAt: createdMs,
+            incrementUnread: !fromMe && !onThatChat,
+            resetUnread: fromMe || onThatChat,
+            fromMe,
+            ...peerProfile,
+          });
+
+          if (patched && patched.conversations.length > 0) {
+            const derivedUnread = patched.conversations.reduce(
+              (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
+              0,
+            );
+            prevUnreadRef.current = derivedUnread;
+            setUnreadCount(derivedUnread);
+          } else if (!archived && !fromMe && receiverId === myId && !onThatChat) {
+            setUnreadCount((n) => {
+              const next = n + 1;
+              prevUnreadRef.current = next;
+              return next;
+            });
+          }
+        };
+
+        if (msg?.isEncrypted && Array.isArray(msg?.encryptedPayloads) && msg.encryptedPayloads.length) {
+          void decryptDirectMessage(myId, {
+            _id: msg._id,
+            senderId,
+            receiverId,
+            roomId: expectedRoom,
+            senderDeviceId: msg.senderDeviceId,
+            isEncrypted: true,
+            encryptedPayloads: msg.encryptedPayloads,
+          })
+            .then((pt) => {
+              let displayText = pt ?? '';
+              let extra: Record<string, any> = {};
+              if (pt) {
+                try {
+                  const parsed = JSON.parse(pt);
+                  if (parsed && typeof parsed === 'object' && ('text' in parsed || 'mediaKey' in parsed || 'mediaDescriptor' in parsed)) {
+                    displayText = String(parsed.text || '');
+                    extra = parsed;
+                  }
+                } catch {
+                  /* plain decrypted string */
+                }
+              } else {
+                displayText = '🔒 Encrypted message';
+              }
+              handleDecrypted(displayText, { ...msg, ...extra });
+            })
+            .catch(() => {
+              handleDecrypted('🔒 Encrypted message', msg);
+            });
+        } else {
+          handleDecrypted(msg.text || '', msg);
         }
       });
 
@@ -1191,6 +1346,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       lastProfileUpdate,
       subscribeChatPreview,
       subscribeChatMessage,
+      subscribeChatEvent,
       setActiveChatPeer,
       syncUnreadFromChats,
       subscribePresence,
@@ -1216,6 +1372,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       lastProfileUpdate,
       subscribeChatPreview,
       subscribeChatMessage,
+      subscribeChatEvent,
       setActiveChatPeer,
       syncUnreadFromChats,
       subscribePresence,

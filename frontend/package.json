@@ -25,6 +25,9 @@
   "dependencies": {
     "@expo-google-fonts/dancing-script": "^0.4.2",
     "@expo/vector-icons": "^15.0.3",
+    "@noble/ciphers": "^1.2.1",
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.2",
     "@notifee/react-native": "^9.1.8",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-google-signin/google-signin": "^16.1.4",

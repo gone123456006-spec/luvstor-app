@@ -29,6 +29,16 @@ export type ChatAccessStatus = {
   tokenCost: number;
   sessionDurationMs: number;
   unlimitedChat?: boolean;
+  hasDailyChatPass?: boolean;
+  dailyChatPassExpiresAt?: string | null;
+  freePeopleLimit?: number;
+  freePeopleUsed?: number;
+  freePeopleRemaining?: number;
+  dailyChatResetAt?: string | null;
+  resetAt?: string | null;
+  remainingResetMs?: number;
+  unlockPriceInr?: number;
+  unlockDurationHours?: number;
   subscription?: PlanEntitlements;
   serverNow: string;
   code?: string;
@@ -61,7 +71,7 @@ async function tokenFetch(
     /* empty */
   }
 
-  // 402 returns structured insufficient-tokens payload (not an exception path)
+  // 402 returns structured payment-required payload (not an exception path)
   if (res.status === 402) {
     return {
       ok: false,
@@ -77,7 +87,17 @@ async function tokenFetch(
       remainingMs: 0,
       canChat: false,
       tokenCost: data.tokenCost ?? 10,
-      sessionDurationMs: data.sessionDurationMs ?? 2 * 60 * 60 * 1000,
+      sessionDurationMs: data.sessionDurationMs ?? 24 * 60 * 60 * 1000,
+      freePeopleLimit: data.freePeopleLimit,
+      freePeopleUsed: data.freePeopleUsed,
+      freePeopleRemaining: data.freePeopleRemaining,
+      dailyChatResetAt: data.dailyChatResetAt ?? data.resetAt ?? null,
+      resetAt: data.resetAt ?? data.dailyChatResetAt ?? null,
+      remainingResetMs: data.remainingResetMs,
+      unlockPriceInr: data.unlockPriceInr,
+      unlockDurationHours: data.unlockDurationHours,
+      hasDailyChatPass: data.hasDailyChatPass,
+      dailyChatPassExpiresAt: data.dailyChatPassExpiresAt ?? null,
       serverNow: data.serverNow || new Date().toISOString(),
     };
   }

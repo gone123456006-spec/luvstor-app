@@ -29,6 +29,7 @@ import {
   SettingsSwitch,
 } from "../../components/SettingsGroupedUI";
 import { SmoothBottomSheet } from "../../components/SmoothPopup";
+import PaymentTrustStrip from "../../components/PaymentTrustStrip";
 import WhatsAppAvatar, {
   getDisplayName,
 } from "../../components/WhatsAppAvatar";
@@ -892,6 +893,9 @@ function ExplorePrefsSheet({
               </TouchableOpacity>
             )}
           </View>
+          {!hasExplorePrefs ? (
+            <PaymentTrustStrip style={{ marginTop: 10 }} />
+          ) : null}
         </SettingsCard>
 
         <SettingsSectionHeader title={locked ? "Show me · Plus" : "Show me"} />

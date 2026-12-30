@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,8 +17,14 @@ import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAccessibility } from '../contexts/AccessibilityContext';
 import { useStableBottomInset } from '../hooks/useStableBottomInset';
+import { DEVICE_UI, adaptivePressRipple } from '../utils/deviceUi';
 import * as Haptics from '../utils/haptics';
 import { resolveMediaUrl } from '../utils/media';
+import {
+  getTabBarCollapsed,
+  setTabBarCollapsed,
+  subscribeTabBarCollapsed,
+} from '../utils/tabBarScroll';
 
 const WHATSAPP_GREEN = '#25D366';
 
@@ -57,43 +64,88 @@ export default function FloatingTabBar({
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const stableBottom = useStableBottomInset();
-  const { isDark } = useAccessibility();
+  const { isDark, reduceMotion } = useAccessibility();
+  const [collapsed, setCollapsed] = useState(() => getTabBarCollapsed());
+
+  useEffect(() => subscribeTabBarCollapsed(setCollapsed), []);
+
+  // Always expand when switching tabs so labels are immediately clear
+  useEffect(() => {
+    setTabBarCollapsed(false);
+  }, [state.index]);
 
   const isCompact = width < 360;
   const isWide = width >= 600;
   const sideMargin = isCompact ? 10 : 16;
   const availW = Math.max(240, width - insets.left - insets.right);
-  const pillWidth = Math.min(availW - sideMargin * 2, 460);
-  const pillHeight = isCompact ? 60 : isWide ? 66 : 64;
+  const fullPillWidth = Math.min(availW - sideMargin * 2, 460);
+  const fullPillHeight = isCompact ? 60 : isWide ? 66 : 64;
+  const compactScale = isCompact ? 0.84 : 0.86;
+  const compactShiftY = isCompact ? 4 : 5;
   const innerPad = isCompact ? 4 : 5;
-  const iconSize = isCompact ? 22 : isWide ? 26 : 25;
-  const avatarSize = isCompact ? 24 : isWide ? 28 : 27;
+  const iconSize = isCompact ? 22 : isWide ? 25 : 24;
+  const avatarSize = isCompact ? 24 : isWide ? 27 : 26;
   const labelSize = isCompact ? 10 : isWide ? 11.5 : 11;
-  const bottomOffset = Math.max(stableBottom, Platform.OS === 'android' ? 12 : 10);
+  const bottomOffset = Math.max(stableBottom, DEVICE_UI.isAndroid ? 12 : 10);
 
   const tabCount = Math.max(1, state.routes.length);
-  const tabWidth = (pillWidth - innerPad * 2) / tabCount;
-  const capsuleHeight = pillHeight - innerPad * 2;
-
-  const slideX = useRef(new Animated.Value(state.index * tabWidth)).current;
-  const prevTabWidthRef = useRef(tabWidth);
+  const slotWidth = Math.max(0, (fullPillWidth - innerPad * 2) / tabCount);
+  const compactAnim = useRef(new Animated.Value(collapsed ? 1 : 0)).current;
+  const slideX = useRef(new Animated.Value(state.index * slotWidth)).current;
 
   useEffect(() => {
-    const target = state.index * tabWidth;
-    if (Math.abs(prevTabWidthRef.current - tabWidth) > 0.5) {
-      // Snap immediately on screen rotation / resize so the capsule never drifts
-      prevTabWidthRef.current = tabWidth;
-      slideX.setValue(target);
+    if (reduceMotion) {
+      compactAnim.setValue(collapsed ? 1 : 0);
+      return;
+    }
+    Animated.timing(compactAnim, {
+      toValue: collapsed ? 1 : 0,
+      duration: DEVICE_UI.isLite ? 140 : 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [collapsed, reduceMotion, compactAnim]);
+
+  useEffect(() => {
+    const targetX = state.index * slotWidth;
+    if (reduceMotion) {
+      slideX.setValue(targetX);
+      return;
+    }
+    if (DEVICE_UI.isLite) {
+      Animated.timing(slideX, {
+        toValue: targetX,
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
       return;
     }
     Animated.spring(slideX, {
-      toValue: target,
+      toValue: targetX,
       useNativeDriver: true,
-      damping: 22,
-      stiffness: 260,
-      mass: 0.8,
+      damping: 24,
+      stiffness: 280,
+      mass: 0.75,
     }).start();
-  }, [state.index, tabWidth, slideX]);
+  }, [state.index, slotWidth, reduceMotion, slideX]);
+
+  const shellScale = compactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, compactScale],
+  });
+  const shellTranslateY = compactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, compactShiftY],
+  });
+  const labelOpacity = compactAnim.interpolate({
+    inputRange: [0, 0.45, 1],
+    outputRange: [1, 0, 0],
+  });
+  const fadeOpacity = compactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.5],
+  });
 
   const activeRouteName = state.routes[state.index]?.name ?? 'index';
   const isExplore = activeRouteName === 'explore';
@@ -110,21 +162,66 @@ export default function FloatingTabBar({
       ? 'rgba(255,255,255,0.12)'
       : 'rgba(0,0,0,0.075)';
   const pillSurface = isExplore
-    ? Platform.OS === 'ios'
-      ? 'rgba(226, 200, 255, 0.14)'
-      : 'rgba(72, 10, 56, 0.56)'
-    : isDark
-      ? Platform.OS === 'ios'
-        ? 'rgba(33,33,33,0.82)'
-        : 'rgba(33,33,33,0.96)'
-      : Platform.OS === 'ios'
-        ? 'rgba(255,255,255,0.78)'
-        : 'rgba(255,255,255,0.94)';
+    ? DEVICE_UI.useNativeBlur
+      ? 'rgba(226, 200, 255, 0.12)'
+      : DEVICE_UI.isSamsung
+        ? 'rgba(56, 12, 46, 0.90)'
+        : 'rgba(72, 10, 56, 0.88)'
+    : DEVICE_UI.useNativeBlur
+      ? isDark
+        ? collapsed
+          ? 'rgba(24,24,28,0.42)'
+          : 'rgba(24,24,28,0.56)'
+        : collapsed
+          ? 'rgba(255,255,255,0.34)'
+          : 'rgba(255,255,255,0.48)'
+      : DEVICE_UI.isSamsung
+        ? isDark
+          ? 'rgba(24,24,28,0.92)'
+          : 'rgba(255,255,255,0.94)'
+        : isDark
+          ? 'rgba(28,28,32,0.90)'
+          : 'rgba(255,255,255,0.92)';
   const pillBorder = isExplore
-    ? 'rgba(226, 200, 255, 0.24)'
+    ? 'rgba(255,255,255,0.34)'
     : isDark
-      ? 'rgba(255,255,255,0.1)'
-      : 'rgba(0,0,0,0.07)';
+      ? DEVICE_UI.isSamsung
+        ? 'rgba(255,255,255,0.16)'
+        : 'rgba(255,255,255,0.22)'
+      : DEVICE_UI.isApple
+        ? 'rgba(255,255,255,0.78)'
+        : 'rgba(0,0,0,0.08)';
+  const shellElevationStyle = DEVICE_UI.isApple
+    ? {
+        shadowColor: '#000',
+        shadowOpacity: isDark ? 0.38 : collapsed ? 0.2 : 0.14,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 6 },
+      }
+    : DEVICE_UI.isLite
+      ? { elevation: 0 }
+      : { elevation: DEVICE_UI.isSamsung ? 4 : 6 };
+  const tabRipple = adaptivePressRipple(isDark);
+  const glassSheenColors: [string, string, string, string] = isExplore
+    ? [
+        'rgba(255,255,255,0.28)',
+        'rgba(255,255,255,0.06)',
+        'rgba(255,255,255,0)',
+        'rgba(255,255,255,0.12)',
+      ]
+    : isDark
+      ? [
+          'rgba(255,255,255,0.20)',
+          'rgba(255,255,255,0.04)',
+          'rgba(255,255,255,0)',
+          'rgba(255,255,255,0.10)',
+        ]
+      : [
+          'rgba(255,255,255,0.68)',
+          'rgba(255,255,255,0.18)',
+          'rgba(255,255,255,0.04)',
+          'rgba(255,255,255,0.32)',
+        ];
   const dotCutout = isExplore ? '#3B042C' : isDark ? '#212121' : '#FFFFFF';
   const resolvedAvatar = profilePhoto ? resolveMediaUrl(profilePhoto) || profilePhoto : '';
 
@@ -147,27 +244,32 @@ export default function FloatingTabBar({
       pointerEvents="box-none"
       style={[styles.host, { paddingBottom: bottomOffset }]}
     >
-      <LinearGradient
+      <Animated.View
         pointerEvents="none"
-        colors={[
-          `rgba(${fadeRgb}, 0)`,
-          `rgba(${fadeRgb}, 0.2)`,
-          `rgba(${fadeRgb}, 0.5)`,
-          `rgba(${fadeRgb}, 0.78)`,
-        ]}
-        locations={[0, 0.32, 0.68, 1]}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={[styles.footerFade, { height: fadeHeight }]}
-      />
-      <View
+        style={[styles.footerFade, { height: fadeHeight, opacity: fadeOpacity }]}
+      >
+        <LinearGradient
+          colors={[
+            `rgba(${fadeRgb}, 0)`,
+            `rgba(${fadeRgb}, 0.2)`,
+            `rgba(${fadeRgb}, 0.5)`,
+            `rgba(${fadeRgb}, 0.78)`,
+          ]}
+          locations={[0, 0.32, 0.68, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+      <Animated.View
         style={[
           styles.shadowShell,
+          shellElevationStyle,
           {
-            width: pillWidth,
-            height: pillHeight,
-            borderRadius: pillHeight / 2,
-            shadowOpacity: isDark ? 0.38 : 0.14,
+            width: fullPillWidth,
+            height: fullPillHeight,
+            borderRadius: fullPillHeight / 2,
+            transform: [{ scale: shellScale }, { translateY: shellTranslateY }],
           },
         ]}
       >
@@ -175,41 +277,59 @@ export default function FloatingTabBar({
           style={[
             styles.glassClip,
             {
-              borderRadius: pillHeight / 2,
+              borderRadius: fullPillHeight / 2,
               borderColor: pillBorder,
               backgroundColor: pillSurface,
             },
           ]}
         >
-          {Platform.OS === 'ios' ? (
+          {DEVICE_UI.useNativeBlur ? (
             <BlurView
-              intensity={isExplore ? 42 : isDark ? 65 : 82}
+              intensity={isExplore ? 44 : 56}
               tint={isExplore || isDark ? 'dark' : 'light'}
               style={StyleSheet.absoluteFill}
             />
           ) : null}
-          {Platform.OS === 'ios' ? (
+          {DEVICE_UI.useNativeBlur ? (
             <View
               pointerEvents="none"
               style={[StyleSheet.absoluteFill, { backgroundColor: pillSurface }]}
             />
           ) : null}
+          {DEVICE_UI.enableGlassSheen ? (
+            <LinearGradient
+              pointerEvents="none"
+              colors={glassSheenColors}
+              locations={[0, 0.28, 0.62, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
 
-          <Animated.View
+          <View
             pointerEvents="none"
             style={[
-              styles.activeCapsule,
+              styles.capsuleTrack,
               {
                 left: innerPad,
+                right: innerPad,
                 top: innerPad,
-                width: tabWidth,
-                height: capsuleHeight,
-                borderRadius: capsuleHeight / 2,
-                backgroundColor: capsuleBg,
-                transform: [{ translateX: slideX }],
+                bottom: innerPad,
               },
             ]}
-          />
+          >
+            <Animated.View
+              style={[
+                styles.activeCapsule,
+                {
+                  width: slotWidth,
+                  backgroundColor: capsuleBg,
+                  transform: [{ translateX: slideX }],
+                },
+              ]}
+            />
+          </View>
 
           <View style={[styles.row, { padding: innerPad }]}>
             {state.routes.map((route, index) => {
@@ -253,10 +373,7 @@ export default function FloatingTabBar({
                   accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
                   onPress={onPress}
                   onLongPress={onLongPress}
-                  android_ripple={{
-                    color: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.08)',
-                    borderless: false,
-                  }}
+                  android_ripple={tabRipple}
                   style={styles.tabItem}
                 >
                   <View style={styles.iconWrap}>
@@ -288,39 +405,58 @@ export default function FloatingTabBar({
                     )}
 
                     {isChat && unreadCount > 0 ? (
-                      <View style={styles.unreadBadge}>
-                        <Text
-                          maxFontSizeMultiplier={1.2}
-                          style={styles.unreadBadgeText}
-                        >
-                          {unreadCount > 99 ? '99+' : String(unreadCount)}
-                        </Text>
-                      </View>
+                      collapsed ? (
+                        <View
+                          style={[
+                            styles.unreadDot,
+                            { borderColor: dotCutout },
+                          ]}
+                        />
+                      ) : (
+                        <View style={styles.unreadBadge}>
+                          <Text
+                            maxFontSizeMultiplier={1.2}
+                            style={styles.unreadBadgeText}
+                          >
+                            {unreadCount > 99 ? '99+' : String(unreadCount)}
+                          </Text>
+                        </View>
+                      )
                     ) : null}
                   </View>
 
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.82}
-                    maxFontSizeMultiplier={1.2}
-                    style={[
-                      styles.label,
-                      {
-                        fontSize: labelSize,
-                        fontWeight: focused ? '600' : '500',
-                        color: tint,
-                      },
-                    ]}
+                  <Animated.View
+                    style={{
+                      opacity: labelOpacity,
+                      height: 16,
+                      marginTop: 2,
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
                   >
-                    {label}
-                  </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                      maxFontSizeMultiplier={1.2}
+                      style={[
+                        styles.label,
+                        {
+                          fontSize: labelSize,
+                          fontWeight: focused ? '600' : '500',
+                          color: tint,
+                        },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Animated.View>
                 </Pressable>
               );
             })}
           </View>
         </View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -341,19 +477,20 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
-  shadowShell: {
-    shadowColor: '#000',
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 12,
-  },
+  shadowShell: {},
   glassClip: {
     flex: 1,
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
+  },
+  capsuleTrack: {
+    position: 'absolute',
   },
   activeCapsule: {
     position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: 999,
   },
   row: {
     flex: 1,
@@ -384,6 +521,16 @@ const styles = StyleSheet.create({
     backgroundColor: WHATSAPP_GREEN,
     borderWidth: 1.5,
   },
+  unreadDot: {
+    position: 'absolute',
+    bottom: 1,
+    right: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#FF3040',
+    borderWidth: 1.5,
+  },
   unreadBadge: {
     position: 'absolute',
     top: -4,
@@ -404,7 +551,6 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'android' ? { includeFontPadding: false } : null),
   },
   label: {
-    marginTop: 2,
     lineHeight: 13,
     ...(Platform.OS === 'android' ? { includeFontPadding: false } : null),
   },

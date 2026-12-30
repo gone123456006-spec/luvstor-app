@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -57,6 +57,14 @@ const CATEGORIES = ["Account", "Billing", "Safety", "Bug Report"];
 
 export default function HelpSupportScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    tab?: string;
+    category?: string;
+    orderId?: string;
+    paymentId?: string;
+    item?: string;
+    amount?: string;
+  }>();
   const { bottomInset } = useResponsive();
   const [tab, setTab] = useState<"faq" | "ticket" | "mine">("faq");
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
@@ -66,6 +74,48 @@ export default function HelpSupportScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [myTickets, setMyTickets] = useState<SupportTicket[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
+
+  const paramOrderId = String(
+    Array.isArray(params.orderId) ? params.orderId[0] : params.orderId || "",
+  ).trim();
+  const paramPaymentId = String(
+    Array.isArray(params.paymentId) ? params.paymentId[0] : params.paymentId || "",
+  ).trim();
+  const paramItem = String(
+    Array.isArray(params.item) ? params.item[0] : params.item || "",
+  ).trim();
+  const paramAmount = String(
+    Array.isArray(params.amount) ? params.amount[0] : params.amount || "",
+  ).trim();
+  const paramTab = String(
+    Array.isArray(params.tab) ? params.tab[0] : params.tab || "",
+  ).trim();
+  const paramCategory = String(
+    Array.isArray(params.category) ? params.category[0] : params.category || "",
+  ).trim();
+
+  useEffect(() => {
+    if (paramOrderId || paramTab === "ticket") {
+      setTab("ticket");
+      if (paramCategory && CATEGORIES.includes(paramCategory)) {
+        setTicketCategory(paramCategory);
+      } else if (paramOrderId) {
+        setTicketCategory("Billing");
+      }
+      if (paramOrderId) {
+        setTicketSubject(`Payment issue — Order ${paramOrderId}`);
+        const lines = [
+          `Order ID: ${paramOrderId}`,
+          paramPaymentId ? `Payment ID: ${paramPaymentId}` : null,
+          paramItem ? `Item: ${paramItem}` : null,
+          paramAmount ? `Amount: ₹${paramAmount}` : null,
+          "",
+          "Please describe the issue:",
+        ].filter((line): line is string => line !== null);
+        setTicketDescription(lines.join("\n"));
+      }
+    }
+  }, [paramOrderId, paramPaymentId, paramItem, paramAmount, paramTab, paramCategory]);
 
   const canSubmit =
     ticketSubject.trim().length >= 3 && ticketDescription.trim().length >= 10;
