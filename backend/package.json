@@ -4,6 +4,9 @@
   "description": "",
   "main": "index.js",
   "dependencies": {
+    "@noble/ciphers": "^1.2.1",
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.2",
     "@socket.io/redis-adapter": "^8.3.0",
     "accepts": "^2.0.0",
     "bcryptjs": "^3.0.3",

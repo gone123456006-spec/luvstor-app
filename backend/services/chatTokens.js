@@ -1,9 +1,13 @@
 /**
- * Chat token session service.
- * 10 tokens → chat session (duration depends on subscription tier).
- * Free tier: per-conversation 2h session — initiator AND replier each pay 10.
- * Paid tiers: global session across chats.
- * Anti-spam rule: max 10 consecutive messages without reply, per conversation.
+ * Chat access & token session service.
+ * - Free & Explore Plus:
+ *   1) Original 10 tokens → 2h per-conversation session (initiator AND replier each pay 10).
+ *   2) Rolling 24h cap: chat with up to 3 distinct people per 24h.
+ *      Trying to message a 4th person requires the ₹10 24-Hour Chat Pass (auto-resets after 24h).
+ *      Standard 10-token sessions continue to apply as usual.
+ * - Gold: 12h global token sessions (not capped at 3 people).
+ * - Platinum & Black: unlimited chat (0 tokens, no timers).
+ * - Anti-spam rule: max 10 consecutive messages without reply, per conversation.
  * Server-time only.
  */
 const mongoose = require('mongoose');
@@ -17,19 +21,95 @@ const {
 } = require('./subscriptions');
 
 const CHAT_TOKEN_COST = 10;
-const CHAT_SESSION_MS = 2 * 60 * 60 * 1000; // free tier / default
+const CHAT_SESSION_MS = 2 * 60 * 60 * 1000; // legacy default
 const MAX_CONSECUTIVE_MESSAGES = 10;
-/** One-time tokens when a new user finishes create-profile (once ever). */
-const WELCOME_PROFILE_TOKENS = 10;
+const FREE_DAILY_CHAT_PEOPLE_LIMIT = 3;
+const DAILY_CHAT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DAILY_CHAT_PASS_PRICE_INR = 10;
+const DAILY_CHAT_PASS_PRICE_PAISE = DAILY_CHAT_PASS_PRICE_INR * 100;
+const DAILY_CHAT_PASS_HOURS = 24;
+const DAILY_CHAT_PASS_MS = DAILY_CHAT_PASS_HOURS * 60 * 60 * 1000;
+/** Disabled: no free welcome tokens on login/profile completion. */
+const WELCOME_PROFILE_TOKENS = 0;
 /** One-time tokens when photo verification is approved (once ever). */
 const PHOTO_VERIFICATION_TOKENS = 30;
-/** Per post-gallery image, first add only (new users). */
-const GALLERY_POST_TOKENS_PER_IMAGE = 5;
+/** Disabled: no free tokens for uploading post/gallery photos. */
+const GALLERY_POST_TOKENS_PER_IMAGE = 0;
 
 const USER_ACCESS_FIELDS =
-  'tokenBalance chatSessionStartedAt chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt';
+  'tokenBalance chatSessionStartedAt chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt ' +
+  'dailyChatWindowStart dailyChatPersonIds dailyChatPassExpiresAt lastDailyChatPassPaymentId';
 
-function serializeAccess(user, now = new Date(), convSession = null) {
+function isDailyChatQuotaPlan(plan) {
+  return plan === 'free' || plan === 'explore';
+}
+
+function hasActiveDailyChatPass(user, now = new Date()) {
+  if (!user?.dailyChatPassExpiresAt) return false;
+  const exp = new Date(user.dailyChatPassExpiresAt);
+  return Number.isFinite(exp.getTime()) && exp.getTime() > now.getTime();
+}
+
+function getDailyChatQuotaState(user, otherUserId = null, now = new Date()) {
+  const passExp = user?.dailyChatPassExpiresAt
+    ? new Date(user.dailyChatPassExpiresAt)
+    : null;
+  const hasActivePass = Boolean(
+    passExp && Number.isFinite(passExp.getTime()) && passExp.getTime() > now.getTime(),
+  );
+  const passRemainingMs = hasActivePass
+    ? Math.max(0, passExp.getTime() - now.getTime())
+    : 0;
+
+  const rawStart = user?.dailyChatWindowStart
+    ? new Date(user.dailyChatWindowStart)
+    : null;
+  const isWindowActive = Boolean(
+    rawStart &&
+      Number.isFinite(rawStart.getTime()) &&
+      now.getTime() - rawStart.getTime() < DAILY_CHAT_WINDOW_MS,
+  );
+  const windowStart = isWindowActive ? rawStart : null;
+  const resetAt = isWindowActive
+    ? new Date(rawStart.getTime() + DAILY_CHAT_WINDOW_MS)
+    : null;
+  const remainingResetMs = resetAt
+    ? Math.max(0, resetAt.getTime() - now.getTime())
+    : 0;
+
+  const personIds =
+    isWindowActive && Array.isArray(user?.dailyChatPersonIds)
+      ? user.dailyChatPersonIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+  const used = personIds.length;
+  const remaining = Math.max(0, FREE_DAILY_CHAT_PEOPLE_LIMIT - used);
+  const targetStr = otherUserId ? String(otherUserId).trim() : '';
+  const alreadyUnlockedPerson = Boolean(
+    targetStr && personIds.includes(targetStr),
+  );
+
+  return {
+    isWindowActive,
+    windowStart,
+    resetAt,
+    remainingResetMs,
+    personIds,
+    used,
+    limit: FREE_DAILY_CHAT_PEOPLE_LIMIT,
+    remaining,
+    alreadyUnlockedPerson,
+    hasActivePass,
+    passExpiresAt: hasActivePass ? passExp : null,
+    passRemainingMs,
+  };
+}
+
+function serializeAccess(
+  user,
+  now = new Date(),
+  convSession = null,
+  otherUserId = null,
+) {
   const ent = getPlanEntitlements(user, now);
 
   if (ent.unlimitedChat) {
@@ -49,12 +129,102 @@ function serializeAccess(user, now = new Date(), convSession = null) {
       tokenCost: 0,
       sessionDurationMs: 0,
       unlimitedChat: true,
+      hasDailyChatPass: false,
       subscription: ent,
       serverNow: now.toISOString(),
     };
   }
 
   const plan = getEffectivePlan(user, now);
+
+  // Free & Explore Plus: preserve original 10-token / 2h per-conversation session
+  // AND enforce the 3-person / 24h cap → ₹10 24h Chat Pass.
+  if (isDailyChatQuotaPlan(plan)) {
+    const quota = getDailyChatQuotaState(user, otherUserId, now);
+    const useConvSession = Boolean(otherUserId && convSession);
+    let expiresAt = null;
+    let startedAt = null;
+    if (useConvSession) {
+      expiresAt = convSession.chatSessionExpiresAt
+        ? new Date(convSession.chatSessionExpiresAt)
+        : null;
+      startedAt = convSession.chatSessionStartedAt
+        ? new Date(convSession.chatSessionStartedAt)
+        : null;
+    } else if (!otherUserId) {
+      expiresAt = user.chatSessionExpiresAt
+        ? new Date(user.chatSessionExpiresAt)
+        : null;
+      if (expiresAt && expiresAt.getTime() > now.getTime() + CHAT_SESSION_MS) {
+        expiresAt = new Date(now.getTime() + CHAT_SESSION_MS);
+      }
+      startedAt = hasActiveSessionDate(expiresAt, now)
+        ? user.chatSessionStartedAt
+        : null;
+    }
+    const hasActiveSession = !!(expiresAt && expiresAt.getTime() > now.getTime());
+    const remainingMs = hasActiveSession
+      ? Math.max(0, expiresAt.getTime() - now.getTime())
+      : 0;
+    const blockedByDailyLimit = Boolean(
+      otherUserId &&
+        !quota.hasActivePass &&
+        !quota.alreadyUnlockedPerson &&
+        quota.remaining <= 0,
+    );
+
+    const quotaMeta = {
+      hasDailyChatPass: quota.hasActivePass,
+      dailyChatPassExpiresAt: quota.passExpiresAt
+        ? quota.passExpiresAt.toISOString()
+        : null,
+      freePeopleLimit: quota.limit,
+      freePeopleUsed: quota.used,
+      freePeopleRemaining: quota.remaining,
+      dailyChatResetAt: quota.resetAt ? quota.resetAt.toISOString() : null,
+      resetAt: quota.resetAt ? quota.resetAt.toISOString() : null,
+      remainingResetMs: quota.remainingResetMs,
+      unlockPriceInr: DAILY_CHAT_PASS_PRICE_INR,
+      unlockDurationHours: DAILY_CHAT_PASS_HOURS,
+    };
+
+    if (blockedByDailyLimit) {
+      return {
+        tokenBalance: user.tokenBalance ?? 0,
+        hasActiveSession: false,
+        sessionStartedAt: null,
+        sessionExpiresAt: null,
+        remainingMs: 0,
+        canChat: false,
+        tokenCost: CHAT_TOKEN_COST,
+        sessionDurationMs: CHAT_SESSION_MS,
+        unlimitedChat: false,
+        code: 'DAILY_CHAT_LIMIT',
+        message:
+          "You've chatted with 3 people today. Pay ₹10 to unlock chatting with more people for 24 hours, or wait for your 3 free chats to reset.",
+        ...quotaMeta,
+        subscription: ent,
+        serverNow: now.toISOString(),
+      };
+    }
+
+    return {
+      tokenBalance: user.tokenBalance ?? 0,
+      hasActiveSession,
+      sessionStartedAt: hasActiveSession ? startedAt : null,
+      sessionExpiresAt: hasActiveSession ? expiresAt : null,
+      remainingMs,
+      canChat: hasActiveSession || (user.tokenBalance ?? 0) >= CHAT_TOKEN_COST,
+      tokenCost: CHAT_TOKEN_COST,
+      sessionDurationMs: CHAT_SESSION_MS,
+      unlimitedChat: false,
+      ...quotaMeta,
+      subscription: ent,
+      serverNow: now.toISOString(),
+    };
+  }
+
+  // Gold: 12h global token sessions
   const useConvSession = plan === 'free' && convSession;
 
   let expiresAt = null;
@@ -87,8 +257,7 @@ function serializeAccess(user, now = new Date(), convSession = null) {
   const remainingMs = hasActiveSession
     ? Math.max(0, expiresAt.getTime() - now.getTime())
     : 0;
-  const sessionDurationMs =
-    plan === 'free' ? CHAT_SESSION_MS : getSessionDurationMs(user, now);
+  const sessionDurationMs = getSessionDurationMs(user, now);
 
   return {
     tokenBalance: user.tokenBalance ?? 0,
@@ -126,10 +295,10 @@ async function getChatAccessStatus(userId, otherUserId = null) {
   }
   const plan = getEffectivePlan(user);
   const conv =
-    plan === 'free' && otherUserId
+    isDailyChatQuotaPlan(plan) && otherUserId
       ? await getConversationSession(userId, otherUserId)
       : null;
-  return serializeAccess(user, new Date(), conv);
+  return serializeAccess(user, new Date(), conv, otherUserId);
 }
 
 /**
@@ -176,143 +345,291 @@ function roomId(a, b) {
   return [String(a), String(b)].sort().join('_');
 }
 
-async function ensureFreeConversationSession(userId, otherUserId) {
-  const now = new Date();
+function invalidateChatSessionCache(userId) {
+  const prefix = `${String(userId)}:`;
+  const exact = String(userId);
+  for (const key of sessionCache.keys()) {
+    if (key === exact || key.startsWith(prefix)) {
+      sessionCache.delete(key);
+    }
+  }
+}
+
+function dailyChatLimitPayload(user, otherUserId, quota, now) {
+  return {
+    ok: false,
+    code: 'DAILY_CHAT_LIMIT',
+    message:
+      "You've chatted with 3 people today. Pay ₹10 to unlock chatting with more people for 24 hours, or wait for your 3 free chats to reset.",
+    ...serializeAccess(user, now, null, otherUserId),
+    canChat: false,
+    hasActiveSession: false,
+    freePeopleLimit: quota.limit,
+    freePeopleUsed: quota.used,
+    freePeopleRemaining: 0,
+    unlockPriceInr: DAILY_CHAT_PASS_PRICE_INR,
+    unlockDurationHours: DAILY_CHAT_PASS_HOURS,
+    resetAt: quota.resetAt ? quota.resetAt.toISOString() : null,
+    dailyChatResetAt: quota.resetAt ? quota.resetAt.toISOString() : null,
+    remainingResetMs: quota.remainingResetMs,
+  };
+}
+
+/**
+ * Combined Free & Explore Plus chat gate:
+ * - Phase 1: Enforce 3-person / rolling 24h limit BEFORE deducting any tokens.
+ * - Phase 2: Preserve original 10-token / 2h per-conversation session deduction.
+ * - Phase 3: Record this person in the 24h window ONLY after a 2h session is active/opened.
+ *   (So 0-token users never burn one of their 3 daily slots, and 4th+ person never loses tokens.)
+ */
+async function ensureFreeConversationSession(userId, otherUserId, now = new Date()) {
+  const targetStr = String(otherUserId || '').trim();
   const expiresAt = new Date(now.getTime() + CHAT_SESSION_MS);
-  const room = roomId(userId, otherUserId);
+  const room = roomId(userId, targetStr);
   const claimId = new mongoose.Types.ObjectId();
 
-  // 1) Already have a valid per-conversation session
+  // Phase 1: 3-person / 24h gate (before any token deduction)
+  const initialUser = await User.findById(userId).select(USER_ACCESS_FIELDS);
+  if (!initialUser) {
+    const err = new Error('User not found');
+    err.status = 404;
+    throw err;
+  }
+  const quota = getDailyChatQuotaState(initialUser, targetStr, now);
+  if (
+    targetStr &&
+    !quota.hasActivePass &&
+    !quota.alreadyUnlockedPerson &&
+    quota.isWindowActive &&
+    quota.used >= FREE_DAILY_CHAT_PEOPLE_LIMIT
+  ) {
+    return dailyChatLimitPayload(initialUser, targetStr, quota, now);
+  }
+
+  // Phase 2: Original 10-token / 2h per-conversation session
+  let renewed = false;
+  let latestUser = initialUser;
   let conv = await ConversationState.findOne({
     userId,
-    otherUserId,
+    otherUserId: targetStr,
     chatSessionExpiresAt: { $gt: now },
   });
-  if (conv) {
-    const user = await User.findById(userId).select(USER_ACCESS_FIELDS);
-    if (!user) {
-      const err = new Error('User not found');
-      err.status = 404;
-      throw err;
-    }
-    const payload = {
-      ok: true,
-      renewed: false,
-      ...serializeAccess(user, now, conv),
-    };
-    cacheSession(userId, payload, otherUserId);
-    return payload;
-  }
 
-  // 2) Deduct 10 tokens (same cost whether starting chat OR replying)
-  const user = await User.findOneAndUpdate(
-    {
-      _id: userId,
-      tokenBalance: { $gte: CHAT_TOKEN_COST },
-    },
-    {
-      $inc: { tokenBalance: -CHAT_TOKEN_COST },
-      $set: {
-        chatSessionStartedAt: now,
-        chatSessionExpiresAt: expiresAt,
+  if (!conv) {
+    const deducted = await User.findOneAndUpdate(
+      {
+        _id: userId,
+        tokenBalance: { $gte: CHAT_TOKEN_COST },
       },
-    },
-    { new: true, select: USER_ACCESS_FIELDS },
-  );
-
-  if (!user) {
-    // Race: another request may have just opened this conversation session
-    conv = await ConversationState.findOne({
-      userId,
-      otherUserId,
-      chatSessionExpiresAt: { $gt: now },
-    });
-    const fresh = await User.findById(userId).select(USER_ACCESS_FIELDS);
-    if (!fresh) {
-      const err = new Error('User not found');
-      err.status = 404;
-      throw err;
-    }
-    if (conv) {
-      const payload = {
-        ok: true,
-        renewed: false,
-        ...serializeAccess(fresh, now, conv),
-      };
-      cacheSession(userId, payload, otherUserId);
-      return payload;
-    }
-    const status = serializeAccess(fresh, now, null);
-    return {
-      ok: false,
-      code: 'INSUFFICIENT_TOKENS',
-      message:
-        "You don't have enough tokens to reply or continue chatting. Please purchase more tokens to continue.",
-      ...status,
-    };
-  }
-
-  // 3) Attach 2h session to THIS conversation (initiator or replier)
-  conv = await ConversationState.findOneAndUpdate(
-    {
-      userId,
-      otherUserId,
-      $or: [
-        { chatSessionExpiresAt: { $lte: now } },
-        { chatSessionExpiresAt: null },
-        { chatSessionExpiresAt: { $exists: false } },
-      ],
-    },
-    {
-      $set: {
-        chatSessionStartedAt: now,
-        chatSessionExpiresAt: expiresAt,
-        roomId: room,
-        sessionClaimId: claimId,
+      {
+        $inc: { tokenBalance: -CHAT_TOKEN_COST },
+        $set: {
+          chatSessionStartedAt: now,
+          chatSessionExpiresAt: expiresAt,
+        },
       },
-      $setOnInsert: {
+      { returnDocument: 'after', select: USER_ACCESS_FIELDS },
+    );
+
+    if (!deducted) {
+      // Race: another request may have just opened this conversation session
+      conv = await ConversationState.findOne({
         userId,
-        otherUserId,
-        consecutiveMessages: 0,
-        waitingForReply: false,
-      },
-    },
-    { upsert: true, new: true },
-  );
+        otherUserId: targetStr,
+        chatSessionExpiresAt: { $gt: now },
+      });
+      const fresh = await User.findById(userId).select(USER_ACCESS_FIELDS);
+      if (!fresh) {
+        const err = new Error('User not found');
+        err.status = 404;
+        throw err;
+      }
+      if (!conv) {
+        // Do NOT consume a daily person slot when balance is insufficient
+        const status = serializeAccess(fresh, now, null, targetStr);
+        return {
+          ok: false,
+          code: 'INSUFFICIENT_TOKENS',
+          message:
+            "You don't have enough tokens to reply or continue chatting. Please purchase more tokens to continue.",
+          ...status,
+        };
+      }
+      latestUser = fresh;
+    } else {
+      latestUser = deducted;
+      conv = await ConversationState.findOneAndUpdate(
+        {
+          userId,
+          otherUserId: targetStr,
+          $or: [
+            { chatSessionExpiresAt: { $lte: now } },
+            { chatSessionExpiresAt: null },
+            { chatSessionExpiresAt: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            chatSessionStartedAt: now,
+            chatSessionExpiresAt: expiresAt,
+            roomId: room,
+            sessionClaimId: claimId,
+          },
+          $setOnInsert: {
+            userId,
+            otherUserId: targetStr,
+            consecutiveMessages: 0,
+            waitingForReply: false,
+          },
+        },
+        { upsert: true, returnDocument: 'after' },
+      );
 
-  // Lost race: someone else created an active session — refund this charge
-  if (
-    !conv ||
-    !conv.sessionClaimId ||
-    String(conv.sessionClaimId) !== String(claimId)
-  ) {
-    await User.findByIdAndUpdate(userId, {
-      $inc: { tokenBalance: CHAT_TOKEN_COST },
-    });
-    const active = await ConversationState.findOne({
-      userId,
-      otherUserId,
-      chatSessionExpiresAt: { $gt: now },
-    });
-    const fresh = await User.findById(userId).select(USER_ACCESS_FIELDS);
-    if (active && fresh) {
-      const payload = {
-        ok: true,
-        renewed: false,
-        ...serializeAccess(fresh, now, active),
-      };
-      cacheSession(userId, payload, otherUserId);
-      return payload;
+      // Lost race: someone else created an active session — refund this charge
+      if (
+        !conv ||
+        !conv.sessionClaimId ||
+        String(conv.sessionClaimId) !== String(claimId)
+      ) {
+        await User.findByIdAndUpdate(userId, {
+          $inc: { tokenBalance: CHAT_TOKEN_COST },
+        });
+        const active = await ConversationState.findOne({
+          userId,
+          otherUserId: targetStr,
+          chatSessionExpiresAt: { $gt: now },
+        });
+        const fresh = await User.findById(userId).select(USER_ACCESS_FIELDS);
+        if (active && fresh) {
+          conv = active;
+          latestUser = fresh;
+        } else if (fresh) {
+          latestUser = fresh;
+        }
+      } else {
+        renewed = true;
+      }
+    }
+  }
+
+  // Phase 3: Record person in rolling 24h window ONLY after 2h session is active/opened
+  if (targetStr && !quota.hasActivePass && !quota.alreadyUnlockedPerson) {
+    if (!quota.isWindowActive) {
+      const recorded = await User.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            dailyChatWindowStart: now,
+            dailyChatPersonIds: [targetStr],
+          },
+        },
+        { returnDocument: 'after', select: USER_ACCESS_FIELDS },
+      );
+      if (recorded) latestUser = recorded;
+    } else {
+      const recorded = await User.findOneAndUpdate(
+        {
+          _id: userId,
+          dailyChatWindowStart: initialUser.dailyChatWindowStart,
+          'dailyChatPersonIds.2': { $exists: false },
+        },
+        {
+          $addToSet: { dailyChatPersonIds: targetStr },
+        },
+        { returnDocument: 'after', select: USER_ACCESS_FIELDS },
+      );
+      if (recorded) {
+        latestUser = recorded;
+      } else {
+        // Race: concurrent 4th person took the final slot while we deducted tokens
+        const fresh = await User.findById(userId).select(USER_ACCESS_FIELDS);
+        if (fresh) {
+          const freshQuota = getDailyChatQuotaState(fresh, targetStr, now);
+          if (!freshQuota.hasActivePass && !freshQuota.alreadyUnlockedPerson) {
+            if (renewed) {
+              await User.findByIdAndUpdate(userId, {
+                $inc: { tokenBalance: CHAT_TOKEN_COST },
+              });
+              await ConversationState.findOneAndUpdate(
+                { userId, otherUserId: targetStr, sessionClaimId: claimId },
+                {
+                  $set: {
+                    chatSessionExpiresAt: now,
+                    chatSessionStartedAt: null,
+                  },
+                },
+              );
+              const refunded = await User.findById(userId).select(USER_ACCESS_FIELDS);
+              if (refunded) {
+                return dailyChatLimitPayload(refunded, targetStr, freshQuota, now);
+              }
+            }
+            return dailyChatLimitPayload(fresh, targetStr, freshQuota, now);
+          }
+          latestUser = fresh;
+        }
+      }
     }
   }
 
   const payload = {
     ok: true,
-    renewed: true,
-    ...serializeAccess(user, now, conv),
+    renewed,
+    ...serializeAccess(latestUser, now, conv, targetStr),
   };
-  cacheSession(userId, payload, otherUserId);
+  cacheSession(userId, payload, targetStr);
   return payload;
+}
+
+/**
+ * Idempotently activates the ₹10 24-Hour Unlimited Chat Pass after verified Razorpay payment.
+ */
+async function activateDailyChatPass(userId, { paymentId } = {}, now = new Date()) {
+  const user = await User.findById(userId).select(
+    'dailyChatPassExpiresAt lastDailyChatPassPaymentId',
+  );
+  if (!user) {
+    const err = new Error('User not found');
+    err.status = 404;
+    throw err;
+  }
+
+  if (paymentId && user.lastDailyChatPassPaymentId === String(paymentId)) {
+    const existingExp = user.dailyChatPassExpiresAt
+      ? new Date(user.dailyChatPassExpiresAt)
+      : now;
+    return {
+      alreadyActivated: true,
+      hasDailyChatPass: existingExp.getTime() > now.getTime(),
+      dailyChatPassExpiresAt: existingExp.toISOString(),
+      priceInr: DAILY_CHAT_PASS_PRICE_INR,
+      durationHours: DAILY_CHAT_PASS_HOURS,
+    };
+  }
+
+  const existingExp = user.dailyChatPassExpiresAt
+    ? new Date(user.dailyChatPassExpiresAt)
+    : null;
+  const base =
+    existingExp && existingExp.getTime() > now.getTime() ? existingExp : now;
+  const expiresAt = new Date(base.getTime() + DAILY_CHAT_PASS_MS);
+
+  await User.findByIdAndUpdate(userId, {
+    $set: {
+      dailyChatPassExpiresAt: expiresAt,
+      ...(paymentId ? { lastDailyChatPassPaymentId: String(paymentId) } : {}),
+    },
+  });
+
+  invalidateChatSessionCache(userId);
+
+  return {
+    alreadyActivated: false,
+    hasDailyChatPass: true,
+    dailyChatPassExpiresAt: expiresAt.toISOString(),
+    priceInr: DAILY_CHAT_PASS_PRICE_INR,
+    durationHours: DAILY_CHAT_PASS_HOURS,
+  };
 }
 
 async function ensureGlobalChatSession(userId) {
@@ -466,9 +783,9 @@ async function ensureChatSession(userId, otherUserId = null) {
   }
 
   const plan = getEffectivePlan(user, now);
-  // Free users: each conversation (including replies) needs its own 10-token / 2h session
-  if (plan === 'free' && otherUserId) {
-    return ensureFreeConversationSession(userId, otherUserId);
+  // Free & Explore Plus: 3 free people per rolling 24h window → ₹10 24h Chat Pass
+  if (isDailyChatQuotaPlan(plan) && otherUserId) {
+    return ensureFreeConversationSession(userId, otherUserId, now);
   }
 
   return ensureGlobalChatSession(userId);
@@ -514,7 +831,9 @@ async function canSendMessage(senderId, receiverId, messageType = 'text') {
   const now = new Date();
   const [user, convState] = await Promise.all([
     User.findById(senderId)
-      .select('chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt')
+      .select(
+        'chatSessionExpiresAt subscriptionPlan subscriptionExpiresAt dailyChatWindowStart dailyChatPersonIds dailyChatPassExpiresAt',
+      )
       .lean(),
     ConversationState.findOne({
       userId: senderId,
@@ -536,7 +855,7 @@ async function canSendMessage(senderId, receiverId, messageType = 'text') {
   const plan = getEffectivePlan(user, now);
   let hasActiveSession = unlimited;
 
-  if (!hasActiveSession && plan === 'free') {
+  if (!hasActiveSession && isDailyChatQuotaPlan(plan)) {
     hasActiveSession = !!(
       convState?.chatSessionExpiresAt &&
       new Date(convState.chatSessionExpiresAt).getTime() > now.getTime()
@@ -680,9 +999,19 @@ module.exports = {
   CHAT_TOKEN_COST,
   CHAT_SESSION_MS,
   MAX_CONSECUTIVE_MESSAGES,
+  FREE_DAILY_CHAT_PEOPLE_LIMIT,
+  DAILY_CHAT_WINDOW_MS,
+  DAILY_CHAT_PASS_PRICE_INR,
+  DAILY_CHAT_PASS_PRICE_PAISE,
+  DAILY_CHAT_PASS_HOURS,
+  DAILY_CHAT_PASS_MS,
   WELCOME_PROFILE_TOKENS,
   PHOTO_VERIFICATION_TOKENS,
   GALLERY_POST_TOKENS_PER_IMAGE,
+  hasActiveDailyChatPass,
+  getDailyChatQuotaState,
+  invalidateChatSessionCache,
+  activateDailyChatPass,
   getChatAccessStatus,
   ensureChatSession,
   serializeAccess,

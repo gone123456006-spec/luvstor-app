@@ -160,16 +160,16 @@ test('welcome 10 tokens once on first profile complete', async (t) => {
   };
 
   const first = await completeProfileAndGrantWelcome(user._id, completeFields);
-  assert.equal(first.welcomeTokensGranted, 10);
-  assert.equal(first.tokenBalance, 10);
+  assert.equal(first.welcomeTokensGranted, 0);
+  assert.equal(first.tokenBalance, 0);
   assert.ok(first.welcomeTokensGrantedAt);
 
-  // Already complete — no second grant
+  // Already complete — still 0
   const second = await completeProfileAndGrantWelcome(user._id, {
     bio: 'Updated bio again',
   });
   assert.equal(second.welcomeTokensGranted, 0);
-  assert.equal(second.tokenBalance, 10);
+  assert.equal(second.tokenBalance, 0);
 });
 
 test('photo verification 30 tokens once on approve', async (t) => {
@@ -219,8 +219,8 @@ test('photo verification 30 tokens once on approve', async (t) => {
   assert.equal(final.tokenBalance, 40);
 });
 
-test('constants are 10 and 30', async (t) => {
-  if (!available) return t.skip('no MongoDB');
-  assert.equal(WELCOME_PROFILE_TOKENS, 10);
-  assert.equal(PHOTO_VERIFICATION_TOKENS, 30);
+test('constants are 0 (welcome disabled) and 30 (photo verification)', async () => {
+  const { WELCOME_PROFILE_TOKENS: w, PHOTO_VERIFICATION_TOKENS: p } = require('../services/chatTokens');
+  assert.equal(w, 0);
+  assert.equal(p, 30);
 });

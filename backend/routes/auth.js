@@ -700,6 +700,19 @@ router.post('/logout', auth, async (req, res) => {
     user.lastSeen = new Date();
     await user.save();
 
+    // Revoke this device's E2EE prekey bundle so logged-out sessions stop receiving new envelopes
+    if (req.deviceId) {
+      try {
+        const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+        await DeviceKeyBundle.updateOne(
+          { userId: req.userId, deviceId: String(req.deviceId).trim() },
+          { $set: { active: false, oneTimePreKeys: [], lastSeenAt: new Date() } },
+        );
+      } catch (err) {
+        console.warn('logout: device key revocation failed:', err?.message || err);
+      }
+    }
+
     try {
       const presence = require('../utils/presence');
       await presence.markAway(req.userId);

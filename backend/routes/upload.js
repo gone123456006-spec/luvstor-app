@@ -49,6 +49,11 @@ async function persistUploadBuffer(req, { buffer, mime, originalName, prefix, de
     isPrivate,
   });
 
+  if (prefix === 'img' && !isPrivate && Buffer.isBuffer(buffer) && buffer.length) {
+    const { recordSuspiciousImageUpload } = require('../services/antiSpam');
+    void recordSuspiciousImageUpload(req.userId, { buffer, originalName }).catch(() => {});
+  }
+
   const publicBase = publicApiBase();
   const hostBase =
     publicBase && !/localhost|127\.0\.0\.1/i.test(publicBase)
@@ -162,6 +167,97 @@ router.post('/audio-bin', auth, async (req, res) => {
     res.status(500).json({ error: 'Failed to upload file' });
   }
 });
+
+// POST /api/upload/encrypted-bin — E2EE attachment ciphertext (opaque bytes only)
+router.post('/encrypted-bin', auth, async (req, res) => {
+  try {
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+    if (!buffer.length) {
+      return res.status(400).json({ error: 'Empty encrypted payload' });
+    }
+    if (buffer.length > 25 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Encrypted attachment too large (max 25MB)' });
+    }
+    const crypto = require('crypto');
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('base64');
+    const originalName = String(req.headers['x-original-name'] || 'encrypted.bin').slice(0, 180);
+    const json = await persistUploadBuffer(req, {
+      buffer,
+      mime: 'application/octet-stream',
+      originalName,
+      prefix: 'enc',
+      defaultMime: 'application/octet-stream',
+      defaultExt: 'bin',
+    });
+    res.json({ ...json, encrypted: true, sha256 });
+  } catch (err) {
+    console.error('encrypted upload error:', err);
+    res.status(500).json({ error: 'Failed to upload encrypted attachment' });
+  }
+});
+
+// POST /api/upload/file-bin — private video & document uploads (strict MIME allowlist)
+const ALLOWED_FILE_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip',
+]);
+
+router.post('/file-bin', auth, async (req, res) => {
+  try {
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+    if (!buffer.length) {
+      return res.status(400).json({ error: 'Empty file' });
+    }
+    if (buffer.length > 25 * 1024 * 1024) {
+      return res.status(413).json({ error: 'File too large (max 25MB)' });
+    }
+    const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_FILE_MISMATCH_SAFE(mime)) {
+      return res.status(400).json({ error: 'File type not allowed', code: 'INVALID_MIME' });
+    }
+    const originalName = String(req.headers['x-original-name'] || 'attachment').slice(0, 180);
+    const prefix = mime.startsWith('video/') ? 'vid' : 'doc';
+    const result = await require('../services/mediaStore').persistMediaBuffer({
+      userId: req.userId,
+      buffer,
+      mime,
+      originalName,
+      prefix,
+      defaultMime: mime,
+      isPrivate: true,
+    });
+    const publicBase = publicApiBase();
+    const hostBase =
+      publicBase && !/localhost|127\.0\.0\.1/i.test(publicBase)
+        ? publicBase
+        : `${req.protocol}://${req.get('host')}`;
+    const url = signMediaUrl(result.url);
+    res.json({
+      url,
+      absoluteUrl: `${hostBase}${url}`,
+      uploadId: result.id,
+      mediaId: result.id,
+      mimeType: result.mimeType,
+      size: result.size,
+      fileName: originalName,
+    });
+  } catch (err) {
+    console.error('file-bin upload error:', err);
+    res.status(500).json({ error: 'Failed to upload file' });
+  }
+});
+
+function ALLOWED_FILE_MISMATCH_SAFE(mime) {
+  return ALLOWED_FILE_MIMES.has(mime);
+}
 
 // GET /api/upload/verify/:uploadId
 router.get('/verify/:uploadId', auth, async (req, res) => {

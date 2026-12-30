@@ -18,6 +18,7 @@ const ProfileView = require('../models/ProfileView');
 const { createNotification } = require('./notifications');
 const { hasRealLocation } = require('./discovery');
 const recommendationService = require('./recommendations');
+const { buildIcebreakerCopy } = require('./tinderNotificationCopy');
 
 /**
  * Configuration
@@ -240,26 +241,18 @@ async function sendConversationStarterNotification(io, userId, matchedUserId, op
         { userA: userId, userB: matchedUserId },
         { userA: matchedUserId, userB: userId },
       ],
-      status: 'friends',
+      status: { $in: ['friends', 'mutual_match'] },
     });
 
     if (!friendship) return null;
 
     const hoursSinceMatch = (Date.now() - friendship.matchedAt) / (1000 * 60 * 60);
-
-    let title = '';
-    let body = '';
-
-    if (hoursSinceMatch < 24) {
-      title = `Say hi to ${matchedUser.name || 'your match'}`;
-      body = 'Break the ice with a simple "Hey! How are you?"';
-    } else if (hoursSinceMatch < 72) {
-      title = `Start chatting with ${matchedUser.name || 'your match'}`;
-      body = 'Matches that chat within 3 days are 5x more likely to meet';
-    } else {
-      title = `Don't let this match expire`;
-      body = `Send a message to ${matchedUser.name || 'your match'} before it's too late`;
-    }
+    const seed = String(matchedUserId).charCodeAt(0) || 0;
+    const { title, body } = buildIcebreakerCopy({
+      actorName: matchedUser.name,
+      hoursSinceMatch,
+      seed,
+    });
 
     return await createNotification(io, {
       userId,
@@ -446,7 +439,7 @@ async function sendProfileBoostNotification(io, userId, suggestions = []) {
       type: 'system',
       title,
       body,
-      deepLink: '/profile/edit',
+      deepLink: '/(tabs)/profile',
       groupKey: 'profile-boost',
       priority: 'low',
       data: {
@@ -531,8 +524,8 @@ async function getMatchScore(userId, candidateId) {
   try {
     const RecommendationScore = require('../models/RecommendationScore');
     const score = await RecommendationScore.findOne({
-      userId: mongoose.Types.ObjectId(userId),
-      candidateId: mongoose.Types.ObjectId(candidateId),
+      userId: new mongoose.Types.ObjectId(userId),
+      candidateId: new mongoose.Types.ObjectId(candidateId),
     }).select('totalScore').lean();
 
     return score?.totalScore || 50;

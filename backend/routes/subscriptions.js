@@ -13,7 +13,9 @@ const {
   activateSubscription,
   syncExpiredSubscription,
   getEffectivePlan,
+  includesDiscoverPremium,
 } = require('../services/subscriptions');
+const { recordPaymentTransaction } = require('../services/paymentReceipts');
 const { createNotification } = require('../services/notifications');
 const {
   DISCOVER_PREMIUM_PRICE_INR,
@@ -291,6 +293,20 @@ router.post('/verify', auth, async (req, res) => {
     );
 
     if (!subscription.alreadyActivated) {
+      await recordPaymentTransaction({
+        userId: req.userId,
+        type: 'subscription',
+        title: `${plan.name} — ${priceInfo.periodLabel}`,
+        planId,
+        periodId: priceInfo.periodId,
+        durationDays: priceInfo.durationDays,
+        tokensCredited: subscription.tokensCredited || 0,
+        amountInr: priceInfo.priceInr,
+        amountPaise: priceInfo.pricePaise,
+        currency: 'INR',
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: razorpay_payment_id,
+      });
       await notifyActivated(
         req.app.get('io'),
         req.userId,
@@ -363,6 +379,20 @@ router.post('/recover', auth, async (req, res) => {
     );
 
     if (!subscription.alreadyActivated) {
+      await recordPaymentTransaction({
+        userId: req.userId,
+        type: 'subscription',
+        title: `${plan.name} — ${priceInfo.periodLabel}`,
+        planId,
+        periodId: priceInfo.periodId,
+        durationDays: priceInfo.durationDays,
+        tokensCredited: subscription.tokensCredited || 0,
+        amountInr: priceInfo.priceInr,
+        amountPaise: priceInfo.pricePaise,
+        currency: 'INR',
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paid.id,
+      });
       await notifyActivated(
         req.app.get('io'),
         req.userId,
@@ -441,6 +471,17 @@ async function assertPaidDiscoverPremiumOrder(razorpay, orderId, paymentId) {
 router.post('/discover-premium/create-order', auth, async (req, res) => {
   try {
     const razorpay = getRazorpay();
+    await syncExpiredSubscription(req.userId);
+    const user = await User.findById(req.userId)
+      .select('subscriptionPlan subscriptionExpiresAt')
+      .lean();
+    if (user && includesDiscoverPremium(user)) {
+      return res.status(409).json({
+        error:
+          'All 50 extra Discover profiles are already included in your active subscription.',
+        code: 'ALREADY_INCLUDED',
+      });
+    }
     const targetUserId = String(req.body?.targetUserId || '').trim();
     const order = await razorpay.orders.create({
       amount: DISCOVER_PREMIUM_PRICE_PAISE,
@@ -516,6 +557,17 @@ router.post('/discover-premium/verify', auth, async (req, res) => {
     });
 
     if (!result.alreadyActivated) {
+      await recordPaymentTransaction({
+        userId: req.userId,
+        type: 'discover_premium',
+        title: 'Discover Plus — 7 Days',
+        durationDays: DISCOVER_PREMIUM_DAYS,
+        amountInr: DISCOVER_PREMIUM_PRICE_INR,
+        amountPaise: DISCOVER_PREMIUM_PRICE_PAISE,
+        currency: 'INR',
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: razorpay_payment_id,
+      });
       await createNotification(req.app.get('io'), {
         userId: req.userId,
         type: 'subscription',
@@ -580,6 +632,20 @@ router.post('/discover-premium/recover', auth, async (req, res) => {
     const result = await activateDiscoverPremium(req.userId, {
       paymentId: paid.id,
     });
+
+    if (!result.alreadyActivated) {
+      await recordPaymentTransaction({
+        userId: req.userId,
+        type: 'discover_premium',
+        title: 'Discover Plus — 7 Days',
+        durationDays: DISCOVER_PREMIUM_DAYS,
+        amountInr: DISCOVER_PREMIUM_PRICE_INR,
+        amountPaise: DISCOVER_PREMIUM_PRICE_PAISE,
+        currency: 'INR',
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paid.id,
+      });
+    }
 
     res.json({
       success: true,

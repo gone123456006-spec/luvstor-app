@@ -22,11 +22,12 @@ const {
   canonicalShowMe,
 } = require("../utils/showMe");
 const { getRedis } = require("../utils/redis");
+const { isPayingViewer, SHADOW_THROTTLE_THRESHOLD } = require("./antiSpam");
 
 const FOR_YOU_SELECT =
   "publicId name age bio photo coverPhoto photos gender interests height relationshipGoal " +
   "isOnline lastSeen location createdAt subscriptionPlan subscriptionExpiresAt " +
-  "photoVerification discoveryPrefs showMe";
+  "photoVerification discoveryPrefs showMe spamScore shadowThrottled";
 
 const EARTH_RADIUS_METRES = 6378100;
 const DEFAULT_RADIUS_KM = 80;
@@ -216,10 +217,17 @@ async function buildRankedList(viewer, excludeSet) {
     .limit(MAX_POOL)
     .lean();
 
+  const payingViewer = isPayingViewer(viewer);
   const scored = [];
   for (const doc of pool) {
     const id = String(doc._id);
     if (excludeSet.has(id)) continue;
+    const isThrottled =
+      doc.shadowThrottled === true ||
+      (Number(doc.spamScore) || 0) >= SHADOW_THROTTLE_THRESHOLD;
+    // Paying viewers never see shadow-throttled spam/fake accounts
+    if (payingViewer && isThrottled) continue;
+
     const [clng, clat] = (doc.location?.coordinates || []).map(Number);
     const metres =
       Number.isFinite(clng) && Number.isFinite(clat)
@@ -228,7 +236,7 @@ async function buildRankedList(viewer, excludeSet) {
     const { score, reasons } = scoreCandidate(viewer, doc, metres);
     scored.push({
       id,
-      score: Math.round(score),
+      score: Math.round(isThrottled ? score - 60 : score),
       metres: Number.isFinite(metres) ? Math.round(metres) : null,
       reasons,
     });

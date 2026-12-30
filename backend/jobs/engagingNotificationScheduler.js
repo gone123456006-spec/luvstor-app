@@ -33,11 +33,23 @@ const {
 const { hasRealLocation } = require('../services/discovery');
 const {
   canSendAuto,
+  filterWithinBudget,
   isQuietHours,
   recordAutoSent,
 } = require('../services/autoNotificationPolicy');
+const { getSpinStatus } = require('../services/subscriptions');
+const { buildSmartRetentionCopy } = require('../services/tinderNotificationCopy');
+const { createPersonalNotifications } = require('../services/notifications');
 
 const ENABLED = process.env.ENGAGING_NOTIFS_ENABLED !== 'false';
+const TZ_OFFSET_MINUTES = parseInt(process.env.DAILY_SUGGESTION_TZ_OFFSET_MINUTES, 10) || 0;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const SMART_PAGE_SIZE = 500;
+
+function getLocalHour(now = new Date()) {
+  return new Date(now.getTime() + TZ_OFFSET_MINUTES * 60 * 1000).getUTCHours();
+}
 
 /**
  * Process nearby users and send notifications
@@ -329,20 +341,22 @@ async function processPopularNearbyNotifications(io) {
 }
 
 /**
- * Process conversation starter reminders
+ * Process conversation starter reminders (Tinder-style silent match nudge, 4h–48h)
  */
 async function processConversationStarters(io) {
   if (!ENABLED) return { processed: 0, sent: 0 };
 
   const stats = { processed: 0, sent: 0 };
+  const nowMs = Date.now();
+  const activeCutoff = nowMs - 10 * 60 * 1000;
 
   try {
-    // Find recent matches without messages
+    // Find recent matches without messages (4h–48h old)
     const recentMatches = await Friendship.find({
-      status: 'friends',
+      status: { $in: ['friends', 'mutual_match'] },
       matchedAt: {
-        $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), // Last 7 days
-        $lt: new Date(Date.now() - 24 * 60 * 60 * 1000), // But at least 24h old
+        $gte: new Date(nowMs - 48 * HOUR_MS),
+        $lt: new Date(nowMs - 4 * HOUR_MS),
       },
     })
       .select('userA userB matchedAt')
@@ -361,13 +375,14 @@ async function processConversationStarters(io) {
 
       if (hasMessages) continue;
 
-      // One reminder per match, once it's a day old and still silent. The
-      // 24–48h window survives missed runs; the dedupe key keeps it single.
-      const hoursSinceMatch = (Date.now() - match.matchedAt) / (1000 * 60 * 60);
-      if (hoursSinceMatch < 24 || hoursSinceMatch >= 48) continue;
-
       for (const userId of [match.userA, match.userB]) {
         const otherId = String(userId) === String(match.userA) ? match.userB : match.userA;
+
+        // Skip users currently active in the app
+        const recipient = await User.findById(userId).select('lastSeen').lean();
+        if (recipient?.lastSeen && new Date(recipient.lastSeen).getTime() >= activeCutoff) {
+          continue;
+        }
         if (!(await canSendAuto(userId))) continue;
 
         const result = await sendConversationStarterNotification(io, userId, otherId, {
@@ -384,6 +399,154 @@ async function processConversationStarters(io) {
     return stats;
   } catch (error) {
     console.error('processConversationStarters error:', error);
+    return stats;
+  }
+}
+
+/**
+ * Bulk-count incoming pending likes waiting at least 6h per recipient.
+ */
+async function collectPendingLikesBulk(userIds, now = new Date()) {
+  const counts = new Map();
+  if (!userIds.length) return counts;
+
+  const cutoff = new Date(now.getTime() - 6 * HOUR_MS);
+  const rows = await Friendship.find({
+    status: 'pending_like',
+    likedAt: { $lte: cutoff },
+    $or: [{ userA: { $in: userIds } }, { userB: { $in: userIds } }],
+  })
+    .select('userA userB initiatedBy')
+    .lean();
+
+  const inPage = new Set(userIds.map(String));
+  for (const row of rows) {
+    const a = String(row.userA);
+    const b = String(row.userB);
+    const recipient = String(row.initiatedBy) === a ? b : a;
+    if (inPage.has(recipient)) {
+      counts.set(recipient, (counts.get(recipient) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Tinder-style smart retention waterfall (peak evening hours 18:00–21:59 local).
+ * Sends at most 1 notification per eligible user respecting the shared weekly budget.
+ */
+async function processTinderSmartNudges(io, { now = new Date(), force = false } = {}) {
+  const stats = { processed: 0, sent: 0, skipped: null };
+  if (!ENABLED) return { ...stats, skipped: 'disabled' };
+  if (!force && isQuietHours(now)) return { ...stats, skipped: 'quiet-hours' };
+
+  const localHour = getLocalHour(now);
+  if (!force && (localHour < 18 || localHour >= 22)) {
+    return { ...stats, skipped: 'outside-peak-window' };
+  }
+
+  const minIdleAt = new Date(now.getTime() - 18 * HOUR_MS);
+  const maxIdleAt = new Date(now.getTime() - 30 * DAY_MS);
+  const verifyAgeCutoff = now.getTime() - DAY_MS;
+  let cursor = null;
+
+  try {
+    for (;;) {
+      const filter = {
+        isVerified: true,
+        isDeactivated: { $ne: true },
+        deletionScheduledAt: null,
+        name: { $nin: [null, ''] },
+        lastSeen: { $gte: maxIdleAt, $lte: minIdleAt },
+        'notificationPrefs.promotions': { $ne: false },
+      };
+      if (cursor) filter._id = { $gt: cursor };
+
+      const page = await User.find(filter)
+        .select(
+          '_id createdAt lastSeen tokenBalance photoVerification subscriptionPlan subscriptionExpiresAt subscriptionSpinsUsedToday subscriptionSpinsDate spinTokensWonToday lastSpinDate spinWindowStartedAt',
+        )
+        .sort({ _id: 1 })
+        .limit(SMART_PAGE_SIZE)
+        .lean();
+
+      if (!page.length) break;
+      cursor = page[page.length - 1]._id;
+      stats.processed += page.length;
+
+      const ids = page.map((u) => u._id);
+      const [withinBudget, pendingLikesMap] = await Promise.all([
+        filterWithinBudget(ids, now),
+        collectPendingLikesBulk(ids, now),
+      ]);
+
+      const items = [];
+      for (const user of page) {
+        const id = String(user._id);
+        if (!withinBudget.has(id)) continue;
+
+        const inactiveDays = user.lastSeen
+          ? (now.getTime() - new Date(user.lastSeen).getTime()) / DAY_MS
+          : 0;
+        const createdAtMs = user.createdAt ? new Date(user.createdAt).getTime() : 0;
+        const pvStatus = user.photoVerification?.status;
+        const needsPhotoVerify =
+          createdAtMs > 0 &&
+          createdAtMs <= verifyAgeCutoff &&
+          pvStatus !== 'approved' &&
+          pvStatus !== 'pending';
+        let luckySpinReady = false;
+        try {
+          luckySpinReady = !!getSpinStatus(user, now)?.canSpin;
+        } catch {
+          luckySpinReady = false;
+        }
+        const explorePeak =
+          localHour >= 19 && localHour < 22 && inactiveDays < 7;
+
+        const copy = buildSmartRetentionCopy(
+          {
+            pendingLikes: pendingLikesMap.get(id) || 0,
+            luckySpinReady,
+            tokenBalance: Number(user.tokenBalance || 0),
+            needsPhotoVerify,
+            explorePeak,
+            inactiveDays,
+            tzOffsetMinutes: TZ_OFFSET_MINUTES,
+          },
+          now,
+        );
+        if (!copy) continue;
+
+        items.push({
+          userId: id,
+          title: copy.title,
+          body: copy.body,
+          deepLink: copy.deepLink,
+          dedupeKey: copy.dedupeKey,
+          data: copy.data,
+        });
+      }
+
+      if (items.length) {
+        const result = await createPersonalNotifications(io, items, {
+          type: 'suggestion',
+          groupKey: 'smart-nudge',
+        });
+        stats.sent += result.created;
+        await recordAutoSent(
+          items.map((i) => i.userId),
+          'TINDER_SMART_NUDGE',
+          now,
+        );
+      }
+
+      if (page.length < SMART_PAGE_SIZE) break;
+    }
+
+    return stats;
+  } catch (error) {
+    console.error('processTinderSmartNudges error:', error);
     return stats;
   }
 }
@@ -499,6 +662,7 @@ async function runEngagingNotifications(io) {
     activeNow: { processed: 0, sent: 0 },
     popular: { processed: 0, sent: 0 },
     conversationStarters: { processed: 0, sent: 0 },
+    smartNudges: { processed: 0, sent: 0 },
     streaks: { processed: 0, sent: 0 },
     duration: 0,
   };
@@ -508,10 +672,10 @@ async function runEngagingNotifications(io) {
   }
 
   try {
-    // Only the match reminder runs. "Someone nearby came online", "someone
-    // you viewed is active", "popular nearby" and streak pings were noise —
-    // the 3×/week digest already covers likes, matches, visits and nearby.
+    // Run silent-match icebreakers (4h–48h) and peak-hour Tinder-style smart nudges
+    // within the shared weekly auto-notification budget.
     results.conversationStarters = await processConversationStarters(io);
+    results.smartNudges = await processTinderSmartNudges(io);
 
     results.duration = Date.now() - startTime;
 
@@ -520,6 +684,7 @@ async function runEngagingNotifications(io) {
       results.activeNow.sent +
       results.popular.sent +
       results.conversationStarters.sent +
+      results.smartNudges.sent +
       results.streaks.sent;
 
     console.log(
@@ -541,6 +706,7 @@ module.exports = {
   processActiveNowNotifications,
   processPopularNearbyNotifications,
   processConversationStarters,
+  processTinderSmartNudges,
   processStreakNotifications,
   ENABLED,
 };

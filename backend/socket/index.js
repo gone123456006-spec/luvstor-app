@@ -281,46 +281,34 @@ module.exports = function initSocket(io) {
           lastSeen: now.toISOString(),
         });
 
-        // Flush pending deliveries → single tick becomes double gray for senders
+        // Honest delivery receipts: NEVER blindly mark messages delivered on connect.
+        // Instead tell the reconnecting device to sync pending messages and send real acks.
         try {
-          const pending = await Message.find({
+          const pendingCount = await Message.countDocuments({
             receiverId: uid,
             delivered: { $ne: true },
             undelivered: { $ne: true },
             isDeleted: { $ne: true },
             deletedFor: { $nin: [uid] },
-          })
-            .select('_id senderId roomId')
-            .lean();
-
-          if (pending.length) {
-            const deliveredAt = new Date();
-            const ids = pending.map((m) => m._id);
-            await Message.updateMany(
-              { _id: { $in: ids } },
-              { $set: { delivered: true, deliveredAt } },
-            );
-
-            const bySenderRoom = new Map();
-            for (const m of pending) {
-              const sid = String(m.senderId);
-              const r = m.roomId ? String(m.roomId) : roomId(sid, uid);
-              const key = `${sid}|${r}`;
-              if (!bySenderRoom.has(key)) {
-                bySenderRoom.set(key, { senderId: sid, roomId: r, messageIds: [] });
-              }
-              bySenderRoom.get(key).messageIds.push(String(m._id));
-            }
-            for (const { senderId, roomId: r, messageIds } of bySenderRoom.values()) {
-              notifyUser(io, senderId, 'chat:delivered', {
-                by: uid,
-                roomId: r,
-                messageIds,
-              });
-            }
+          });
+          if (pendingCount > 0) {
+            socket.emit('chat:pending-sync', { count: pendingCount });
           }
         } catch (err) {
-          console.error('flush deliveries error:', err.message);
+          console.error('pending sync check error:', err.message);
+        }
+
+        // Auto-join all group rooms the user belongs to
+        try {
+          const GroupConversation = require('../models/GroupConversation');
+          const groups = await GroupConversation.find({ 'members.userId': uid })
+            .select('_id')
+            .lean();
+          for (const g of groups) {
+            socket.join(`group:${String(g._id)}`);
+          }
+        } catch {
+          /* non-fatal */
         }
       } else {
         // Another socket for same user / reconnect while still in ONLINE_SET
@@ -546,8 +534,18 @@ module.exports = function initSocket(io) {
           replyTo = null,
           viewOnce = false,
           mediaThumb = null,
+          isEncrypted = false,
+          encryptionVersion = 0,
+          senderDeviceId = null,
+          encryptedPayloads = [],
+          encryptedMedia = false,
+          fileName = null,
+          fileSize = null,
+          mimeType = null,
+          durationSec = null,
+          forwarded = false,
         } = data || {};
-        if (!receiverId || (!text && !mediaUrl)) {
+        if (!receiverId || (!isEncrypted && !text && !mediaUrl)) {
           return safeAck({ ok: false, error: 'Missing receiverId or content' });
         }
 
@@ -555,7 +553,7 @@ module.exports = function initSocket(io) {
           ? normalizeMessageMediaUrl(mediaUrl)
           : null;
         if (
-          (type === 'image' || type === 'audio') &&
+          (type === 'image' || type === 'audio' || type === 'video' || type === 'document') &&
           mediaUrl &&
           !persistentMediaUrl
         ) {
@@ -578,6 +576,27 @@ module.exports = function initSocket(io) {
         if (targetId === String(uid)) {
           return failSend({
             error: 'Cannot send message to yourself',
+            clientMsgId,
+          });
+        }
+
+        const validEnvelopes =
+          isEncrypted && Array.isArray(encryptedPayloads)
+            ? encryptedPayloads.filter((p) => {
+                const rid = String(p?.recipientUserId || '').trim();
+                return (
+                  (rid === String(uid) || rid === targetId) &&
+                  typeof p?.ciphertext === 'string' &&
+                  p.ciphertext.length > 0 &&
+                  typeof p?.nonce === 'string' &&
+                  p.nonce.length > 0
+                );
+              })
+            : [];
+        if (isEncrypted && !validEnvelopes.length && !persistentMediaUrl) {
+          return failSend({
+            error: 'Missing encrypted payload for recipient',
+            code: 'INVALID_CIPHERTEXT',
             clientMsgId,
           });
         }
@@ -654,6 +673,13 @@ module.exports = function initSocket(io) {
             tokenBalance: access.tokenBalance,
             remainingMs: access.remainingMs,
             sessionExpiresAt: access.sessionExpiresAt,
+            freePeopleLimit: access.freePeopleLimit,
+            freePeopleUsed: access.freePeopleUsed,
+            freePeopleRemaining: access.freePeopleRemaining,
+            unlockPriceInr: access.unlockPriceInr,
+            unlockDurationHours: access.unlockDurationHours,
+            resetAt: access.resetAt || access.dailyChatResetAt || null,
+            remainingResetMs: access.remainingResetMs,
             clientMsgId,
           });
         }
@@ -722,24 +748,48 @@ module.exports = function initSocket(io) {
         }
 
         const isViewOnce = !!(viewOnce && type === 'image');
-        const liveThumb = isViewOnce ? null : sanitizeMediaThumb(mediaThumb);
+        const liveThumb = isViewOnce || isEncrypted ? null : sanitizeMediaThumb(mediaThumb);
+        const convMeta = await ConversationState.findOne({
+          userId: uid,
+          otherUserId: targetId,
+        })
+          .select('disappearingTtlSec')
+          .lean()
+          .catch(() => null);
+        const expiresAt =
+          convMeta?.disappearingTtlSec > 0
+            ? new Date(Date.now() + convMeta.disappearingTtlSec * 1000)
+            : null;
         let message;
         try {
           const [created] = await Promise.all([
             Message.create({
               roomId: room,
+              conversationType: 'direct',
               senderId: uid,
               receiverId: targetId,
-              text: text || '',
-              type,
+              text: isEncrypted ? '' : text || '',
+              type: ['text', 'image', 'video', 'audio', 'document'].includes(type) ? type : 'text',
               mediaUrl: persistentMediaUrl,
+              encryptedMedia: !!encryptedMedia,
+              fileName: fileName ? String(fileName).slice(0, 200) : null,
+              fileSize: fileSize != null ? Math.max(0, Number(fileSize) || 0) : null,
+              mimeType: mimeType ? String(mimeType).slice(0, 120) : null,
+              durationSec: durationSec != null ? Math.max(0, Number(durationSec) || 0) : null,
+              isEncrypted: !!isEncrypted,
+              encryptionVersion: isEncrypted ? Number(encryptionVersion) || 1 : 0,
+              senderDeviceId: senderDeviceId || socket.deviceId || null,
+              encryptedPayloads: isEncrypted ? validEnvelopes : [],
               undelivered,
-              delivered: !!receiverOnline,
-              deliveredAt: receiverOnline ? now : null,
+              // Honest delivery receipts: NEVER mark delivered until recipient device acks!
+              delivered: false,
+              deliveredAt: null,
               read: false,
               replyTo: replyToId,
               viewOnce: isViewOnce,
               viewOnceOpened: false,
+              forwarded: !!forwarded,
+              expiresAt,
               clientMsgId: safeClientMsgId,
             }),
             // Reopen a previously cleared chat BEFORE emitting so immediate /conversations includes it
@@ -803,13 +853,26 @@ module.exports = function initSocket(io) {
         const payload = {
           _id: String(message._id),
           roomId: String(room),
+          conversationType: 'direct',
           senderId: String(uid),
           receiverId: String(targetId),
           text: message.text,
           type: message.type,
           mediaUrl: signMediaUrl(message.mediaUrl),
-          delivered: !!message.delivered,
-          read: !!message.read,
+          encryptedMedia: !!message.encryptedMedia,
+          fileName: message.fileName,
+          fileSize: message.fileSize,
+          mimeType: message.mimeType,
+          durationSec: message.durationSec,
+          isEncrypted: !!message.isEncrypted,
+          encryptionVersion: message.encryptionVersion,
+          senderDeviceId: message.senderDeviceId,
+          encryptedPayloads: message.encryptedPayloads || [],
+          forwarded: !!message.forwarded,
+          expiresAt: message.expiresAt,
+          reactions: [],
+          delivered: false,
+          read: false,
           undelivered: !!message.undelivered,
           createdAt: message.createdAt
             ? new Date(message.createdAt).toISOString()
@@ -827,45 +890,70 @@ module.exports = function initSocket(io) {
           senderPhoto: socket.userPhoto || '',
           senderGender: socket.userGender || '',
         };
-        if (idempKey) setCachedClientMsg(idempKey, payload);
-        const receiverPayload = message.viewOnce
-          ? { ...payload, mediaUrl: null, mediaThumb: undefined }
+        const senderPayload = message.isEncrypted
+          ? {
+              ...payload,
+              encryptedPayloads: (payload.encryptedPayloads || []).filter(
+                (p) => String(p.recipientUserId) === String(uid),
+              ),
+            }
           : payload;
+        if (idempKey) setCachedClientMsg(idempKey, senderPayload);
+        const receiverPayload = {
+          ...(message.viewOnce ? { ...payload, mediaUrl: null, mediaThumb: undefined } : payload),
+          ...(message.isEncrypted
+            ? {
+                encryptedPayloads: (payload.encryptedPayloads || []).filter(
+                  (p) => String(p.recipientUserId) === targetId,
+                ),
+              }
+            : {}),
+        };
 
-        const preview =
-          message.viewOnce
+        const preview = message.isEncrypted
+          ? message.viewOnce
+            ? '📷 View once photo'
+            : message.type === 'image'
+              ? '📷 Encrypted photo'
+              : message.type === 'video'
+                ? '🎬 Encrypted video'
+                : message.type === 'audio'
+                  ? '🎵 Voice message'
+                  : message.type === 'document'
+                    ? '📎 Encrypted document'
+                    : 'New encrypted message'
+          : message.viewOnce
             ? '📷 View once photo'
             : message.type === 'image'
               ? '📷 Photo'
-              : message.type === 'audio'
-                ? '🎵 Voice message'
-                : message.text || 'New message';
+              : message.type === 'video'
+                ? '🎬 Video'
+                : message.type === 'audio'
+                  ? '🎵 Voice message'
+                  : message.type === 'document'
+                    ? '📎 Document'
+                    : message.text || 'New message';
 
         // Direct ack callback + single fan-out via user rooms (active socket + any sibling sender sockets)
-        safeAck({ ok: true, message: payload });
-        socket.emit('chat:message', payload);
-        socket.to(`user:${uid}`).emit('chat:message', payload);
+        safeAck({ ok: true, message: senderPayload });
+        socket.emit('chat:message', senderPayload);
+        socket.to(`user:${uid}`).emit('chat:message', senderPayload);
 
         if (!undelivered) {
           notifyUser(io, targetId, 'chat:message', receiverPayload);
-          // Toast + chat-list name/photo on the same tick (don't wait for setImmediate)
+          // Privacy-safe notification payload (never leak E2EE plaintext)
           notifyUser(io, targetId, 'chat:notification', {
             from: uid,
             roomId: room,
-            text: message.text,
+            text: message.isEncrypted ? '' : message.text,
+            preview,
+            isEncrypted: !!message.isEncrypted,
             type: message.type,
             messageId: String(message._id),
             fromName: socket.userName || 'Someone',
             fromPhoto: socket.userPhoto || '',
             fromGender: socket.userGender || '',
           });
-          if (message.delivered) {
-            socket.emit('chat:delivered', {
-              by: targetId,
-              roomId: room,
-              messageIds: [String(message._id)],
-            });
-          }
         }
 
         // Push + counters off the critical path (must not delay realtime)
@@ -1822,6 +1910,99 @@ module.exports = function initSocket(io) {
       }
 
       console.log(`❌ Socket disconnected: ${uid}`);
+    });
+
+    // ── Honest delivery receipt ack (recipient device ONLY) ───────────
+    socket.on('chat:delivered-ack', async ({ messageIds = [], roomId: ackRoom } = {}, ack) => {
+      try {
+        const ids = Array.isArray(messageIds)
+          ? messageIds.filter((id) => isValidObjectId(String(id || ''))).slice(0, 200)
+          : [];
+        if (!ids.length) {
+          if (typeof ack === 'function') ack({ ok: true, updated: 0 });
+          return;
+        }
+        const rows = await Message.find({
+          _id: { $in: ids },
+          receiverId: uid,
+          delivered: { $ne: true },
+          undelivered: { $ne: true },
+        })
+          .select('_id senderId roomId')
+          .lean();
+        if (!rows.length) {
+          if (typeof ack === 'function') ack({ ok: true, updated: 0 });
+          return;
+        }
+        const now = new Date();
+        await Message.updateMany(
+          { _id: { $in: rows.map((r) => r._id) } },
+          { $set: { delivered: true, deliveredAt: now } },
+        );
+        const bySender = new Map();
+        for (const r of rows) {
+          const key = `${String(r.senderId)}|${String(r.roomId)}`;
+          if (!bySender.has(key)) {
+            bySender.set(key, { senderId: String(r.senderId), roomId: String(r.roomId), ids: [] });
+          }
+          bySender.get(key).ids.push(String(r._id));
+        }
+        for (const { senderId, roomId: r, ids: mIds } of bySender.values()) {
+          notifyUser(io, senderId, 'chat:delivered', {
+            by: uid,
+            roomId: r || ackRoom,
+            messageIds: mIds,
+            deliveredAt: now.toISOString(),
+          });
+        }
+        if (typeof ack === 'function') ack({ ok: true, updated: rows.length });
+      } catch (err) {
+        console.error('chat:delivered-ack error:', err.message);
+        if (typeof ack === 'function') ack({ ok: false });
+      }
+    });
+
+    // ── Group room join & typing ──────────────────────────────────────
+    socket.on('group:join', async ({ groupId } = {}, ack) => {
+      try {
+        if (!isValidObjectId(String(groupId || ''))) {
+          if (typeof ack === 'function') ack({ ok: false });
+          return;
+        }
+        const GroupConversation = require('../models/GroupConversation');
+        const isMember = await GroupConversation.exists({
+          _id: groupId,
+          'members.userId': uid,
+        });
+        if (!isMember) {
+          if (typeof ack === 'function') ack({ ok: false, error: 'Forbidden' });
+          return;
+        }
+        await socket.join(`group:${groupId}`);
+        if (typeof ack === 'function') ack({ ok: true });
+      } catch {
+        if (typeof ack === 'function') ack({ ok: false });
+      }
+    });
+
+    socket.on('group:typing', async ({ groupId, isTyping } = {}) => {
+      try {
+        if (!isValidObjectId(String(groupId || ''))) return;
+        const GroupConversation = require('../models/GroupConversation');
+        const isMember = await GroupConversation.exists({
+          _id: groupId,
+          'members.userId': uid,
+        });
+        if (!isMember) return;
+        socket.to(`group:${groupId}`).emit('group:typing', {
+          groupId: String(groupId),
+          userId: uid,
+          name: socket.userName || 'Someone',
+          isTyping: !!isTyping,
+        });
+      } catch {
+        /* ignore */
+      }
     });
 
     // Every listener is attached now — safe to do the async presence work.
