@@ -101,7 +101,7 @@ export default function SettingsScreen() {
               icon="key"
               iconBg={brandBg}
               label="Permissions"
-              subtitle="Microphone, camera, photos, music & calls"
+              subtitle="Microphone, camera, notifications & calls"
               onPress={() => router.push("/settings/permissions" as any)}
               showChevron
             />

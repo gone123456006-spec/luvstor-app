@@ -452,7 +452,7 @@ export default function ProfileScreen() {
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ["images"],
       allowsEditing: true,
       aspect: [1, 1],
       quality: 1,
@@ -477,14 +477,16 @@ export default function ProfileScreen() {
     photoSheetClosingRef.current = false;
     setPhotoSheetStep("menu");
 
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== "granted") {
-      showDpNotice("Permission needed", "Please allow photo library access");
-      return;
+    if (Platform.OS === "ios") {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== "granted") {
+        showDpNotice("Permission needed", "Please allow photo library access");
+        return;
+      }
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ["images"],
       allowsEditing: true,
       aspect: [1, 1],
       quality: 1,
@@ -631,22 +633,26 @@ export default function ProfileScreen() {
 
   const pickCoverImage = async (fromCamera: boolean) => {
     setCoverOptionsVisible(false);
-    const permission = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (permission.status !== "granted") {
-      Alert.alert(
-        "Permission needed",
-        fromCamera
-          ? "Please allow camera access to take photos"
-          : "Please allow photo library access",
-      );
-      return;
+    if (fromCamera) {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (permission.status !== "granted") {
+        Alert.alert(
+          "Permission needed",
+          "Please allow camera access to take photos",
+        );
+        return;
+      }
+    } else if (Platform.OS === "ios") {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (permission.status !== "granted") {
+        Alert.alert("Permission needed", "Please allow photo library access");
+        return;
+      }
     }
-    const pickerOptions = {
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+    const pickerOptions: ImagePicker.ImagePickerOptions = {
+      mediaTypes: ["images"],
       allowsEditing: true,
-      aspect: [16, 9] as [number, number],
+      aspect: [16, 9],
       quality: 0.9,
     };
     const result = fromCamera
@@ -795,21 +801,25 @@ export default function ProfileScreen() {
   const pickGalleryImage = async (index: number, fromCamera: boolean) => {
     setGalleryOptionsVisible(false);
 
-    const permission = fromCamera
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (permission.status !== "granted") {
-      Alert.alert(
-        "Permission needed",
-        fromCamera
-          ? "Please allow camera access to take photos"
-          : "Please allow photo library access",
-      );
-      return;
+    if (fromCamera) {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (permission.status !== "granted") {
+        Alert.alert(
+          "Permission needed",
+          "Please allow camera access to take photos",
+        );
+        return;
+      }
+    } else if (Platform.OS === "ios") {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (permission.status !== "granted") {
+        Alert.alert("Permission needed", "Please allow photo library access");
+        return;
+      }
     }
 
-    const pickerOptions = {
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+    const pickerOptions: ImagePicker.ImagePickerOptions = {
+      mediaTypes: ["images"],
       allowsEditing: true,
       quality: 0.85,
     };

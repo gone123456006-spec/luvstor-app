@@ -62,12 +62,15 @@ export function generateIdentityAndPreKeys(oneTimePreKeyCount = 20): DeviceIdent
   const spkSig = edSign(idSign.privateKey, spk.publicKey);
   const rand = randomBytes(2);
   const registrationId = (((rand[0] << 8) | rand[1]) & 0x3fff) + 1;
+  // Namespace key IDs by registrationId so fresh-install keys never collide with
+  // stale key IDs (1..20) even if talking to an older server deployment.
+  const startKeyId = registrationId * 1000 + 1;
 
   const oneTimePreKeys: { keyId: number; priv: string; pub: string }[] = [];
-  for (let i = 1; i <= oneTimePreKeyCount; i += 1) {
+  for (let i = 0; i < oneTimePreKeyCount; i += 1) {
     const kp = generateX25519KeyPair();
     oneTimePreKeys.push({
-      keyId: i,
+      keyId: startKeyId + i,
       priv: bytesToBase64(kp.privateKey),
       pub: bytesToBase64(kp.publicKey),
     });
@@ -84,13 +87,13 @@ export function generateIdentityAndPreKeys(oneTimePreKeyCount = 20): DeviceIdent
       pub: bytesToBase64(idSign.publicKey),
     },
     signedPreKey: {
-      keyId: 1,
+      keyId: registrationId,
       priv: bytesToBase64(spk.privateKey),
       pub: bytesToBase64(spk.publicKey),
       signature: bytesToBase64(spkSig),
     },
     oneTimePreKeys,
-    nextOpkId: oneTimePreKeyCount + 1,
+    nextOpkId: startKeyId + oneTimePreKeyCount,
   };
 }
 

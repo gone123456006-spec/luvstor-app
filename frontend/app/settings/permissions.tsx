@@ -59,19 +59,14 @@ const ROWS: RowDef[] = [
     sub: "Voice messages and calls",
   },
   {
-    id: "music",
-    icon: "musical-notes",
-    color: "#9C27B0",
-    label: "Music and audio",
-    sub: "Access audio files on this device",
-    androidOnly: true,
-  },
-  {
     id: "photos",
     icon: "images",
     color: "#0A84FF",
-    label: "Images and videos",
-    sub: "Photos and videos for chat & profile",
+    label: "Photos and videos",
+    sub:
+      Platform.OS === "android"
+        ? "Uses Android System Photo Picker (no full gallery access)"
+        : "Photos and videos for chat & profile",
   },
   {
     id: "camera",
@@ -202,7 +197,12 @@ export default function PermissionsScreen() {
             ) : (
               visibleRows.map((row, i) => {
                 const st = statuses[row.id] || "undetermined";
-                const granted = st === "granted" || st === "unavailable";
+                const isAndroidSystemPicker =
+                  row.id === "photos" && Platform.OS === "android";
+                const granted =
+                  isAndroidSystemPicker ||
+                  st === "granted" ||
+                  st === "unavailable";
                 return (
                   <React.Fragment key={row.id}>
                     {i > 0 ? <SettingsDivider inset="icon" /> : null}
@@ -211,7 +211,13 @@ export default function PermissionsScreen() {
                       iconBg={row.color}
                       label={row.label}
                       subtitle={row.sub}
-                      value={granted ? statusLabel(st) : undefined}
+                      value={
+                        isAndroidSystemPicker
+                          ? "System picker"
+                          : granted
+                            ? statusLabel(st)
+                            : undefined
+                      }
                       right={
                         !granted ? (
                           <Pressable

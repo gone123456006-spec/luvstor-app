@@ -23,6 +23,7 @@ const SECURE_OPTS: SecureStore.SecureStoreOptions = {
 
 const WRAP_KEY_NAME = 'luvstor_e2ee_wrap_key_v1';
 let wrapKeyMem: Uint8Array | null = null;
+let wrapKeyPromise: Promise<Uint8Array> | null = null;
 const SESSION_MEM_MAX = 600;
 const sessionMemCache = new Map<string, unknown>();
 
@@ -42,26 +43,32 @@ function sanitizeKey(raw: string): string {
 /** Returns a stable 32-byte AES-256 wrapping key stored in SecureStore. */
 export async function getLocalWrappingKey(): Promise<Uint8Array> {
   if (wrapKeyMem && wrapKeyMem.length === 32) return wrapKeyMem;
-  try {
-    const existing = await SecureStore.getItemAsync(WRAP_KEY_NAME, SECURE_OPTS);
-    if (existing) {
-      const bytes = base64ToBytes(existing);
-      if (bytes.length === 32) {
-        wrapKeyMem = bytes;
-        return bytes;
+  if (wrapKeyPromise) return wrapKeyPromise;
+  wrapKeyPromise = (async () => {
+    try {
+      const existing = await SecureStore.getItemAsync(WRAP_KEY_NAME, SECURE_OPTS);
+      if (existing) {
+        const bytes = base64ToBytes(existing);
+        if (bytes.length === 32) {
+          wrapKeyMem = bytes;
+          return bytes;
+        }
       }
+    } catch {
+      /* fallback below */
     }
-  } catch {
-    /* fallback below */
-  }
-  const fresh = randomBytes(32);
-  try {
-    await SecureStore.setItemAsync(WRAP_KEY_NAME, bytesToBase64(fresh), SECURE_OPTS);
-  } catch {
-    /* web / simulator fallback */
-  }
-  wrapKeyMem = fresh;
-  return fresh;
+    const fresh = randomBytes(32);
+    try {
+      await SecureStore.setItemAsync(WRAP_KEY_NAME, bytesToBase64(fresh), SECURE_OPTS);
+    } catch {
+      /* web / simulator fallback */
+    }
+    wrapKeyMem = fresh;
+    return fresh;
+  })().finally(() => {
+    wrapKeyPromise = null;
+  });
+  return wrapKeyPromise;
 }
 
 export async function sealJsonForStorage(value: unknown): Promise<string> {
@@ -163,6 +170,39 @@ export async function restoreAllEncryptedSessions(
 ): Promise<void> {
   for (const [sessionKey, value] of Object.entries(sessions || {})) {
     await saveEncryptedSession(userId, sessionKey, value);
+  }
+}
+
+export async function deleteEncryptedSession(userId: string, sessionKey: string): Promise<void> {
+  const k = `e2ee_sess:${sanitizeKey(userId)}:${sanitizeKey(sessionKey)}`;
+  sessionMemCache.delete(k);
+  await AsyncStorage.removeItem(k).catch(() => {});
+}
+
+export async function deletePeerRatchetSessions(
+  userId: string,
+  peerUserId: string,
+  peerDeviceId?: string | null,
+): Promise<void> {
+  const uid = sanitizeKey(userId);
+  const pid = sanitizeKey(peerUserId);
+  const prefix = peerDeviceId
+    ? `e2ee_sess:${uid}:${sanitizeKey(`dr:${peerUserId}:${peerDeviceId}`)}`
+    : `e2ee_sess:${uid}:${sanitizeKey(`dr:${peerUserId}:`)}`;
+  for (const k of Array.from(sessionMemCache.keys())) {
+    if (k === prefix || (!peerDeviceId && k.startsWith(prefix))) {
+      sessionMemCache.delete(k);
+    }
+  }
+  const allKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+  const doomed = allKeys.filter(
+    (k) =>
+      k === prefix ||
+      (!peerDeviceId && k.startsWith(prefix)) ||
+      (k.startsWith(`e2ee_sess:${uid}:dr_${pid}_`) && !peerDeviceId),
+  );
+  if (doomed.length) {
+    await AsyncStorage.multiRemove(doomed).catch(() => {});
   }
 }
 

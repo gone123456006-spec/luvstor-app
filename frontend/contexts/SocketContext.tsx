@@ -42,6 +42,7 @@ import { resolveMessageOwnership } from '../utils/chatOwnership';
 import {
   decryptDirectMessage,
   ensureE2EEReady,
+  resetPeerRatchetSession,
 } from '../utils/e2ee/sessionManager';
 import { flushOutbox } from '../utils/messageOutbox';
 import {
@@ -274,6 +275,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const activeChatPeerRef = useRef<string | null>(null);
+  const lastSessionResetEmitRef = useRef<Map<string, number>>(new Map());
   const setActiveChatPeer = useCallback((peerId: string | null) => {
     const clean = peerId ? String(peerId).split(/[/?#]/)[0].trim() : null;
     activeChatPeerRef.current = clean || null;
@@ -767,6 +769,31 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
+      const notifyPeerSessionReset = (peerUserId: string) => {
+        if (!peerUserId || peerUserId === authUserId) return;
+        const now = Date.now();
+        const prev = lastSessionResetEmitRef.current.get(peerUserId) || 0;
+        if (now - prev < 15_000) return;
+        lastSessionResetEmitRef.current.set(peerUserId, now);
+        try {
+          active?.emit('e2ee:session-reset', { toUserId: peerUserId });
+        } catch {
+          /* ignore */
+        }
+        void getAuthToken().then((tk) => {
+          if (tk && authUserId) {
+            void ensureE2EEReady(authUserId, tk, { force: true });
+          }
+        });
+      };
+
+      active.on('e2ee:session-reset', (payload: any) => {
+        const fromUserId = String(payload?.fromUserId || '').trim();
+        if (!fromUserId || fromUserId === authUserId) return;
+        const deviceId = payload?.deviceId ? String(payload.deviceId).trim() : null;
+        void resetPeerRatchetSession(authUserId, fromUserId, deviceId);
+      });
+
       active.on('chat:message', (msg: any) => {
         if (msg?.undelivered && String(msg.receiverId) === authUserId) {
           return;
@@ -935,6 +962,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
                   /* plain decrypted string */
                 }
               } else {
+                if (!fromMe) notifyPeerSessionReset(senderId);
                 displayText = messagePreviewText({
                   type: msg?.type,
                   viewOnce: msg?.viewOnce,
@@ -944,6 +972,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
               handleDecrypted(displayText, { ...msg, ...extra });
             })
             .catch(() => {
+              if (!fromMe) notifyPeerSessionReset(senderId);
               handleDecrypted(
                 messagePreviewText({
                   type: msg?.type,
