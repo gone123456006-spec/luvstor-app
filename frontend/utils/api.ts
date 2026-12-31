@@ -11,7 +11,7 @@ import { readAuthToken, writeAuthToken } from './tokenStore';
 import { userFacingMessage, USER_ERROR } from './userFacingError';
 
 /** Production API (Render). Release APKs use this unless EXPO_PUBLIC_API_URL overrides. */
-export const PRODUCTION_API_URL = 'https://luvstor-api.onrender.com';
+export const PRODUCTION_API_URL = 'https://luvstor-api2.onrender.com';
 
 // Default 5001 — macOS AirPlay Receiver often owns :5000
 const API_PORT = Number(process.env.EXPO_PUBLIC_API_PORT || 5001);
@@ -278,7 +278,7 @@ async function apiFetchUncoalesced(
     res = await fetchWithTimeout(`${prevBase}${path}`, withVersion, timeoutMs);
   } catch (err) {
     if (!options.signal?.aborted) {
-      const switched = await tryFailoverOnNetworkError();
+      const switched = await tryFailoverOnNetworkError(prevBase);
       const nextBase = getApiBase();
       if (switched && nextBase !== prevBase) {
         res = await fetchWithTimeout(`${nextBase}${path}`, withVersion, timeoutMs);
@@ -294,7 +294,7 @@ async function apiFetchUncoalesced(
     (res.status === 502 || res.status === 503 || res.status === 504) &&
     !options.signal?.aborted
   ) {
-    const switched = await tryFailoverOnNetworkError();
+    const switched = await tryFailoverOnNetworkError(prevBase);
     const nextBase = getApiBase();
     if (switched && nextBase !== prevBase) {
       res = await fetchWithTimeout(`${nextBase}${path}`, withVersion, timeoutMs);

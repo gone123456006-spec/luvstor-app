@@ -26,6 +26,7 @@ const reportSchema = new mongoose.Schema(
         'inappropriate',
         'fake_profile',
         'underage',
+        'child_safety',
         'other',
       ],
       required: true,

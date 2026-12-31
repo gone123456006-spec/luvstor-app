@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { api } from '../api';
 import { useApi } from '../hooks';
 import { Card, ErrorBox, KeyValue, Loading, PageHeader, Stat } from '../components/ui';
 import { ago, label, num } from '../format';
@@ -34,6 +35,30 @@ function uptime(sec: number) {
 
 export default function System() {
   const { data, error, loading, reload } = useApi<any>('/system/health');
+  const featuresApi = useApi<{
+    instaFeedUnlocked: boolean;
+    updatedAt: string | null;
+    updatedByEmail: string;
+  }>('/system/features');
+  const [savingFeature, setSavingFeature] = useState(false);
+  const [featureErr, setFeatureErr] = useState('');
+
+  const toggleInstaFeed = async () => {
+    if (!featuresApi.data || savingFeature) return;
+    setSavingFeature(true);
+    setFeatureErr('');
+    try {
+      await api('/system/features', {
+        method: 'PATCH',
+        body: { instaFeedUnlocked: !featuresApi.data.instaFeedUnlocked },
+      });
+      featuresApi.reload();
+    } catch (err: any) {
+      setFeatureErr(err?.message || 'Could not update feature flag');
+    } finally {
+      setSavingFeature(false);
+    }
+  };
 
   if (loading && !data) return <Loading text="Checking services (the app server may take a moment to wake up)…" />;
   if (error && !data) return <ErrorBox error={error} onRetry={reload} />;
@@ -67,6 +92,60 @@ export default function System() {
         <Stat label="Messages" value={collections.messages} />
         <Stat label="Calls (all time)" value={collections.calls} />
       </div>
+
+      <Card title="App feature controls">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 15 }}>Insta Feed Mode</div>
+            <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 2 }}>
+              Discover Instagram-style feed in mobile app Settings
+            </div>
+            <div style={{ fontSize: 13, marginTop: 6 }}>
+              {featuresApi.data ? (
+                <>
+                  <Dot ok={featuresApi.data.instaFeedUnlocked} />{' '}
+                  {featuresApi.data.instaFeedUnlocked
+                    ? 'Unlocked (Live)'
+                    : 'Locked (Coming Soon)'}
+                  {featuresApi.data.updatedAt
+                    ? ` · Updated ${ago(featuresApi.data.updatedAt)}${featuresApi.data.updatedByEmail ? ` by ${featuresApi.data.updatedByEmail}` : ''}`
+                    : ''}
+                </>
+              ) : featuresApi.loading ? (
+                'Loading status…'
+              ) : (
+                'Status unavailable'
+              )}
+            </div>
+            {featureErr ? (
+              <div style={{ color: 'var(--bad)', fontSize: 13, marginTop: 6 }}>
+                {featureErr}
+              </div>
+            ) : null}
+          </div>
+          <button
+            className={`btn ${featuresApi.data?.instaFeedUnlocked ? 'danger' : 'primary'}`}
+            disabled={!featuresApi.data || savingFeature}
+            onClick={() => void toggleInstaFeed()}
+          >
+            {savingFeature
+              ? 'Saving…'
+              : featuresApi.data?.instaFeedUnlocked
+                ? 'Lock Insta Feed Mode'
+                : 'Unlock Insta Feed Mode'}
+          </button>
+        </div>
+      </Card>
+
+      <div className="section-gap" />
 
       <div className="grid grid-3">
         <Card title="App server">

@@ -577,7 +577,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (rejectAttempts >= 2) {
-          void tryFailoverOnNetworkError();
+          void tryFailoverOnNetworkError(socketBaseUrl());
         }
         if (rejectTimer) clearTimeout(rejectTimer);
         const delay = Math.min(
@@ -664,14 +664,14 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         const preview = payload.isEncrypted
           ? payload.preview ||
             (payload.type === 'image'
-              ? '📷 Encrypted photo'
+              ? '📷 Photo'
               : payload.type === 'video'
-                ? '🎬 Encrypted video'
+                ? '🎥 Video'
                 : payload.type === 'audio'
-                  ? '🎵 Voice message'
+                  ? '🎤 Voice message'
                   : payload.type === 'document'
-                    ? '📎 Encrypted document'
-                    : '🔒 New encrypted message')
+                    ? '📄 Document'
+                    : 'New message')
           : payload.preview ||
             (payload.type === 'image'
               ? '📷 Photo'
@@ -935,12 +935,23 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
                   /* plain decrypted string */
                 }
               } else {
-                displayText = '🔒 Encrypted message';
+                displayText = messagePreviewText({
+                  type: msg?.type,
+                  viewOnce: msg?.viewOnce,
+                  text: 'New message',
+                });
               }
               handleDecrypted(displayText, { ...msg, ...extra });
             })
             .catch(() => {
-              handleDecrypted('🔒 Encrypted message', msg);
+              handleDecrypted(
+                messagePreviewText({
+                  type: msg?.type,
+                  viewOnce: msg?.viewOnce,
+                  text: 'New message',
+                }),
+                msg,
+              );
             });
         } else {
           handleDecrypted(msg.text || '', msg);

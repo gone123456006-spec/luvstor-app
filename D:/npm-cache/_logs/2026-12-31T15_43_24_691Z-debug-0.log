@@ -7,8 +7,8 @@
 6 silly config load:file:/Users/shyamkuamr/Documents/luvstor-app/frontend/etc/npmrc
 7 verbose title npm exec tsc --noEmit -p /Users/shyamkuamr/Documents/luvstor-app/frontend/tsconfig.json
 8 verbose argv "exec" "--prefix" "/Users/shyamkuamr/Documents/luvstor-app/frontend" "--" "tsc" "--noEmit" "-p" "/Users/shyamkuamr/Documents/luvstor-app/frontend/tsconfig.json"
-9 verbose logfile logs-max:10 dir:/Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-30T12_13_17_822Z-
-10 verbose logfile /Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-30T12_13_17_822Z-debug-0.log
+9 verbose logfile logs-max:10 dir:/Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-31T15_43_24_691Z-
+10 verbose logfile /Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-31T15_43_24_691Z-debug-0.log
 11 silly logfile start cleaning logs, removing 1 files
 12 silly logfile done cleaning log files
 13 verbose cwd /Users/shyamkuamr/Documents/luvstor-app

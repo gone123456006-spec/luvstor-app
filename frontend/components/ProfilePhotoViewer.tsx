@@ -171,9 +171,12 @@ export default function ProfilePhotoViewer({
   });
 
   React.useEffect(() => {
-    const sub = Dimensions.addEventListener("change", ({ window }) => {
-      setWindowSize({ width: window.width, height: window.height });
-    });
+    const sub = Dimensions.addEventListener(
+      "change",
+      ({ window }: { window: { width: number; height: number } }) => {
+        setWindowSize({ width: window.width, height: window.height });
+      },
+    );
     return () => sub.remove();
   }, []);
 

@@ -103,6 +103,8 @@ import {
     type RecentSearchPerson,
 } from "../../utils/recentSearches";
 import { getCachedProfile, preloadProfile } from "../../utils/profileCache";
+import { useAppFeatures } from "../../utils/featureFlags";
+import { getSheetBottomPadding } from "../../utils/navigation";
 import { apiRequest } from "../../utils/api";
 import { btnBg, btnFg, statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
 
@@ -418,9 +420,9 @@ export default function DiscoverScreen() {
   const stableBottom = useStableBottomInset();
   const { width: winW, height: winH } = useWindowDimensions();
   const isWideDiscover = winW >= 768;
-  const INSTA_FEED_LOCKED = true;
+  const { instaFeedUnlocked } = useAppFeatures();
   const { prefs: a11yPrefs, isDark: appIsDark } = useAccessibility();
-  const instaFeedMode = !INSTA_FEED_LOCKED && !!a11yPrefs.instaFeedMode;
+  const instaFeedMode = instaFeedUnlocked && !!a11yPrefs.instaFeedMode;
   const [dismissedPromoIds, setDismissedPromoIds] = React.useState<string[]>([]);
   const isInstaWide = winW >= 640;
   const isInstaLandscape = winW > winH;
@@ -497,7 +499,7 @@ export default function DiscoverScreen() {
     React.useState<NearbyUser | null>(null);
   const [premiumUnlockedInSession, setPremiumUnlockedInSession] =
     React.useState(false);
-  const searchInputRef = React.useRef<TextInput>(null);
+  const searchInputRef = React.useRef<any>(null);
 
   /** Reliable on all Android OEMs — Keyboard.dismiss alone sometimes no-ops */
   const dismissSearchKeyboard = React.useCallback(() => {
@@ -2386,11 +2388,7 @@ export default function DiscoverScreen() {
       edges={instaFeedMode ? ["left", "right"] : ["top", "left", "right"]}
     >
       <View style={{ flex: 1, backgroundColor: D.bg }}>
-        <StatusBar
-          barStyle={statusBarStyle()}
-          translucent={instaFeedMode}
-          backgroundColor={instaFeedMode ? "transparent" : D.bg}
-        />
+        <StatusBar barStyle={statusBarStyle()} />
 
         {showFixedChrome ? topChrome : null}
 
@@ -2559,7 +2557,7 @@ export default function DiscoverScreen() {
                   ) : null}
                   <PremiumBanner router={router} />
                 </>
-              ) : null
+              ) : undefined
             }
             onEndReached={() => {
               if (feedTab === "for_you") void loadMoreForYou();
@@ -2649,6 +2647,7 @@ function PreferencesModal({
   onSearch: (next: DiscoveryPrefs) => void;
 }) {
   const bottomInset = useStableBottomInset();
+  const { prefs: a11yPrefs } = useAccessibility();
   const [gender, setGender] = React.useState(initial.gender);
   const [radiusKm, setRadiusKm] = React.useState(initial.radiusKm);
   const [activeWithinMinutes, setActiveWithinMinutes] = React.useState(
@@ -2674,7 +2673,15 @@ function PreferencesModal({
       <View
         style={[
           styles.prefsSheet,
-          { paddingBottom: Math.max(24, bottomInset + 16) },
+          {
+            paddingBottom:
+              Platform.OS === "android"
+                ? getSheetBottomPadding(
+                    bottomInset,
+                    a11yPrefs.androidNavBarSpace,
+                  )
+                : Math.max(24, bottomInset + 16),
+          },
         ]}
       >
           <View style={styles.prefsHandle} />
@@ -2773,7 +2780,7 @@ function PrefSliderRow({
   steps: number;
   onIndexChange: (index: number) => void;
 }) {
-  const trackRef = React.useRef<View>(null);
+  const trackRef = React.useRef<any>(null);
   const trackWidth = React.useRef(1);
   const trackPageX = React.useRef(0);
   const safeSteps = Math.max(2, steps);
@@ -2786,7 +2793,7 @@ function PrefSliderRow({
   const lastEmitted = React.useRef(Math.min(Math.max(index, 0), maxIndex));
 
   const measureTrack = React.useCallback(() => {
-    trackRef.current?.measureInWindow((x, _y, width) => {
+    trackRef.current?.measureInWindow((x: number, _y: number, width: number) => {
       trackPageX.current = x;
       trackWidth.current = Math.max(1, width);
     });
@@ -3255,7 +3262,8 @@ const styles = themedStyles(() =>
   emptyContainer: {
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: 60,
+    paddingTop: 28,
+    paddingBottom: 44,
     paddingHorizontal: 40,
     gap: 10,
   },

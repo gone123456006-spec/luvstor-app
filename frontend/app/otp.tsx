@@ -103,7 +103,7 @@ export default function OtpScreen() {
   const [resendCooldown, setResendCooldown] = useState(0);
   const [slide, setSlide] = useState(0);
 
-  const inputs = useRef<(TextInput | null)[]>([]);
+  const inputs = useRef<any[]>([]);
   const heroColorAnim = useRef(new Animated.Value(0)).current;
   const slideRef = useRef(0);
 
@@ -296,7 +296,7 @@ export default function OtpScreen() {
     <>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
         <Animated.View style={[s.root, { backgroundColor: heroBg }]}>
-          <StatusBar barStyle="light-content" backgroundColor={hero.color} />
+          <StatusBar barStyle="light-content" />
 
           <KeyboardAwareScrollView
             style={s.flex}

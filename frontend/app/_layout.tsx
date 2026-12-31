@@ -42,6 +42,7 @@ import {
   stackScreenOptions,
 } from '../utils/navigation';
 import { DEVICE_UI } from '../utils/deviceUi';
+import { initAppFeatures } from '../utils/featureFlags';
 import { initRemoteServerConfig } from '../utils/remoteServerConfig';
 import { requestStartupPermissions } from '../utils/startupPermissions';
 import { btnBg, btnFg, D, themedStyles } from '../utils/theme';
@@ -66,6 +67,7 @@ type ScreenOptions = Exclude<
 SplashScreen.preventAutoHideAsync().catch(() => {});
 enableFreeze(true);
 initRemoteServerConfig();
+initAppFeatures();
 
 /** Android 3-button bar: light buttons on a dark backdrop in dark mode */
 function syncNavigationBar(dark: boolean) {

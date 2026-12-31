@@ -914,14 +914,14 @@ module.exports = function initSocket(io) {
           ? message.viewOnce
             ? '📷 View once photo'
             : message.type === 'image'
-              ? '📷 Encrypted photo'
+              ? '📷 Photo'
               : message.type === 'video'
-                ? '🎬 Encrypted video'
+                ? '🎥 Video'
                 : message.type === 'audio'
-                  ? '🎵 Voice message'
+                  ? '🎤 Voice message'
                   : message.type === 'document'
-                    ? '📎 Encrypted document'
-                    : 'New encrypted message'
+                    ? '📄 Document'
+                    : 'New message'
           : message.viewOnce
             ? '📷 View once photo'
             : message.type === 'image'
@@ -1959,6 +1959,23 @@ module.exports = function initSocket(io) {
       } catch (err) {
         console.error('chat:delivered-ack error:', err.message);
         if (typeof ack === 'function') ack({ ok: false });
+      }
+    });
+
+    // ── E2EE session self-heal relay (zero message content) ───────────
+    socket.on('e2ee:session-reset', ({ toUserId, deviceId } = {}) => {
+      try {
+        const targetId = String(toUserId || '').trim();
+        if (!isValidObjectId(targetId) || targetId === String(uid)) return;
+        const cleanDeviceId = deviceId
+          ? String(deviceId).trim().slice(0, 128)
+          : socket.deviceId || null;
+        notifyUser(io, targetId, 'e2ee:session-reset', {
+          fromUserId: String(uid),
+          deviceId: cleanDeviceId,
+        });
+      } catch (err) {
+        console.error('e2ee:session-reset error:', err.message);
       }
     });
 

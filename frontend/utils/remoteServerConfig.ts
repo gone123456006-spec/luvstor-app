@@ -1,10 +1,11 @@
 /**
- * Dynamic remote backend URL switcher.
+ * Dynamic remote backend URL switcher (multi-account ready).
  *
  * Reads a public HTTPS JSON config file (e.g., GitHub Gist raw URL) set via
  * `EXPO_PUBLIC_REMOTE_CONFIG_URL`, caches the last valid config in AsyncStorage
  * for instant cold-boot, refreshes periodically, and fails over automatically on
- * network/502/503/504 errors — with zero APK rebuilds.
+ * network/502/503/504 errors — including baked `EXPO_PUBLIC_FALLBACK_API_URLS`
+ * (e.g., a second Render account) with zero APK rebuilds.
  *
  * Dependency rule: must NOT import `./api.ts` (uses native `fetch` directly).
  */
@@ -13,6 +14,8 @@ import { AppState } from 'react-native';
 import {
   buildCacheBustedConfigUrl,
   isValidRemoteConfigUrl,
+  normalizeHttpsOrigin,
+  parseFallbackUrlsEnv,
   parseRemoteServerConfig,
   type RemoteServerConfig,
 } from './remoteServerConfigParser';
@@ -20,7 +23,8 @@ import {
 const STORAGE_KEY = 'luvstor_remote_server_config_v1';
 
 const FETCH_TIMEOUT_MS = 6_000;
-const HEALTH_PROBE_TIMEOUT_MS = 4_500;
+/** Render Free tier can take several seconds to wake from sleep. */
+const HEALTH_PROBE_TIMEOUT_MS = 12_000;
 const MIN_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const FAILOVER_COOLDOWN_MS = 20_000;
 const HYDRATION_WAIT_CAP_MS = 350;
@@ -46,13 +50,21 @@ export function getConfiguredRemoteConfigUrl(): string | null {
   return raw;
 }
 
+/** Returns validated fallback HTTPS origins baked via `EXPO_PUBLIC_FALLBACK_API_URLS`. */
+export function getBakedFallbackUrls(): string[] {
+  return parseFallbackUrlsEnv(process.env.EXPO_PUBLIC_FALLBACK_API_URLS);
+}
+
 /**
- * Remote config only runs when `EXPO_PUBLIC_REMOTE_CONFIG_URL` is configured.
+ * Dynamic server switching is active when either `EXPO_PUBLIC_REMOTE_CONFIG_URL`
+ * or `EXPO_PUBLIC_FALLBACK_API_URLS` is configured.
  * In `__DEV__` mode it stays disabled unless `EXPO_PUBLIC_ENABLE_REMOTE_CONFIG_IN_DEV === '1'`
  * so local Metro LAN development is never hijacked.
  */
 export function isRemoteServerConfigEnabled(): boolean {
-  if (!getConfiguredRemoteConfigUrl()) return false;
+  const hasRemoteUrl = Boolean(getConfiguredRemoteConfigUrl());
+  const hasBakedFallbacks = getBakedFallbackUrls().length > 0;
+  if (!hasRemoteUrl && !hasBakedFallbacks) return false;
   if (typeof __DEV__ !== 'undefined' && __DEV__) {
     return process.env.EXPO_PUBLIC_ENABLE_REMOTE_CONFIG_IN_DEV === '1';
   }
@@ -84,9 +96,19 @@ export function getRemoteShareUrl(): string | null {
   );
 }
 
+/** Deduplicated fallback origins excluding the currently active API URL. */
 export function getRemoteFallbackUrls(): string[] {
   if (!isRemoteServerConfigEnabled()) return [];
-  return activeConfig?.fallbackUrls || [];
+  const active = getRemoteApiUrl();
+  const out: string[] = [];
+  for (const url of [
+    ...(activeConfig?.fallbackUrls || []),
+    ...getBakedFallbackUrls(),
+  ]) {
+    if (!url || url === active) continue;
+    if (!out.includes(url)) out.push(url);
+  }
+  return out;
 }
 
 /** Subscribe to active backend API URL changes (e.g., to reconnect Socket.IO). */
@@ -128,22 +150,58 @@ async function fetchWithAbort(
   }
 }
 
-async function probeHealth(origin: string): Promise<boolean> {
+/**
+ * Concurrently probe all candidate origins against `/health` and resolve with
+ * the first healthy one. Aborts remaining probes as soon as a winner responds.
+ */
+async function findFirstHealthyFallback(
+  candidates: string[],
+): Promise<string | null> {
+  if (candidates.length === 0) return null;
+
+  const controllers = candidates.map(() => new AbortController());
+  const timers = controllers.map((ctrl) =>
+    setTimeout(() => ctrl.abort(), HEALTH_PROBE_TIMEOUT_MS),
+  );
+
+  const cleanup = () => {
+    timers.forEach((t) => clearTimeout(t));
+    controllers.forEach((ctrl) => {
+      try {
+        ctrl.abort();
+      } catch {
+        /* ignore */
+      }
+    });
+  };
+
   try {
-    const res = await fetchWithAbort(
-      `${origin}/health`,
-      HEALTH_PROBE_TIMEOUT_MS,
-      { method: 'GET', cache: 'no-store' },
-    );
-    return res.ok;
+    const probes = candidates.map(async (origin, idx) => {
+      const res = await fetch(`${origin}/health`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controllers[idx].signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Health check failed (${res.status})`);
+      }
+      return origin;
+    });
+    return await Promise.any(probes);
   } catch {
-    return false;
+    return null;
+  } finally {
+    cleanup();
   }
 }
 
 /** Load last-known valid remote config from AsyncStorage (instant cold-start). */
 export function hydrateRemoteServerConfig(): Promise<void> {
-  if (!isRemoteServerConfigEnabled() || hydrated) {
+  if (
+    !isRemoteServerConfigEnabled() ||
+    !getConfiguredRemoteConfigUrl() ||
+    hydrated
+  ) {
     return Promise.resolve();
   }
   if (hydrationPromise) return hydrationPromise;
@@ -175,7 +233,13 @@ export function hydrateRemoteServerConfig(): Promise<void> {
  * cached server URL without stalling boot if storage is slow.
  */
 export async function waitForRemoteServerHydration(): Promise<void> {
-  if (!isRemoteServerConfigEnabled() || hydrated) return;
+  if (
+    !isRemoteServerConfigEnabled() ||
+    !getConfiguredRemoteConfigUrl() ||
+    hydrated
+  ) {
+    return;
+  }
   await Promise.race([
     hydrateRemoteServerConfig(),
     new Promise<void>((resolve) => {
@@ -243,11 +307,14 @@ export async function refreshRemoteServerConfig(opts?: {
 
 /**
  * Called on network errors, 502/503/504 responses, or repeated socket failures.
- * Force-refreshes the remote JSON first, then probes configured `fallbackUrls`.
+ * 1) Force-refreshes the remote JSON link if configured.
+ * 2) Otherwise probes configured + baked fallback server URLs concurrently.
  *
  * Returns `true` if the active API URL switched to a different host.
  */
-export async function tryFailoverOnNetworkError(): Promise<boolean> {
+export async function tryFailoverOnNetworkError(
+  failedBase?: string,
+): Promise<boolean> {
   if (!isRemoteServerConfigEnabled()) return false;
   if (inflightFailover) return inflightFailover;
   if (Date.now() - lastFailoverAt < FAILOVER_COOLDOWN_MS) return false;
@@ -255,23 +322,34 @@ export async function tryFailoverOnNetworkError(): Promise<boolean> {
   lastFailoverAt = Date.now();
   inflightFailover = (async () => {
     try {
-      const before = getRemoteApiUrl();
-      const refreshed = await refreshRemoteServerConfig({ force: true });
-      if (refreshed && getRemoteApiUrl() !== before) {
-        return true;
-      }
+      const failedOrigin =
+        normalizeHttpsOrigin(failedBase) ?? getRemoteApiUrl();
 
-      const fallbacks = activeConfig?.fallbackUrls || [];
-      for (const candidate of fallbacks) {
-        if (candidate === before) continue;
-        const ok = await probeHealth(candidate);
-        if (ok) {
-          const prev = getRemoteApiUrl();
-          ephemeralFailoverUrl = candidate;
-          notifyIfChanged(prev);
-          return getRemoteApiUrl() !== prev;
+      if (getConfiguredRemoteConfigUrl()) {
+        await refreshRemoteServerConfig({ force: true });
+        const afterRefresh = getRemoteApiUrl();
+        if (afterRefresh && afterRefresh !== failedOrigin) {
+          return true;
         }
       }
+
+      const candidates: string[] = [];
+      for (const candidate of [
+        ...(activeConfig?.fallbackUrls || []),
+        ...getBakedFallbackUrls(),
+      ]) {
+        if (!candidate || candidate === failedOrigin) continue;
+        if (!candidates.includes(candidate)) candidates.push(candidate);
+      }
+
+      const healthy = await findFirstHealthyFallback(candidates);
+      if (healthy) {
+        const prev = getRemoteApiUrl();
+        ephemeralFailoverUrl = healthy;
+        notifyIfChanged(prev);
+        return getRemoteApiUrl() !== prev;
+      }
+
       return false;
     } catch {
       return false;
@@ -288,7 +366,7 @@ export async function tryFailoverOnNetworkError(): Promise<boolean> {
  * refresh latest JSON in the background, and refresh when returning to foreground.
  */
 export function initRemoteServerConfig(): void {
-  if (!isRemoteServerConfigEnabled()) return;
+  if (!isRemoteServerConfigEnabled() || !getConfiguredRemoteConfigUrl()) return;
 
   void hydrateRemoteServerConfig().then(() =>
     refreshRemoteServerConfig({ force: true }),

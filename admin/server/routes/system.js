@@ -1,7 +1,9 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { Call, User, Message, DeviceToken } = require('../models/app');
-const { asyncHandler, daysAgo } = require('../lib/http');
+const { AdminSetting } = require('../models/admin');
+const { asyncHandler, HttpError, daysAgo } = require('../lib/http');
+const { audit } = require('../lib/audit');
 const { pingDb } = require('../db');
 const { probe } = require('../lib/mainApi');
 const razorpay = require('../lib/razorpay');
@@ -12,6 +14,56 @@ const router = express.Router();
 router.use(requirePermission('system.view'));
 
 const startedAt = new Date();
+const FEATURES_KEY = 'app_features';
+
+function formatFeatures(doc) {
+  return {
+    instaFeedUnlocked: doc?.value?.instaFeedUnlocked === true,
+    updatedAt: doc?.updatedAt ? new Date(doc.updatedAt).toISOString() : null,
+    updatedByEmail: doc?.updatedByEmail || '',
+  };
+}
+
+router.get(
+  '/features',
+  asyncHandler(async (_req, res) => {
+    const doc = await AdminSetting.findOne({ key: FEATURES_KEY }).lean();
+    res.json(formatFeatures(doc));
+  }),
+);
+
+router.patch(
+  '/features',
+  asyncHandler(async (req, res) => {
+    if (typeof req.body?.instaFeedUnlocked !== 'boolean') {
+      throw new HttpError(400, 'instaFeedUnlocked must be a boolean');
+    }
+    const instaFeedUnlocked = req.body.instaFeedUnlocked;
+    const prev = await AdminSetting.findOne({ key: FEATURES_KEY }).lean();
+    const prevInstaFeedUnlocked = prev?.value?.instaFeedUnlocked === true;
+
+    const doc = await AdminSetting.findOneAndUpdate(
+      { key: FEATURES_KEY },
+      {
+        $set: {
+          value: { instaFeedUnlocked },
+          updatedBy: req.admin.id,
+          updatedByEmail: req.admin.email,
+        },
+      },
+      { upsert: true, new: true },
+    ).lean();
+
+    await audit(req, {
+      action: 'system.features.update',
+      targetType: 'setting',
+      targetId: FEATURES_KEY,
+      details: { prevInstaFeedUnlocked, instaFeedUnlocked },
+    });
+
+    res.json(formatFeatures(doc));
+  }),
+);
 
 router.get(
   '/health',

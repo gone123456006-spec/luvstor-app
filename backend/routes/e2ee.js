@@ -87,28 +87,46 @@ router.post('/keys/register', auth, e2eeLimiter, async (req, res) => {
       cleanOpks.push({ keyId, publicKey });
     }
 
+    const existing = await DeviceKeyBundle.findOne({ userId: req.userId, deviceId })
+      .select('identityKeyPub identitySignPub registrationId signedPreKey oneTimePreKeys')
+      .lean();
+    const spkKeyId = Math.trunc(Number(signedPreKey.keyId));
+    const spkPub = String(signedPreKey.publicKey).trim();
+    const spkSig = String(signedPreKey.signature).trim();
+    const identityChanged =
+      !existing ||
+      existing.identityKeyPub !== identityKeyPub ||
+      existing.identitySignPub !== identitySignPub ||
+      Number(existing.registrationId) !== registrationId ||
+      existing.signedPreKey?.publicKey !== spkPub ||
+      Number(existing.signedPreKey?.keyId) !== spkKeyId;
+
+    const updateSet = {
+      registrationId,
+      identityKeyPub,
+      identitySignPub,
+      signedPreKey: {
+        keyId: spkKeyId,
+        publicKey: spkPub,
+        signature: spkSig,
+        createdAt: new Date(),
+      },
+      active: true,
+      lastSeenAt: new Date(),
+    };
+    if (identityChanged) {
+      // Fresh install or rotated identity on the same deviceId: wipe dead old OPKs
+      // so peers never combine the new identity/SPK with stale prekeys.
+      updateSet.oneTimePreKeys = cleanOpks;
+    }
+
     const doc = await DeviceKeyBundle.findOneAndUpdate(
       { userId: req.userId, deviceId },
-      {
-        $set: {
-          registrationId,
-          identityKeyPub,
-          identitySignPub,
-          signedPreKey: {
-            keyId: Math.trunc(Number(signedPreKey.keyId)),
-            publicKey: String(signedPreKey.publicKey).trim(),
-            signature: String(signedPreKey.signature).trim(),
-            createdAt: new Date(),
-          },
-          active: true,
-          lastSeenAt: new Date(),
-        },
-        ...(cleanOpks.length ? { $setOnInsert: {} } : {}),
-      },
+      { $set: updateSet },
       { upsert: true, new: true },
     );
 
-    if (cleanOpks.length) {
+    if (!identityChanged && cleanOpks.length) {
       const existingIds = new Set((doc.oneTimePreKeys || []).map((k) => k.keyId));
       const toAppend = cleanOpks.filter((k) => !existingIds.has(k.keyId));
       if (toAppend.length) {

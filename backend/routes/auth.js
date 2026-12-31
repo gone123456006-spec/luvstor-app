@@ -18,6 +18,7 @@ const {
   recordVerifyAttempt,
 } = require('../middleware/otpRateLimit');
 const { serializeUser, hasCompletedProfileSetup } = require('../utils/userHelpers');
+const { WELCOME_PROFILE_TOKENS } = require('../services/chatTokens');
 const { issueToken: issueAuthToken } = require('../utils/authToken');
 const { hashOtp, otpLookupValues } = require('../utils/otpHash');
 const rateLimit = require('express-rate-limit');
@@ -271,6 +272,8 @@ router.post('/google', verifyIpLimiter, async (req, res) => {
         isVerified: true,
         publicId,
         authProvider: 'google',
+        tokenBalance: WELCOME_PROFILE_TOKENS,
+        welcomeTokensGrantedAt: new Date(),
       });
       isNewUser = true;
     } else {
@@ -451,6 +454,8 @@ router.post('/verify-otp', verifyIpLimiter, async (req, res) => {
         isVerified: true,
         publicId,
         authProvider: 'email',
+        tokenBalance: WELCOME_PROFILE_TOKENS,
+        welcomeTokensGrantedAt: new Date(),
       });
       isNewUser = true;
     }
@@ -506,6 +511,8 @@ router.post('/verify-otp', verifyIpLimiter, async (req, res) => {
             isVerified: true,
             publicId,
             authProvider: 'email',
+            tokenBalance: WELCOME_PROFILE_TOKENS,
+            welcomeTokensGrantedAt: new Date(),
           });
           isNewUser = true;
         }
@@ -581,6 +588,8 @@ router.post('/transfer-device', verifyIpLimiter, async (req, res) => {
         isVerified: true,
         publicId,
         authProvider: 'email',
+        tokenBalance: WELCOME_PROFILE_TOKENS,
+        welcomeTokensGrantedAt: new Date(),
       });
     }
 

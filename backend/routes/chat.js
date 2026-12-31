@@ -1010,14 +1010,14 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
         notifyUser(io, receiverId, 'chat:message', receiverScopedPayload);
         const safePreview = message.isEncrypted
           ? message.type === 'image'
-            ? '📷 Encrypted photo'
+            ? '📷 Photo'
             : message.type === 'video'
-              ? '🎬 Encrypted video'
+              ? '🎥 Video'
               : message.type === 'audio'
-                ? '🎵 Voice message'
+                ? '🎤 Voice message'
                 : message.type === 'document'
-                  ? '📎 Encrypted document'
-                  : '🔒 New encrypted message'
+                  ? '📄 Document'
+                  : 'New message'
           : message.text || 'New message';
         notifyUser(io, receiverId, 'chat:notification', {
           from: req.userId,
@@ -1056,14 +1056,14 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
                 ? message.viewOnce
                   ? '📷 View once photo'
                   : message.type === 'image'
-                    ? '📷 Encrypted photo'
+                    ? '📷 Photo'
                     : message.type === 'video'
-                      ? '🎬 Encrypted video'
+                      ? '🎥 Video'
                       : message.type === 'audio'
-                        ? '🎵 Voice message'
+                        ? '🎤 Voice message'
                         : message.type === 'document'
-                          ? '📎 Encrypted document'
-                          : 'New encrypted message'
+                          ? '📄 Document'
+                          : 'New message'
                 : message.viewOnce
                   ? '📷 View once photo'
                   : message.type === 'image'

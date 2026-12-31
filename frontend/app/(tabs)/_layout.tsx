@@ -257,7 +257,7 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'flame' : 'flame-outline'}
               size={28}
-              color={color}
+              color={typeof color === 'string' ? color : undefined}
             />
           ),
         }}
@@ -273,7 +273,7 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'chatbubbles' : 'chatbubbles-outline'}
               size={28}
-              color={color}
+              color={typeof color === 'string' ? color : undefined}
             />
           ),
         }}
@@ -286,7 +286,7 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'compass' : 'compass-outline'}
               size={28}
-              color={color}
+              color={typeof color === 'string' ? color : undefined}
             />
           ),
         }}
@@ -300,7 +300,7 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'diamond' : 'diamond-outline'}
               size={28}
-              color={color}
+              color={typeof color === 'string' ? color : undefined}
             />
           ),
         }}
@@ -314,7 +314,7 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'person' : 'person-outline'}
               size={28}
-              color={color}
+              color={typeof color === 'string' ? color : undefined}
             />
           ),
         }}

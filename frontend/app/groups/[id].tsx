@@ -15,10 +15,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import WhatsAppAvatar from '../../components/WhatsAppAvatar';
+import { useAccessibility } from '../../contexts/AccessibilityContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
+import { useStableBottomInset } from '../../hooks/useStableBottomInset';
+import { getChatComposerBottomInset } from '../../utils/navigation';
 import { getAuthToken } from '../../utils/auth';
 import {
   fetchGroupDetail,
@@ -67,7 +70,18 @@ export default function GroupChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const groupId = String(id || '').trim();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const stableBottom = useStableBottomInset();
+  const { prefs } = useAccessibility();
   const { user } = useAuth();
+  const androidComposerPad =
+    Platform.OS === 'android'
+      ? 10 +
+        getChatComposerBottomInset(
+          Math.max(stableBottom, insets.bottom),
+          prefs.androidNavBarSpace,
+        )
+      : undefined;
   const { socket, subscribeChatEvent } = useSocket();
   const myUid = String((user as any)?._id || (user as any)?.id || '');
 
@@ -92,7 +106,7 @@ export default function GroupChatScreen() {
           isEncrypted: true,
           senderKeyEnvelope: raw.senderKeyEnvelope,
         }).catch(() => null);
-        text = pt ?? '🔒 Encrypted message';
+        text = pt ?? 'Waiting for this message';
       }
       return {
         _id: String(raw._id),
@@ -265,7 +279,10 @@ export default function GroupChatScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={styles.root}
+      edges={Platform.OS === 'android' ? ['top'] : ['top', 'bottom']}
+    >
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
@@ -371,7 +388,14 @@ export default function GroupChatScreen() {
           />
         )}
 
-        <View style={styles.composer}>
+        <View
+          style={[
+            styles.composer,
+            androidComposerPad !== undefined && {
+              paddingBottom: androidComposerPad,
+            },
+          ]}
+        >
           <TextInput
             value={input}
             onChangeText={(t) => {

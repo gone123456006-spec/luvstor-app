@@ -152,7 +152,7 @@ export default function ProfileScreen() {
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketDescription, setTicketDescription] = useState("");
   const [ticketCategory, setTicketCategory] = useState("Account");
-  const supportScrollRef = useRef<ScrollView>(null);
+  const supportScrollRef = useRef<any>(null);
   const [photoOptionsVisible, setPhotoOptionsVisible] = useState(false);
   /** All DP UI stays on Edit Profile: menu → remove confirm → notice */
   const [photoSheetStep, setPhotoSheetStep] = useState<
@@ -1260,7 +1260,7 @@ export default function ProfileScreen() {
   return (
     <View style={styles.root}>
     <SafeAreaView style={styles.container} edges={["left", "right"]}>
-      <StatusBar barStyle="light-content" translucent />
+      <StatusBar barStyle="light-content" />
 
       <ScrollView
         showsVerticalScrollIndicator={false}

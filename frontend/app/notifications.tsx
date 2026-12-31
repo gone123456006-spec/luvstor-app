@@ -8,6 +8,7 @@ import {
     Dimensions,
     FlatList,
     Modal,
+    Platform,
     Pressable,
     RefreshControl,
     StyleSheet,
@@ -24,6 +25,7 @@ import MoodMascot from "../components/MoodMascot";
 import UserProfileModal from "../components/UserProfileModal";
 import WhatsAppAvatar, { getDisplayName } from "../components/WhatsAppAvatar";
 import { useAuth } from "../contexts/AuthContext";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { useSocket } from "../contexts/SocketContext";
 import { useStableBottomInset } from "../hooks/useStableBottomInset";
 import { resolveMediaUrl } from "../utils/media";
@@ -38,7 +40,10 @@ import {
     markNotificationsRead,
     markNotificationsUnread,
 } from "../utils/notifications";
-import { getSheetBottomPadding } from "../utils/navigation";
+import {
+    getChatComposerBottomInset,
+    getSheetBottomPadding,
+} from "../utils/navigation";
 import { isExternalLink, openExternalLink, routeForData } from "../utils/push";
 import { fetchSubscriptionStatus } from "../utils/subscriptions";
 import { NAV_ICON } from "../utils/platformIcons";
@@ -273,6 +278,7 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { filter: filterParam } = useLocalSearchParams<{ filter?: string }>();
   const insets = useSafeAreaInsets();
+  const { prefs } = useAccessibility();
   const bottomInset = useStableBottomInset();
   const { notifTick, refreshNotifUnread, notifUnreadCount, setNotifUnreadLocal } =
     useSocket();
@@ -340,7 +346,7 @@ export default function NotificationsScreen() {
   const loadingRef = useRef(false);
   const lastLoadAtRef = useRef(0);
   const itemsLenRef = useRef(0);
-  const moreBtnRef = useRef<View>(null);
+  const moreBtnRef = useRef<any>(null);
 
   itemsLenRef.current = items.length;
 
@@ -1115,7 +1121,15 @@ export default function NotificationsScreen() {
         style={[
           styles.unlockBannerWrap,
           // Clear Android 3-button / gesture nav — SafeAreaView only pads top
-          { marginBottom: Math.max(bottomInset, 12) + 8 },
+          {
+            marginBottom:
+              Platform.OS === "android"
+                ? getChatComposerBottomInset(
+                    Math.max(bottomInset, insets.bottom),
+                    prefs.androidNavBarSpace,
+                  ) + 16
+                : Math.max(bottomInset, 12) + 8,
+          },
         ]}
       >
         {unlockBanner}
@@ -1298,7 +1312,13 @@ export default function NotificationsScreen() {
                     paddingBottom:
                       !profileViewsUnlocked && filter === "Profile View"
                         ? 12
-                        : 28 + bottomInset,
+                        : Platform.OS === "android"
+                          ? 28 +
+                            getChatComposerBottomInset(
+                              Math.max(bottomInset, insets.bottom),
+                              prefs.androidNavBarSpace,
+                            )
+                          : 28 + bottomInset,
                   },
                 ]
               : [
@@ -1430,7 +1450,12 @@ export default function NotificationsScreen() {
         <View
           style={[
             styles.sheetWrap,
-            { paddingBottom: getSheetBottomPadding(insets.bottom) },
+            {
+              paddingBottom: getSheetBottomPadding(
+                insets.bottom,
+                prefs.androidNavBarSpace,
+              ),
+            },
           ]}
         >
             <View style={styles.sheet}>
@@ -2032,7 +2057,7 @@ const styles = themedStyles(() =>
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 40,
-    paddingBottom: 80,
+    paddingBottom: Platform.OS === "android" ? 130 : 100,
     gap: 8,
   },
   emptyTitle: {

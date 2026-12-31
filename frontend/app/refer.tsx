@@ -176,7 +176,7 @@ export default function ReferScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle={statusBarStyle()} backgroundColor={C.bg} />
+      <StatusBar barStyle={statusBarStyle()} />
       <LinearGradient
         colors={[C.bg, C.bgMid, C.bg, C.bgBot]}
         locations={[0, 0.28, 0.62, 1]}

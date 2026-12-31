@@ -7,12 +7,13 @@
 6 silly config load:file:/Users/shyamkuamr/Documents/luvstor-app/frontend/etc/npmrc
 7 verbose title npm exec tsc --noEmit -p /Users/shyamkuamr/Documents/luvstor-app/frontend/tsconfig.json
 8 verbose argv "exec" "--prefix" "/Users/shyamkuamr/Documents/luvstor-app/frontend" "--" "tsc" "--noEmit" "-p" "/Users/shyamkuamr/Documents/luvstor-app/frontend/tsconfig.json"
-9 verbose logfile logs-max:10 dir:/Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-30T12_02_55_735Z-
-10 verbose logfile /Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-30T12_02_55_735Z-debug-0.log
-11 silly logfile done cleaning log files
-12 verbose cwd /Users/shyamkuamr/Documents/luvstor-app
-13 verbose os Darwin 25.6.0
-14 verbose node v24.21.0
-15 verbose npm  v11.19.0
-16 verbose exit 2
-17 verbose code 2
+9 verbose logfile logs-max:10 dir:/Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-31T16_03_19_273Z-
+10 verbose logfile /Users/shyamkuamr/Documents/luvstor-app/D:/npm-cache/_logs/2026-12-31T16_03_19_273Z-debug-0.log
+11 silly logfile start cleaning logs, removing 1 files
+12 silly logfile done cleaning log files
+13 verbose cwd /Users/shyamkuamr/Documents/luvstor-app
+14 verbose os Darwin 25.6.0
+15 verbose node v24.21.0
+16 verbose npm  v11.19.0
+17 verbose exit 0
+18 info ok
