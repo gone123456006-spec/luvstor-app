@@ -100,6 +100,8 @@ services:
         value: "60000"
       - key: CALL_RING_TIMEOUT_MS
         value: "45000"
+      - key: MEDIA_PRIVATE_ENFORCE
+        value: "on"
 
   # ── Keep-alive: external ping every 60s (does not run inside API) ───────
   - type: cron

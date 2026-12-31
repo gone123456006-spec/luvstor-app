@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { getAuthToken, isValidPublicId } from './auth';
 import { fetchWithTimeout, getApiBase } from './api';
 import { playStoreWebUrl } from './rateApp';
+import { getRemoteApiUrl, getRemoteShareUrl } from './remoteServerConfig';
 
 /** Custom app scheme (app.json → scheme) */
 export const APP_SCHEME = 'luvstor';
@@ -12,6 +13,8 @@ export const APP_SCHEME = 'luvstor';
  * Prefer EXPO_PUBLIC_SHARE_BASE_URL; never prefer raw API host for sharing.
  */
 export function getProfileLinkBase(): string {
+  const remoteShare = getRemoteShareUrl() || getRemoteApiUrl();
+  if (remoteShare) return remoteShare.replace(/\/$/, '');
   const share = (process.env.EXPO_PUBLIC_SHARE_BASE_URL || '').trim();
   if (share) return share.replace(/\/$/, '');
   // Working default: same host as API (share path /go/:slug)
@@ -40,6 +43,10 @@ export function normalizePublicId(raw?: string | null): string | null {
 export function buildProfileHttpsUrl(publicId: string): string | null {
   const id = normalizePublicId(publicId);
   if (!id) return null;
+  const remoteShare = (getRemoteShareUrl() || '').trim();
+  if (remoteShare && !/onrender\.com/i.test(remoteShare)) {
+    return `${remoteShare.replace(/\/$/, '')}/u/${id}`;
+  }
   const share = (process.env.EXPO_PUBLIC_SHARE_BASE_URL || '').trim();
   if (share && !/onrender\.com/i.test(share)) {
     return `${share.replace(/\/$/, '')}/u/${id}`;

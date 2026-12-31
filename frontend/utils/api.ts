@@ -2,6 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 import { getOrCreateDeviceId } from './device';
+import {
+  getRemoteApiUrl,
+  tryFailoverOnNetworkError,
+  waitForRemoteServerHydration,
+} from './remoteServerConfig';
 import { readAuthToken, writeAuthToken } from './tokenStore';
 import { userFacingMessage, USER_ERROR } from './userFacingError';
 
@@ -53,6 +58,12 @@ function getExpoDevHost(): string | null {
 }
 
 function resolveApiBase(): string {
+  // 0. Dynamic remote server config (disabled in __DEV__ unless opted in)
+  const remote = getRemoteApiUrl();
+  if (remote) {
+    return remote;
+  }
+
   // 1. Explicit override (dev LAN or forced host) — always wins
   const explicit = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (explicit) {
@@ -254,13 +265,42 @@ async function apiFetchUncoalesced(
   options: RequestInit = {},
   timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
 ) {
-  const url = `${getApiBase()}${path}`;
+  await waitForRemoteServerHydration();
   const baseHeaders = options.headers;
   const withVersion =
     !baseHeaders || (typeof baseHeaders === 'object' && !Array.isArray(baseHeaders) && !(baseHeaders instanceof Headers))
       ? { ...options, headers: { ...appVersionHeaders(), ...((baseHeaders as Record<string, string>) || {}) } }
       : options;
-  const res = await fetchWithTimeout(url, withVersion, timeoutMs);
+
+  const prevBase = getApiBase();
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(`${prevBase}${path}`, withVersion, timeoutMs);
+  } catch (err) {
+    if (!options.signal?.aborted) {
+      const switched = await tryFailoverOnNetworkError();
+      const nextBase = getApiBase();
+      if (switched && nextBase !== prevBase) {
+        res = await fetchWithTimeout(`${nextBase}${path}`, withVersion, timeoutMs);
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
+
+  if (
+    (res.status === 502 || res.status === 503 || res.status === 504) &&
+    !options.signal?.aborted
+  ) {
+    const switched = await tryFailoverOnNetworkError();
+    const nextBase = getApiBase();
+    if (switched && nextBase !== prevBase) {
+      res = await fetchWithTimeout(`${nextBase}${path}`, withVersion, timeoutMs);
+    }
+  }
+
   const usedToken = bearerFrom(options.headers);
 
   const renewed = res.headers?.get?.('x-auth-token');

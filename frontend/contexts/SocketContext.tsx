@@ -21,6 +21,10 @@ import { io, Socket } from 'socket.io-client';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from './AuthContext';
 import { apiRequest, getApiBase } from '../utils/api';
+import {
+  subscribeRemoteServerChange,
+  tryFailoverOnNetworkError,
+} from '../utils/remoteServerConfig';
 import { getAuthToken } from '../utils/auth';
 import { fetchNotificationUnread } from '../utils/notifications';
 import {
@@ -484,9 +488,17 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const connectAttemptAtRef = useRef(0);
   /** The server answers presence:ping acks — older backends don't, so no probe. */
   const pingAckSupportedRef = useRef(false);
+  /** Incremented whenever dynamic remote server config switches backend URLs. */
+  const [serverSwitchTick, setServerSwitchTick] = useState(0);
 
   useEffect(() => {
     startConnectivity();
+  }, []);
+
+  useEffect(() => {
+    return subscribeRemoteServerChange(() => {
+      setServerSwitchTick((n) => n + 1);
+    });
   }, []);
 
   // Keep global authenticated socket alive
@@ -563,6 +575,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
             });
           }
           return;
+        }
+        if (rejectAttempts >= 2) {
+          void tryFailoverOnNetworkError();
         }
         if (rejectTimer) clearTimeout(rejectTimer);
         const delay = Math.min(
@@ -1069,6 +1084,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   }, [
     authUserId,
     sessionVersion,
+    serverSwitchTick,
     bumpChatList,
     bumpChatPreview,
     bumpFriends,
