@@ -262,7 +262,8 @@ test('Frontend E2EE production hardening invariants and zero "Waiting for this m
   const sessionMgr = read('frontend/utils/e2ee/sessionManager.ts');
   assert.match(sessionMgr, /withSessionLock/);
   assert.match(sessionMgr, /peekJwtDeviceId/);
-  assert.match(sessionMgr, /primaryReceiverId = target\.recipientUserId \|\| receiverId/);
+  assert.match(sessionMgr, /hasValidX3dh/);
+  assert.match(sessionMgr, /primaryReceiverId = String\(target\.recipientUserId \|\| ''\)\.trim\(\) \|\| receiverId/);
   assert.match(sessionMgr, /peerIdentityKeyPub/);
   assert.match(sessionMgr, /resetPeerRatchetSession/);
 
@@ -293,5 +294,309 @@ test('Frontend E2EE production hardening invariants and zero "Waiting for this m
       false,
       `${rel} must not render "Waiting for this message" as a fallback`,
     );
+  }
+});
+
+test('Mongoose Message schema omits empty x3dh subdocuments and real frontend sessionManager decrypts legacy empty x3dh', async () => {
+  const mongoose = require('mongoose');
+  const Message = require('../models/Message');
+  const crypto = require('node:crypto');
+  const Module = require('node:module');
+  const ts = require(path.join(ROOT, 'frontend/node_modules/typescript'));
+
+  // 1. Verify Mongoose does NOT materialize empty x3dh when omitted
+  const followUp = new Message({
+    roomId: ROOM_AB,
+    senderId: new mongoose.Types.ObjectId(USER_A),
+    receiverId: new mongoose.Types.ObjectId(USER_B),
+    isEncrypted: true,
+    encryptionVersion: 1,
+    senderDeviceId: 'a:alice1',
+    encryptedPayloads: [
+      {
+        recipientUserId: new mongoose.Types.ObjectId(USER_B),
+        recipientDeviceId: 'a:bob1',
+        protocolVersion: 1,
+        header: { dh: 'abc', pn: 0, n: 1 },
+        ciphertext: 'ct',
+        nonce: 'nn',
+      },
+    ],
+  });
+  assert.equal(followUp.toObject().encryptedPayloads[0].x3dh, undefined);
+
+  // Verify real x3dh IS preserved when provided
+  const initial = new Message({
+    roomId: ROOM_AB,
+    senderId: new mongoose.Types.ObjectId(USER_A),
+    receiverId: new mongoose.Types.ObjectId(USER_B),
+    isEncrypted: true,
+    encryptionVersion: 1,
+    senderDeviceId: 'a:alice1',
+    encryptedPayloads: [
+      {
+        recipientUserId: new mongoose.Types.ObjectId(USER_B),
+        recipientDeviceId: 'a:bob1',
+        protocolVersion: 1,
+        header: { dh: 'abc', pn: 0, n: 0 },
+        ciphertext: 'ct',
+        nonce: 'nn',
+        x3dh: {
+          identityKeyPub: 'ik',
+          ephemeralKeyPub: 'ek',
+          signedPreKeyId: 123,
+          oneTimePreKeyId: 123001,
+        },
+      },
+    ],
+  });
+  assert.equal(initial.toObject().encryptedPayloads[0].x3dh.signedPreKeyId, 123);
+
+  // 2. Load the REAL frontend sessionManager.ts + x3dh.ts + doubleRatchet.ts + cryptoPrimitives.ts
+  //    with per-user mocked SecureStore/AsyncStorage and test full bidirectional + legacy empty x3dh!
+  const feRoot = path.join(ROOT, 'frontend');
+  const origResolve = Module._resolveFilename;
+  const origTsExt = require.extensions['.ts'];
+  const stores = new Map();
+  let activeStore = null;
+  let currentToken = null;
+  let currentDevice = null;
+  let bundleServer = {};
+
+  const makeMockSessionManager = (label, userId, deviceId, token) => {
+    if (!stores.has(label)) {
+      stores.set(label, { kv: new Map(), secure: new Map() });
+    }
+    const st = stores.get(label);
+    const cacheKeysToDelete = Object.keys(require.cache).filter((k) =>
+      k.startsWith(path.join(feRoot, 'utils/e2ee/')),
+    );
+    for (const k of cacheKeysToDelete) delete require.cache[k];
+
+    activeStore = st;
+    currentToken = token;
+    currentDevice = deviceId;
+
+    require.cache['mock-expo-crypto'] = {
+      id: 'mock-expo-crypto',
+      filename: 'mock-expo-crypto',
+      loaded: true,
+      exports: { getRandomBytes: (n) => new Uint8Array(crypto.randomBytes(n)) },
+    };
+    require.cache['mock-async-storage'] = {
+      id: 'mock-async-storage',
+      filename: 'mock-async-storage',
+      loaded: true,
+      exports: {
+        __esModule: true,
+        default: {
+          getItem: async (k) => (activeStore.kv.has(k) ? activeStore.kv.get(k) : null),
+          setItem: async (k, v) => { activeStore.kv.set(k, v); },
+          removeItem: async (k) => { activeStore.kv.delete(k); },
+          getAllKeys: async () => Array.from(activeStore.kv.keys()),
+          multiGet: async (ks) => ks.map((k) => [k, activeStore.kv.has(k) ? activeStore.kv.get(k) : null]),
+          multiRemove: async (ks) => { ks.forEach((k) => activeStore.kv.delete(k)); },
+        },
+      },
+    };
+    require.cache['mock-secure-store'] = {
+      id: 'mock-secure-store',
+      filename: 'mock-secure-store',
+      loaded: true,
+      exports: {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 0,
+        getItemAsync: async (k) => (activeStore.secure.has(k) ? activeStore.secure.get(k) : null),
+        setItemAsync: async (k, v) => { activeStore.secure.set(k, v); },
+        deleteItemAsync: async (k) => { activeStore.secure.delete(k); },
+      },
+    };
+    require.cache['mock-idle'] = {
+      id: 'mock-idle',
+      filename: 'mock-idle',
+      loaded: true,
+      exports: { runWhenIdle: (fn) => fn() },
+    };
+    require.cache['mock-auth'] = {
+      id: 'mock-auth',
+      filename: 'mock-auth',
+      loaded: true,
+      exports: { getAuthToken: async () => currentToken },
+    };
+    require.cache['mock-device'] = {
+      id: 'mock-device',
+      filename: 'mock-device',
+      loaded: true,
+      exports: {
+        getOrCreateDeviceId: async () => currentDevice,
+        peekJwtDeviceId: (tk) => {
+          if (!tk) return null;
+          const parts = String(tk).split('.');
+          if (parts.length < 2) return null;
+          return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).deviceId || null;
+        },
+      },
+    };
+    require.cache['mock-api'] = {
+      id: 'mock-api',
+      filename: 'mock-api',
+      loaded: true,
+      exports: {
+        apiRequest: async (url, _tk, opts) => {
+          if (url === '/api/e2ee/keys/register') {
+            const body = JSON.parse(opts.body);
+            bundleServer[userId] = [{
+              userId,
+              deviceId: body.deviceId,
+              registrationId: body.registrationId,
+              identityKeyPub: body.identityKeyPub,
+              identitySignPub: body.identitySignPub,
+              signedPreKey: body.signedPreKey,
+              oneTimePreKeys: body.oneTimePreKeys || [],
+            }];
+            return { ok: true, deviceId: body.deviceId };
+          }
+          if (url === '/api/e2ee/keys/status') {
+            return { devices: (bundleServer[userId] || []).map((b) => ({ deviceId: b.deviceId, oneTimePreKeyCount: b.oneTimePreKeys.length })) };
+          }
+          if (url.startsWith('/api/e2ee/keys/bundle/')) {
+            const target = url.split('/').pop();
+            const list = (bundleServer[target] || []).map((b) => {
+              const opk = b.oneTimePreKeys.length ? b.oneTimePreKeys.pop() : null;
+              return {
+                userId: b.userId,
+                deviceId: b.deviceId,
+                registrationId: b.registrationId,
+                identityKeyPub: b.identityKeyPub,
+                identitySignPub: b.identitySignPub,
+                signedPreKey: b.signedPreKey,
+                oneTimePreKey: opk,
+              };
+            });
+            return { userId: target, bundles: list };
+          }
+          return { ok: true };
+        },
+      },
+    };
+
+    const smPath = path.join(feRoot, 'utils/e2ee/sessionManager.ts');
+    return require(smPath);
+  };
+
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-e2ee-recovery-32chars';
+  const tokA = makeToken(USER_A, 'a:alice1');
+  const tokB = makeToken(USER_B, 'a:bob1');
+
+  Module._resolveFilename = function (req, parent, isMain, opts) {
+    if (req === 'expo-crypto') return 'mock-expo-crypto';
+    if (req === '@react-native-async-storage/async-storage') return 'mock-async-storage';
+    if (req === 'expo-secure-store') return 'mock-secure-store';
+    if (req === '../idle') return 'mock-idle';
+    if (req === '../auth') return 'mock-auth';
+    if (req === '../device') return 'mock-device';
+    if (req === '../api') return 'mock-api';
+    if (req.startsWith('@noble/')) {
+      return origResolve.call(this, path.join(feRoot, 'node_modules', req), parent, isMain, opts);
+    }
+    return origResolve.call(this, req, parent, isMain, opts);
+  };
+  require.extensions['.ts'] = (mod, filename) => {
+    const src = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    mod._compile(out, filename);
+  };
+
+  try {
+    const aliceSM = makeMockSessionManager('alice', USER_A, 'a:alice1', tokA);
+    assert.equal(await aliceSM.ensureE2EEReady(USER_A, tokA), true);
+
+    const bobSM = makeMockSessionManager('bob', USER_B, 'a:bob1', tokB);
+    assert.equal(await bobSM.ensureE2EEReady(USER_B, tokB), true);
+
+    // Helper: serialize through real Mongoose Message schema to catch any default subdoc bugs
+    const throughMongoose = (doc) => new Message(doc).toObject();
+
+    // Alice sends 3 messages (1..3)
+    const aSent = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const alice = makeMockSessionManager('alice', USER_A, 'a:alice1', tokA);
+      const enc = await alice.encryptDirectMessage(USER_A, USER_B, JSON.stringify({ text: `A${i}` }), tokA);
+      assert.ok(enc);
+      const wire = throughMongoose({
+        _id: new mongoose.Types.ObjectId(),
+        roomId: ROOM_AB,
+        senderId: new mongoose.Types.ObjectId(USER_A),
+        receiverId: new mongoose.Types.ObjectId(USER_B),
+        ...enc,
+      });
+      aSent.push(wire);
+    }
+
+    // Bob decrypts all 3 messages from Alice
+    for (let i = 0; i < aSent.length; i += 1) {
+      const bob = makeMockSessionManager('bob', USER_B, 'a:bob1', tokB);
+      const pt = await bob.decryptDirectMessage(USER_B, aSent[i]);
+      assert.equal(pt, JSON.stringify({ text: `A${i + 1}` }));
+    }
+
+    // Alice decrypts her own self-copies (verifying self-copy AAD fix!)
+    for (let i = 0; i < aSent.length; i += 1) {
+      const alice = makeMockSessionManager('alice', USER_A, 'a:alice1', tokA);
+      const pt = await alice.decryptDirectMessage(USER_A, aSent[i]);
+      assert.equal(pt, JSON.stringify({ text: `A${i + 1}` }));
+    }
+
+    // Bob replies 2 times (no x3dh) -> Alice decrypts both
+    const bSent = [];
+    for (let i = 1; i <= 2; i += 1) {
+      const bob = makeMockSessionManager('bob', USER_B, 'a:bob1', tokB);
+      const enc = await bob.encryptDirectMessage(USER_B, USER_A, JSON.stringify({ text: `B${i}` }), tokB);
+      assert.ok(enc);
+      bSent.push(
+        throughMongoose({
+          _id: new mongoose.Types.ObjectId(),
+          roomId: ROOM_AB,
+          senderId: new mongoose.Types.ObjectId(USER_B),
+          receiverId: new mongoose.Types.ObjectId(USER_A),
+          ...enc,
+        }),
+      );
+    }
+    for (let i = 0; i < bSent.length; i += 1) {
+      const alice = makeMockSessionManager('alice', USER_A, 'a:alice1', tokA);
+      const pt = await alice.decryptDirectMessage(USER_A, bSent[i]);
+      assert.equal(pt, JSON.stringify({ text: `B${i + 1}` }));
+    }
+
+    // Alice sends follow-up message AFTER Bob's reply, injected with LEGACY EMPTY Mongoose x3dh!
+    const alice2 = makeMockSessionManager('alice', USER_A, 'a:alice1', tokA);
+    const encFollow = await alice2.encryptDirectMessage(USER_A, USER_B, JSON.stringify({ text: 'A-after-reply' }), tokA);
+    assert.ok(encFollow);
+    const legacyPoisonedMsg = {
+      _id: String(new mongoose.Types.ObjectId()),
+      roomId: ROOM_AB,
+      senderId: USER_A,
+      receiverId: USER_B,
+      ...encFollow,
+      encryptedPayloads: encFollow.encryptedPayloads.map((p) => ({
+        ...p,
+        x3dh: { identityKeyPub: '', ephemeralKeyPub: '', signedPreKeyId: null, oneTimePreKeyId: null },
+      })),
+    };
+    const bob2 = makeMockSessionManager('bob', USER_B, 'a:bob1', tokB);
+    const ptFollow = await bob2.decryptDirectMessage(USER_B, legacyPoisonedMsg);
+    assert.equal(ptFollow, JSON.stringify({ text: 'A-after-reply' }));
+  } finally {
+    Module._resolveFilename = origResolve;
+    if (origTsExt) require.extensions['.ts'] = origTsExt;
+    else delete require.extensions['.ts'];
+    for (const k of ['mock-expo-crypto', 'mock-async-storage', 'mock-secure-store', 'mock-idle', 'mock-auth', 'mock-device', 'mock-api']) {
+      delete require.cache[k];
+    }
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(path.join(feRoot, 'utils/e2ee/'))) delete require.cache[k];
+    }
   }
 });

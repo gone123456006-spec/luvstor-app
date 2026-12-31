@@ -1,5 +1,15 @@
 const mongoose = require('mongoose');
 
+const x3dhSchema = new mongoose.Schema(
+  {
+    identityKeyPub: { type: String, required: true },
+    ephemeralKeyPub: { type: String, required: true },
+    signedPreKeyId: { type: Number, required: true },
+    oneTimePreKeyId: { type: Number, default: null },
+  },
+  { _id: false },
+);
+
 const encryptedPayloadSchema = new mongoose.Schema(
   {
     recipientUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -12,12 +22,7 @@ const encryptedPayloadSchema = new mongoose.Schema(
     },
     ciphertext: { type: String, required: true },
     nonce: { type: String, required: true },
-    x3dh: {
-      identityKeyPub: { type: String, default: '' },
-      ephemeralKeyPub: { type: String, default: '' },
-      signedPreKeyId: { type: Number, default: null },
-      oneTimePreKeyId: { type: Number, default: null },
-    },
+    x3dh: { type: x3dhSchema, default: undefined },
   },
   { _id: false },
 );
