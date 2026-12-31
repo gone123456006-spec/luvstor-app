@@ -1962,6 +1962,23 @@ module.exports = function initSocket(io) {
       }
     });
 
+    // ── E2EE session self-heal relay (zero message content) ───────────
+    socket.on('e2ee:session-reset', ({ toUserId, deviceId } = {}) => {
+      try {
+        const targetId = String(toUserId || '').trim();
+        if (!isValidObjectId(targetId) || targetId === String(uid)) return;
+        const cleanDeviceId = deviceId
+          ? String(deviceId).trim().slice(0, 128)
+          : socket.deviceId || null;
+        notifyUser(io, targetId, 'e2ee:session-reset', {
+          fromUserId: String(uid),
+          deviceId: cleanDeviceId,
+        });
+      } catch (err) {
+        console.error('e2ee:session-reset error:', err.message);
+      }
+    });
+
     // ── Group room join & typing ──────────────────────────────────────
     socket.on('group:join', async ({ groupId } = {}, ack) => {
       try {
