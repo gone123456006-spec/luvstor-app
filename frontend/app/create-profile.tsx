@@ -335,8 +335,6 @@ export default function CreateProfileScreen() {
       router.replace("/login");
       return;
     }
-    let welcomeTokens = 0;
-
     const profileData = {
       photo,
       name,
@@ -360,7 +358,6 @@ export default function CreateProfileScreen() {
       }
       const syncRes: any = await syncProfileToServer(token, profileData);
       const profile = syncRes?.profile || syncRes || {};
-      welcomeTokens = Number(syncRes?.welcomeTokensGranted || 0);
       // Also fetch /me so we get the unique publicId (ABCD1234)
       let publicId = String(syncRes?.publicId || profile?.publicId || "");
       try {
@@ -396,7 +393,7 @@ export default function CreateProfileScreen() {
     } catch {
       /* ignore */
     }
-    setSetupDone({ welcomeTokens });
+    setSetupDone({ welcomeTokens: 0 });
   };
 
   if (checkingSession) {
@@ -721,14 +718,6 @@ export default function CreateProfileScreen() {
           {name.trim() ? `Looking great, ${name.trim().split(/\s+/)[0]}. ` : ""}
           Your profile is ready.
         </Text>
-        {setupDone.welcomeTokens > 0 ? (
-          <View style={s.doneBonus}>
-            <Ionicons name="diamond" size={16} color={C.primary} />
-            <Text style={s.doneBonusText}>
-              +{setupDone.welcomeTokens} free welcome tokens added
-            </Text>
-          </View>
-        ) : null}
         <ActivityIndicator
           size="small"
           color={C.primary}

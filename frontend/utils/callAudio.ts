@@ -9,6 +9,7 @@ import {
   NativeEventEmitter,
   NativeModules,
   Platform,
+  TurboModuleRegistry,
 } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
@@ -16,11 +17,24 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 /** Expo Go ships neither InCallManager nor WebRTC natives — touching them throws. */
 const inExpoGo = isRunningInExpoGo();
 
+function hasNativeWebRTCModule(): boolean {
+  try {
+    if ((NativeModules as any)?.WebRTCModule != null) return true;
+  } catch {
+    /* RN 0.80+ TurboModule interop can throw while parsing WebRTCModule */
+  }
+  try {
+    return TurboModuleRegistry.get('WebRTCModule') != null;
+  } catch {
+    return false;
+  }
+}
+
 function getRTCAudioSession(): {
   audioSessionDidActivate?: () => void;
   audioSessionDidDeactivate?: () => void;
 } | null {
-  if (inExpoGo) return null;
+  if (inExpoGo || !hasNativeWebRTCModule()) return null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('react-native-webrtc').RTCAudioSession ?? null;

@@ -17,8 +17,8 @@ async function connectDb() {
 }
 
 async function ensureAdminIndexes() {
-  const { AdminUser, AuditLog, TicketNote, Campaign, AdminSetting } = require('./models/admin');
-  for (const model of [AdminUser, AuditLog, TicketNote, Campaign, AdminSetting]) {
+  const { AdminUser, AuditLog, TicketNote, Campaign, AdminSetting, AutomationRule, AutomationRun } = require('./models/admin');
+  for (const model of [AdminUser, AuditLog, TicketNote, Campaign, AdminSetting, AutomationRule, AutomationRun]) {
     await model.createCollection().catch((err) => {
       if (err?.codeName !== 'NamespaceExists') throw err;
     });

@@ -19,6 +19,7 @@ import System from './pages/System';
 import Audit from './pages/Audit';
 import Admins from './pages/Admins';
 import AppVersions from './pages/AppVersions';
+import Automations from './pages/Automations';
 
 function Guard({ permission, children }: { permission: string; children: ReactNode }) {
   const { can } = useAuth();
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="/app-versions" element={<Guard permission="versions.view"><AppVersions /></Guard>} />
         <Route path="/notifications" element={<Guard permission="notifications.view"><Notifications /></Guard>} />
         <Route path="/support" element={<Guard permission="support.view"><Support /></Guard>} />
+        <Route path="/automations" element={<Guard permission="automations.view"><Automations /></Guard>} />
         <Route path="/system" element={<Guard permission="system.view"><System /></Guard>} />
         <Route path="/audit" element={<Guard permission="audit.view"><Audit /></Guard>} />
         <Route path="/admins" element={<Guard permission="admins.manage"><Admins /></Guard>} />

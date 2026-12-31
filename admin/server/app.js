@@ -37,6 +37,7 @@ function createApp() {
           'style-src': ["'self'", "'unsafe-inline'"],
           'img-src': ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', ...mediaOrigins],
           'connect-src': ["'self'"],
+          'frame-src': ["'self'", 'https://www.openstreetmap.org'],
           'frame-ancestors': ["'none'"],
           'form-action': ["'self'"],
           'upgrade-insecure-requests': config.isProd ? [] : null,
@@ -81,6 +82,7 @@ function createApp() {
   api.use('/audit', require('./routes/audit'));
   api.use('/admins', require('./routes/admins'));
   api.use('/versions', require('./routes/versions'));
+  api.use('/automations', require('./routes/automations'));
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found')));
   app.use('/api', api);
 

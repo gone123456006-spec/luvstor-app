@@ -115,6 +115,14 @@ app.use(
   '/api/upload/audio-bin',
   express.raw({ type: '*/*', limit: process.env.JSON_BODY_LIMIT || '12mb' })
 );
+app.use(
+  '/api/upload/encrypted-bin',
+  express.raw({ type: '*/*', limit: process.env.ENCRYPTED_MEDIA_LIMIT || '25mb' })
+);
+app.use(
+  '/api/upload/file-bin',
+  express.raw({ type: '*/*', limit: process.env.ENCRYPTED_MEDIA_LIMIT || '25mb' })
+);
 // Base64 uploads need room; every other JSON body stays small
 app.use('/api/upload', express.json({ limit: process.env.JSON_BODY_LIMIT || '10mb' }));
 app.use(express.json({ limit: process.env.API_JSON_LIMIT || '1mb' }));
@@ -175,6 +183,8 @@ app.use('/api/users', userRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/media', require('./routes/media'));
+app.use('/api/e2ee', require('./routes/e2ee'));
+app.use('/api/groups', require('./routes/groups'));
 app.use('/api/tokens', tokenRoutes);
 app.use('/api/friends', friendsRoutes);
 app.use('/api/payment', paymentRoutes);

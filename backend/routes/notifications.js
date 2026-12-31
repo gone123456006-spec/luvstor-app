@@ -32,6 +32,10 @@ const { canSeeProfileViews } = require('../services/subscriptions');
 const pushQueue = require('../services/pushQueue');
 const fcm = require('../services/fcm');
 const { sendDailySuggestions } = require('../jobs/dailySuggestions');
+const {
+  runEngagingNotifications,
+  processTinderSmartNudges,
+} = require('../jobs/engagingNotificationScheduler');
 
 const MAX_PAGE_SIZE = 50;
 
@@ -237,6 +241,40 @@ router.post('/unread', auth, writeLimiter, async (req, res) => {
     res.json({ ok: true, unread });
   } catch (err) {
     console.error('notifications/unread error:', err.message);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// POST /api/notifications/delete-many   { ids: string[] }
+router.post('/delete-many', auth, writeLimiter, async (req, res) => {
+  try {
+    const idList = (Array.isArray(req.body?.ids) ? req.body.ids : [])
+      .filter((id) => typeof id === 'string' && isObjectId(id))
+      .slice(0, 200);
+
+    if (!idList.length) {
+      return res.status(400).json({ error: 'Provide ids[]' });
+    }
+
+    const now = new Date();
+    const result = await Notification.updateMany(
+      {
+        userId: req.userId,
+        _id: { $in: idList },
+        deletedAt: null,
+      },
+      { $set: { deletedAt: now, read: true, readAt: now } },
+    );
+
+    const unread = await centerUnreadCount(req.userId);
+
+    res.json({
+      ok: true,
+      deleted: result.modifiedCount || 0,
+      unread,
+    });
+  } catch (err) {
+    console.error('notifications/delete-many error:', err.message);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -494,6 +532,28 @@ router.post('/admin/daily-suggestions', adminAuth, broadcastLimiter, async (req,
     res.json(stats);
   } catch (err) {
     console.error('notifications/admin/daily-suggestions error:', err.message);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+/**
+ * POST /api/notifications/admin/engaging-nudges
+ * headers: x-admin-key
+ *
+ * Runs silent-match icebreakers and Tinder-style smart nudges immediately.
+ * Pass `{ force: true }` to bypass peak-window checks for testing.
+ */
+router.post('/admin/engaging-nudges', adminAuth, broadcastLimiter, async (req, res) => {
+  try {
+    const io = req.app.get('io');
+    if (req.body?.force === true) {
+      const smartNudges = await processTinderSmartNudges(io, { force: true });
+      return res.json({ ok: true, smartNudges });
+    }
+    const stats = await runEngagingNotifications(io);
+    res.json({ ok: true, ...stats });
+  } catch (err) {
+    console.error('notifications/admin/engaging-nudges error:', err.message);
     res.status(500).json({ error: 'Server error' });
   }
 });

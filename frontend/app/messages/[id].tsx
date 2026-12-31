@@ -80,6 +80,9 @@ import { useAppAlert } from "../../components/AppAlert";
 import { sharePublicProfile } from "../../components/CopyablePublicId";
 import { ChatThreadSkeleton } from "../../components/ScreenSkeleton";
 import UserProfileModal from "../../components/UserProfileModal";
+import E2EESafetyModal from "../../components/E2EESafetyModal";
+import ForwardMessageModal from "../../components/ForwardMessageModal";
+import EncryptedMediaView from "../../components/EncryptedMediaView";
 import VoiceMessageBubble from "../../components/VoiceMessageBubble";
 import WhatsAppAvatar, {
     getDisplayName,
@@ -117,6 +120,7 @@ import { getSheetBottomPadding } from "../../utils/navigation";
 import { runWhenIdle } from "../../utils/idle";
 import { getAuthToken, getCurrentAuthUser } from "../../utils/auth";
 import { askReviewAfterChat, noteMessageSent } from "../../utils/inAppReview";
+import DailyChatPassModal from "../../components/DailyChatPassModal";
 import {
     ChatAccessStatus,
     ensureChatSession,
@@ -133,6 +137,7 @@ import {
     unblockUser,
     unlikeUser,
 } from "../../utils/friends";
+import { isDailyLikeLimitReachedLocally } from "../../utils/likeQuotaCache";
 import {
   fetchUserProfile,
   getCachedUserProfile,
@@ -154,7 +159,33 @@ import {
   compareMessagesChronologically,
   makeClientMsgId,
 } from "../../utils/chatIsolation";
+import { resolveMessageOwnership } from "../../utils/chatOwnership";
+import {
+  cacheSentPlaintext,
+  decryptDirectMessage,
+  decryptPayloadText,
+  encryptDirectMessage,
+  getSafetyNumberForPeer,
+} from "../../utils/e2ee/sessionManager";
+import {
+  uploadEncryptedAttachment,
+  type EncryptedMediaDescriptor,
+} from "../../utils/e2ee/mediaCrypto";
+import {
+  enqueueOutboxMessage,
+  removeOutboxMessage,
+} from "../../utils/messageOutbox";
+import {
+  ackMessagesDelivered,
+  editChatMessage,
+  fetchConversationMeta,
+  pinMessage,
+  setDisappearingTimer,
+  toggleMessageReaction,
+  unpinMessage,
+} from "../../utils/chatFeatures";
 import { NAV_ICON } from "../../utils/platformIcons";
+import { adaptiveListProps } from "../../utils/deviceUi";
 import { btnBg, btnFg, tc, themedStyles } from "../../utils/theme";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -289,14 +320,26 @@ const TypingDots = () => {
 interface ChatMsg {
   _id: string;
   roomId?: string;
+  /** Authenticated sender ID — single source of truth for bubble alignment */
+  senderId?: string;
   sender: "me" | "other";
   text: string;
-  type: "text" | "image" | "audio" | "call";
+  type: "text" | "image" | "video" | "audio" | "document" | "call";
   mediaUrl?: string | null;
   /** Tiny JPEG data URI so the receiver sees the photo immediately */
   mediaThumb?: string | null;
   localImageUri?: string;
   localVoiceUri?: string;
+  encryptedMedia?: boolean;
+  mediaDescriptor?: EncryptedMediaDescriptor | null;
+  fileName?: string | null;
+  fileSize?: number | null;
+  mimeType?: string | null;
+  isEncrypted?: boolean;
+  reactions?: { userId: string; emoji: string; createdAt?: string }[];
+  editedAt?: string | null;
+  forwarded?: boolean;
+  expiresAt?: string | null;
   replyTo?: ChatMsg;
   isDeleted?: boolean;
   createdAt: number;
@@ -380,9 +423,11 @@ function mapMsg(m: any, myUid: string, expectedRoomId?: string): ChatMsg {
       rtDeleted || rtViewOnce
         ? null
         : resolveMediaUrl(rt.mediaUrl) || rt.mediaUrl || null;
+    const rtOwn = resolveMessageOwnership(rt, myUid);
     replyTo = {
       _id: String(rt._id),
-      sender: String(rt.senderId) === myUid ? "me" : "other",
+      senderId: rtOwn.senderId || undefined,
+      sender: rtOwn.sender,
       text: rtDeleted ? "" : rt.text || "",
       type: rt.type || "text",
       mediaUrl:
@@ -400,14 +445,26 @@ function mapMsg(m: any, myUid: string, expectedRoomId?: string): ChatMsg {
     };
   }
 
+  const msgOwn = resolveMessageOwnership(m, myUid);
   return {
     _id: String(m._id),
     roomId: expectedRoomId || (m.roomId ? String(m.roomId) : undefined),
-    sender: String(m.senderId) === myUid ? "me" : "other",
+    senderId: msgOwn.senderId || undefined,
+    sender: msgOwn.sender,
     text: isDeleted ? "" : m.text || "",
     type: m.type || "text",
     mediaUrl,
     mediaThumb,
+    encryptedMedia: !!m.encryptedMedia,
+    mediaDescriptor: m.mediaDescriptor || null,
+    fileName: m.fileName || null,
+    fileSize: m.fileSize ?? null,
+    mimeType: m.mimeType || null,
+    isEncrypted: !!m.isEncrypted,
+    reactions: Array.isArray(m.reactions) ? m.reactions : [],
+    editedAt: m.editedAt || null,
+    forwarded: !!m.forwarded,
+    expiresAt: m.expiresAt || null,
     localVoiceUri:
       !isDeleted && m.type === "audio" && mediaUrl ? mediaUrl : undefined,
     replyTo,
@@ -420,10 +477,10 @@ function mapMsg(m: any, myUid: string, expectedRoomId?: string): ChatMsg {
       : Date.now(),
     pending: false,
     undelivered: !!m.undelivered,
-    // Back-compat: older messages had no `delivered` field — treat as delivered
+    // Honest delivery receipt: double gray tick ONLY when recipient device confirmed delivery
     delivered: m.undelivered
       ? false
-      : m.delivered === true || m.read === true || m.delivered == null,
+      : m.delivered === true || m.read === true,
     read: !!m.read && !m.undelivered,
     isDeleted,
   };
@@ -957,6 +1014,10 @@ const SwipeToReply = React.memo(function SwipeToReply({
     ],
   }));
 
+  if (!enabled) {
+    return <>{children}</>;
+  }
+
   return (
     <GestureDetector gesture={pan}>
       <View collapsable={false}>
@@ -965,12 +1026,7 @@ const SwipeToReply = React.memo(function SwipeToReply({
             <Ionicons name="arrow-undo" size={18} color="#fff" />
           </Reanimated.View>
         </View>
-        {/* Keep native image layer alive during swipe transform (Android blank fix) */}
-        <Reanimated.View
-          collapsable={false}
-          renderToHardwareTextureAndroid
-          style={rowStyle}
-        >
+        <Reanimated.View collapsable={false} style={rowStyle}>
           {children}
         </Reanimated.View>
       </View>
@@ -1176,6 +1232,54 @@ const MessageItem = React.memo(function MessageItem({
   const localImgUri = item.localImageUri
     ? resolveMediaUrl(item.localImageUri)
     : null;
+  if (
+    item.type === "video" ||
+    item.type === "document" ||
+    (item.type === "image" && item.encryptedMedia && item.mediaDescriptor && !item.localImageUri && !item.viewOnce)
+  ) {
+    return wrapSwipe(
+      <Pressable
+        onLongPress={() => {
+          if (!selectionMode) onToggleSelect(item._id);
+        }}
+        onPress={selectionMode ? () => onToggleSelect(item._id) : undefined}
+        delayLongPress={280}
+        style={rowStyle}
+      >
+        <View
+          pointerEvents={selectionMode ? "none" : "box-none"}
+          style={{ flex: 1 }}
+        >
+          <View
+            style={[
+              styles.messageContainer,
+              { maxWidth: bubbleMaxWidth },
+              isMe ? styles.myMessage : styles.otherMessage,
+            ]}
+          >
+            <View
+              style={[
+                styles.messageBubble,
+                isMe ? styles.myBubbleBorder : styles.otherBubbleBorder,
+                myBubbleTint,
+                { padding: item.type === "image" ? 4 : 8 },
+              ]}
+            >
+              {renderReplyPreview()}
+              <EncryptedMediaView
+                type={item.type as "image" | "video" | "document"}
+                mediaUrl={item.mediaUrl || item.localImageUri}
+                descriptor={item.mediaDescriptor}
+                fileName={item.fileName}
+                fileSize={item.fileSize}
+                isMe={isMe}
+              />
+            </View>
+          </View>
+        </View>
+      </Pressable>,
+    );
+  }
   const thumbUri =
     item.viewOnce || item.type !== "image"
       ? null
@@ -1385,8 +1489,6 @@ const MessageItem = React.memo(function MessageItem({
               >
                 <View
                   collapsable={false}
-                  renderToHardwareTextureAndroid
-                  needsOffscreenAlphaCompositing
                   style={{ borderRadius: 12, overflow: "hidden" }}
                 >
                   {renderReplyPreview()}
@@ -1530,6 +1632,14 @@ const MessageItem = React.memo(function MessageItem({
               myBubbleTint,
             ]}
           >
+            {item.forwarded ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 2 }}>
+                <Ionicons name="arrow-redo-outline" size={11} color={isMe ? "rgba(255,255,255,0.75)" : tc("#666", "fg")} />
+                <Text style={{ fontSize: 11, fontStyle: "italic", color: isMe ? "rgba(255,255,255,0.75)" : tc("#666", "fg") }}>
+                  Forwarded
+                </Text>
+              </View>
+            ) : null}
             {renderReplyPreview()}
             <MessageBubbleText
               text={item.text}
@@ -1541,6 +1651,20 @@ const MessageItem = React.memo(function MessageItem({
               delivered={item.delivered}
               read={item.read}
             />
+            {item.editedAt ? (
+              <Text style={{ fontSize: 10, color: isMe ? "rgba(255,255,255,0.7)" : tc("#777", "fg"), alignSelf: "flex-end", marginTop: 1 }}>
+                Edited
+              </Text>
+            ) : null}
+            {item.reactions?.length ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 3, marginTop: 3, alignSelf: isMe ? "flex-end" : "flex-start" }}>
+                {item.reactions.map((r, ri) => (
+                  <Text key={`${r.userId}-${ri}`} style={{ fontSize: 12, backgroundColor: tc("#fff", "bg"), borderRadius: 10, paddingHorizontal: 5, paddingVertical: 1, overflow: "hidden" }}>
+                    {r.emoji}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
           </View>
         </View>
       </View>
@@ -1659,6 +1783,7 @@ export default function MessageScreen() {
     profileTick,
     lastProfileUpdate,
     subscribeChatMessage,
+    subscribeChatEvent,
     setActiveChatPeer,
     subscribePresence,
     conversationDeletedTick,
@@ -1707,6 +1832,15 @@ export default function MessageScreen() {
   const [replyingTo, setReplyingTo] = useState<ChatMsg | null>(null);
   const [selectedMessages, setSelectedMessages] = useState<string[]>([]);
   const [chatAccess, setChatAccess] = useState<ChatAccessStatus | null>(null);
+  const [dailyChatPassOpen, setDailyChatPassOpen] = useState(false);
+  const [dailyChatLimitInfo, setDailyChatLimitInfo] = useState<{
+    resetAt?: string | null;
+    remainingResetMs?: number;
+    message?: string;
+  } | null>(null);
+  const openDailyChatPassRef = useRef<
+    (info?: { resetAt?: string | null; remainingResetMs?: number; message?: string }) => void
+  >(() => {});
   const [conversationStatus, setConversationStatus] = useState<{
     canSend: boolean;
     code?: string;
@@ -1853,6 +1987,17 @@ export default function MessageScreen() {
   const [likingHeader, setLikingHeader] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  const [disappearingTtlSec, setDisappearingTtlSec] = useState<number>(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [inChatQuery, setInChatQuery] = useState("");
+  const [quickReactMsg, setQuickReactMsg] = useState<ChatMsg | null>(null);
+  const [forwardingMsg, setForwardingMsg] = useState<ChatMsg | null>(null);
+  const [disappearingPickerOpen, setDisappearingPickerOpen] = useState(false);
+  const [mutationTick, setMutationTick] = useState(0);
+  const [editingMsg, setEditingMsg] = useState<ChatMsg | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuOpen;
   /** Message list updates deferred while Options is open (avoids loop blink). */
@@ -2262,6 +2407,24 @@ export default function MessageScreen() {
     });
 
     setLikingHeader(true);
+    if (relStatus !== "mutual_match" && !friendshipStatus?.theyLiked && isDailyLikeLimitReachedLocally()) {
+      showAlert({
+        title: "Daily Like Limit Reached",
+        message:
+          "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+        icon: "heart",
+        buttons: [
+          { text: "Not now", style: "cancel" },
+          {
+            text: "Upgrade to Gold",
+            onPress: () =>
+              router.push("/subscription?reason=likes_limit&focus=gold" as any),
+          },
+        ],
+      });
+      return;
+    }
+
     try {
       const token = await getAuthToken();
       if (!token) return;
@@ -2292,11 +2455,29 @@ export default function MessageScreen() {
       }
     } catch (e: any) {
       if (previous) setFriendshipStatus(previous);
-      showAlert({
-        title: "Could not send like",
-        message: e?.message || "Please try again.",
-        icon: "alert-circle",
-      });
+      if (e?.code === "DAILY_LIKE_LIMIT") {
+        showAlert({
+          title: "Daily Like Limit Reached",
+          message:
+            e?.message ||
+            "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+          icon: "heart",
+          buttons: [
+            { text: "Not now", style: "cancel" },
+            {
+              text: "Upgrade to Gold",
+              onPress: () =>
+                router.push("/subscription?reason=likes_limit&focus=gold" as any),
+            },
+          ],
+        });
+      } else {
+        showAlert({
+          title: "Could not send like",
+          message: e?.message || "Please try again.",
+          icon: "alert-circle",
+        });
+      }
     } finally {
       setLikingHeader(false);
     }
@@ -2495,10 +2676,18 @@ export default function MessageScreen() {
       }
     } catch (e: any) {
       if (previous) setFriendshipStatus(previous);
-      showOptionsNotice(
-        "Could not send like",
-        e?.message || "Please try again.",
-      );
+      if (e?.code === "DAILY_LIKE_LIMIT") {
+        showOptionsNotice(
+          "Daily Like Limit Reached",
+          e?.message ||
+            "You've used all 10 free likes today. Upgrade to Gold for unlimited likes from Settings → Subscription.",
+        );
+      } else {
+        showOptionsNotice(
+          "Could not send like",
+          e?.message || "Please try again.",
+        );
+      }
     } finally {
       setLikingHeader(false);
       setOptionsActionBusy(false);
@@ -2606,6 +2795,20 @@ export default function MessageScreen() {
     }
   };
 
+  const openDailyChatPass = (info?: {
+    resetAt?: string | null;
+    remainingResetMs?: number;
+    message?: string;
+  }) => {
+    setDailyChatLimitInfo({
+      resetAt: info?.resetAt ?? chatAccess?.resetAt ?? chatAccess?.dailyChatResetAt ?? null,
+      remainingResetMs: info?.remainingResetMs ?? chatAccess?.remainingResetMs ?? 0,
+      message: info?.message ?? chatAccess?.message,
+    });
+    setDailyChatPassOpen(true);
+  };
+  openDailyChatPassRef.current = openDailyChatPass;
+
   const showInsufficientTokensPopup = (msg?: string) => {
     showAlert({
       title: "Not enough tokens",
@@ -2632,13 +2835,17 @@ export default function MessageScreen() {
       chatAccess?.hasActiveSession ||
       chatAccess?.canChat
     ) {
-      // Still open/renew this conversation session when needed (free reply also costs 10)
+      // Still open/renew this conversation session when needed
       if (!chatAccess?.unlimitedChat && !chatAccess?.hasActiveSession && id) {
         try {
           const token = await getAuthToken();
           if (!token) return false;
           const status = await ensureChatSession(token, String(id));
           applyChatAccess(status);
+          if (status.code === "DAILY_CHAT_LIMIT") {
+            openDailyChatPass(status);
+            return false;
+          }
           if (status.ok === false || status.code === "INSUFFICIENT_TOKENS") {
             showInsufficientTokensPopup(status.message);
             return false;
@@ -2650,7 +2857,11 @@ export default function MessageScreen() {
       return true;
     }
     if (chatAccess && chatAccess.canChat === false) {
-      showInsufficientTokensPopup(chatAccess.message);
+      if (chatAccess.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(chatAccess);
+      } else {
+        showInsufficientTokensPopup(chatAccess.message);
+      }
       return false;
     }
     // Cold path only (first send before status loaded)
@@ -2659,6 +2870,10 @@ export default function MessageScreen() {
       if (!token) return false;
       const status = await ensureChatSession(token, id ? String(id) : null);
       applyChatAccess(status);
+      if (status.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(status);
+        return false;
+      }
       if (status.ok === false || status.code === "INSUFFICIENT_TOKENS") {
         showInsufficientTokensPopup(status.message);
         return false;
@@ -2668,7 +2883,7 @@ export default function MessageScreen() {
       console.error("ensureChatSession failed", e);
       showAlert({
         title: "Chat access",
-        message: "Could not verify chat tokens. Try again.",
+        message: "Could not verify chat access. Try again.",
         icon: "alert-circle",
       });
       return false;
@@ -3096,7 +3311,13 @@ export default function MessageScreen() {
   }, [id]);
 
   // WhatsApp-style: newest first + inverted list → latest always at bottom on open
-  const listData = useMemo(() => [...messages].reverse(), [messages]);
+  const listData = useMemo(() => {
+    const q = searchOpen ? inChatQuery.trim().toLowerCase() : "";
+    const filtered = q
+      ? messages.filter((m) => (m.text || "").toLowerCase().includes(q))
+      : messages;
+    return [...filtered].reverse();
+  }, [messages, searchOpen, inChatQuery]);
   const listDataRef = useRef<ChatMsg[]>(listData);
   listDataRef.current = listData;
 
@@ -3104,6 +3325,87 @@ export default function MessageScreen() {
   const selectedMessageSet = useMemo(
     () => new Set(selectedMessages),
     [selectedMessages],
+  );
+
+  // Memoized FlatList props so typing in the composer doesn't re-create references every keystroke
+  const hasWallpaper = !!(
+    chatWallpaperUri ||
+    chatPattern ||
+    chatGradient ||
+    chatPaper ||
+    chatScene
+  );
+  const flatListStyle = useMemo(
+    () => [
+      styles.messagesFlatList,
+      { backgroundColor: hasWallpaper ? "transparent" : chatBg },
+    ],
+    [hasWallpaper, chatBg],
+  );
+  const flatListContentStyle = useMemo(
+    () => [
+      styles.messagesList,
+      {
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        ...(isWideDevice
+          ? { width: "100%" as const, maxWidth: 760, alignSelf: "center" as const }
+          : null),
+      },
+    ],
+    [insets.left, insets.right, isWideDevice],
+  );
+  const maintainVisibleContentPos = useMemo(
+    () =>
+      scrolledUp
+        ? { minIndexForVisible: 0, autoscrollToTopThreshold: 80 }
+        : undefined,
+    [scrolledUp],
+  );
+  const handleScrollToIndexFailed = useCallback(
+    (info: { index: number }) => {
+      setTimeout(() => {
+        flatListRef.current?.scrollToIndex({
+          index: info.index,
+          animated: true,
+          viewPosition: 0.35,
+        });
+      }, 120);
+    },
+    [],
+  );
+  const listFooterEl = useMemo(
+    () =>
+      loadingOlder ? (
+        <View style={styles.loadingOlderWrap}>
+          <ActivityIndicator size="small" color="#6750A4" />
+        </View>
+      ) : undefined,
+    [loadingOlder],
+  );
+  const listHeaderEl = useMemo(
+    () => (
+      <View style={{ paddingBottom: composerHeight }}>
+        {isTyping ? (
+          <View style={styles.messageRow}>
+            <View style={[styles.messageContainer, styles.otherMessage]}>
+              <View
+                style={[
+                  styles.messageBubble,
+                  styles.otherBubbleBorder,
+                  styles.typingBubble,
+                ]}
+              >
+                <TypingDots />
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View style={{ height: 4 }} />
+        )}
+      </View>
+    ),
+    [composerHeight, isTyping],
   );
 
   /** Inverted list: reaching the end means scrolling into older history */
@@ -3140,6 +3442,42 @@ export default function MessageScreen() {
       const mapped = older
         .filter((m) => belongsToConversation(m, authUser.id, targetPeerId))
         .map((m) => mapMsg(m, authUser.id, expectedRoom));
+      // Decrypt encrypted historical page messages in small chunks so Android never drops frames
+      const undeliveredIncomingIds: string[] = [];
+      let decryptedInChunk = 0;
+      for (let i = 0; i < older.length; i += 1) {
+        const raw = older[i];
+        const m = mapped[i];
+        if (!raw || !m) continue;
+        if (m.sender === "other" && !raw.delivered && raw._id) {
+          undeliveredIncomingIds.push(String(raw._id));
+        }
+        if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+          const dec = await decryptPayloadText(authUser.id, {
+            _id: String(raw._id),
+            senderId: String(raw.senderId || ""),
+            receiverId: String(raw.receiverId || ""),
+            roomId: expectedRoom,
+            senderDeviceId: raw.senderDeviceId || null,
+            isEncrypted: true,
+            encryptedPayloads: raw.encryptedPayloads,
+          });
+          if (dec) {
+            m.text = dec.text;
+            if (dec.mediaDescriptor) {
+              m.mediaDescriptor = dec.mediaDescriptor as EncryptedMediaDescriptor;
+            }
+          }
+          decryptedInChunk += 1;
+          if (decryptedInChunk >= 8) {
+            decryptedInChunk = 0;
+            await new Promise<void>((r) => setTimeout(r, 0));
+          }
+        }
+      }
+      if (undeliveredIncomingIds.length) {
+        void ackMessagesDelivered(token, undeliveredIncomingIds);
+      }
       hasMoreOlderRef.current = older.length >= HISTORY_PAGE_SIZE;
       if (!mapped.length) return;
       oldestLoadedAtRef.current = mapped.reduce(
@@ -3153,6 +3491,7 @@ export default function MessageScreen() {
         }
         return Array.from(byId.values()).sort(compareMessagesChronologically);
       });
+      setMutationTick((t) => t + 1);
     } catch {
       /* keep existing history on failure; retry on next scroll */
     } finally {
@@ -3370,6 +3709,75 @@ export default function MessageScreen() {
     return subscribeChatMessage(handleLiveMsg);
   }, [peerId, user?.id, user?.email, subscribeChatMessage]);
 
+  // Live metadata sync (reactions, edits, pins, disappearing timer)
+  useEffect(() => {
+    const myUid = String(user?.id || "");
+    if (!peerId || !myUid) return;
+    const expectedRoom = canonicalRoomId(myUid, peerId);
+    void getAuthToken().then((tk) => {
+      if (!tk) return;
+      void fetchConversationMeta(tk, peerId)
+        .then((meta) => {
+          setPinnedIds(Array.isArray(meta.pinnedMessageIds) ? meta.pinnedMessageIds : []);
+          setDisappearingTtlSec(Number(meta.disappearingTtlSec) || 0);
+        })
+        .catch(() => {});
+    });
+    return subscribeChatEvent((event, payload) => {
+      if (String(payload?.roomId || "") !== expectedRoom) return;
+      if (event === "chat:reacted") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m._id === String(payload.messageId)
+              ? { ...m, reactions: Array.isArray(payload.reactions) ? payload.reactions : [] }
+              : m,
+          ),
+        );
+        setMutationTick((t) => t + 1);
+      } else if (event === "chat:edited") {
+        const applyEdit = (newText: string) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m._id === String(payload.messageId)
+                ? { ...m, text: newText, editedAt: payload.editedAt || new Date().toISOString() }
+                : m,
+            ),
+          );
+          setMutationTick((t) => t + 1);
+        };
+        if (payload.isEncrypted && Array.isArray(payload.encryptedPayloads) && payload.encryptedPayloads.length) {
+          void decryptDirectMessage(myUid, {
+            _id: `${payload.messageId}:edit:${payload.editedAt || ""}`,
+            senderId: payload.senderId ? String(payload.senderId) : undefined,
+            receiverId: payload.receiverId ? String(payload.receiverId) : undefined,
+            senderDeviceId: payload.senderDeviceId ? String(payload.senderDeviceId) : null,
+            roomId: expectedRoom,
+            isEncrypted: true,
+            encryptedPayloads: payload.encryptedPayloads,
+          })
+            .then((pt) => {
+              if (!pt) return;
+              try {
+                const parsed = JSON.parse(pt);
+                applyEdit(String(parsed?.text ?? pt));
+              } catch {
+                applyEdit(pt);
+              }
+            })
+            .catch(() => {});
+        } else if (typeof payload.text === "string") {
+          applyEdit(payload.text);
+        }
+      } else if (event === "chat:pinned") {
+        setPinnedIds(Array.isArray(payload.pinnedMessageIds) ? payload.pinnedMessageIds : []);
+        setMutationTick((t) => t + 1);
+      } else if (event === "chat:disappearing") {
+        setDisappearingTtlSec(Number(payload.ttlSec) || 0);
+        setMutationTick((t) => t + 1);
+      }
+    });
+  }, [peerId, user?.id, subscribeChatEvent]);
+
   const replyTargetId = (m: ChatMsg | null | undefined) =>
     m && /^[0-9a-f]{24}$/i.test(String(m._id)) ? String(m._id) : null;
 
@@ -3513,6 +3921,33 @@ export default function MessageScreen() {
           pendingSendTimersRef.current.delete(optId);
         }
       };
+      const token = await getAuthToken();
+      const myUid = String(user?.id || "");
+      // End-to-End Encrypt outgoing text using Signal X3DH + Double Ratchet
+      const encrypted =
+        token && myUid && targetPeerId
+          ? await encryptDirectMessage(myUid, targetPeerId, JSON.stringify({ text }), token)
+          : null;
+      const wirePayload = encrypted
+        ? {
+            receiverId: targetPeerId,
+            text: "",
+            type: "text",
+            replyTo: replyToId,
+            clientMsgId: optId,
+            isEncrypted: true,
+            encryptionVersion: encrypted.encryptionVersion,
+            senderDeviceId: encrypted.senderDeviceId,
+            encryptedPayloads: encrypted.encryptedPayloads,
+          }
+        : {
+            receiverId: targetPeerId,
+            text,
+            type: "text",
+            replyTo: replyToId,
+            clientMsgId: optId,
+          };
+
       const sock = socketRef.current;
       if (sock?.connected) {
         clearSendTimer();
@@ -3526,29 +3961,36 @@ export default function MessageScreen() {
                 : m,
             ),
           );
+          void enqueueOutboxMessage({
+            clientMsgId: optId,
+            conversationType: "direct",
+            targetId: targetPeerId,
+            payload: wirePayload,
+          });
         }, SEND_ACK_TIMEOUT_MS);
         pendingSendTimersRef.current.set(optId, timer);
 
         sock.emit(
           "chat:message",
-          {
-            receiverId: targetPeerId,
-            text,
-            type: "text",
-            replyTo: replyToId,
-            clientMsgId: optId,
-          },
+          wirePayload,
           (ack?: { ok?: boolean; message?: any; code?: string }) => {
             if (activePeerIdRef.current !== targetPeerId) return;
             clearSendTimer();
             if (ack?.ok && ack.message) {
               pendingOutboxRef.current.delete(optId);
-              handleIncomingMessageRef.current?.(ack.message);
+              void removeOutboxMessage(optId);
+              if (encrypted && myUid && ack.message._id) {
+                void cacheSentPlaintext(myUid, String(ack.message._id), JSON.stringify({ text }));
+              }
+              handleIncomingMessageRef.current?.({
+                ...ack.message,
+                ...(encrypted ? { text } : null),
+              });
               return;
             }
             if (ack && ack.ok === false) {
-              // Permanent server rejection — don't auto-retry on reconnect
               pendingOutboxRef.current.delete(optId);
+              void removeOutboxMessage(optId);
               setMessages((prev) =>
                 prev.map((m) =>
                   m._id === optId ? { ...m, pending: false, failed: true } : m,
@@ -3560,31 +4002,53 @@ export default function MessageScreen() {
         return;
       }
       try {
-        const token = await getAuthToken();
         if (!token) throw new Error("Not authenticated");
         const saved = await apiRequest("/api/chat/send", token, {
           method: "POST",
-          body: JSON.stringify({
-            receiverId: targetPeerId,
-            text,
-            type: "text",
-            replyTo: replyToId,
-            clientMsgId: optId,
-          }),
+          body: JSON.stringify(wirePayload),
         });
         clearSendTimer();
         pendingOutboxRef.current.delete(optId);
+        void removeOutboxMessage(optId);
+        if (encrypted && myUid && saved?._id) {
+          void cacheSentPlaintext(myUid, String(saved._id), JSON.stringify({ text }));
+        }
         if (activePeerIdRef.current !== targetPeerId) return;
-        handleIncomingMessageRef.current?.({ ...saved, clientMsgId: optId });
+        handleIncomingMessageRef.current?.({
+          ...saved,
+          ...(encrypted ? { text } : null),
+          clientMsgId: optId,
+        });
       } catch (e: any) {
         clearSendTimer();
-        // Keep in pendingOutboxRef only for transient network/5xx errors so reconnect flushes it
         const status = Number(e?.status || 0);
         if (status >= 400 && status < 500) {
           pendingOutboxRef.current.delete(optId);
+        } else {
+          void enqueueOutboxMessage({
+            clientMsgId: optId,
+            conversationType: "direct",
+            targetId: targetPeerId,
+            payload: wirePayload,
+          });
         }
         console.error("Send message failed", e);
         if (activePeerIdRef.current !== targetPeerId) return;
+        if (e?.code === "DAILY_CHAT_LIMIT") {
+          setChatAccess((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ok: false,
+                  code: "DAILY_CHAT_LIMIT",
+                  canChat: false,
+                  hasActiveSession: false,
+                  message: e?.message || prev.message,
+                }
+              : prev,
+          );
+          openDailyChatPassRef.current({ message: e?.message });
+        }
         setMessages((prev) =>
           prev.map((m) =>
             m._id === optId ? { ...m, pending: false, failed: true } : m,
@@ -3773,7 +4237,59 @@ export default function MessageScreen() {
           const scoped = history.filter((m) =>
             belongsToConversation(m, authUser.id, chatId),
           );
-          const mapped = scoped.map((m) => mapMsg(m, authUser.id, expectedRoom));
+          const undeliveredIncomingIds: string[] = [];
+          const decryptedRaw: any[] = [];
+          const CHUNK_SIZE = 8;
+          for (let start = 0; start < scoped.length; start += CHUNK_SIZE) {
+            const slice = scoped.slice(start, start + CHUNK_SIZE);
+            let hadEncrypted = false;
+            const part = await Promise.all(
+              slice.map(async (raw) => {
+                if (
+                  String(raw.receiverId) === String(authUser.id) &&
+                  raw.delivered !== true &&
+                  !raw.undelivered &&
+                  raw._id
+                ) {
+                  undeliveredIncomingIds.push(String(raw._id));
+                }
+                if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+                  hadEncrypted = true;
+                  const pt = await decryptDirectMessage(authUser.id, {
+                    _id: String(raw._id),
+                    senderId: String(raw.senderId),
+                    receiverId: String(raw.receiverId),
+                    roomId: expectedRoom,
+                    senderDeviceId: raw.senderDeviceId,
+                    isEncrypted: true,
+                    encryptedPayloads: raw.encryptedPayloads,
+                  }).catch(() => null);
+                  if (pt) {
+                    try {
+                      const parsed = JSON.parse(pt);
+                      return {
+                        ...raw,
+                        text: String(parsed?.text ?? pt),
+                        ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
+                      };
+                    } catch {
+                      return { ...raw, text: pt };
+                    }
+                  }
+                  return { ...raw, text: "🔒 Encrypted message" };
+                }
+                return raw;
+              }),
+            );
+            decryptedRaw.push(...part);
+            if (hadEncrypted && start + CHUNK_SIZE < scoped.length) {
+              await new Promise<void>((r) => setTimeout(r, 0));
+            }
+          }
+          if (undeliveredIncomingIds.length) {
+            void ackMessagesDelivered(token, undeliveredIncomingIds);
+          }
+          const mapped = decryptedRaw.map((m) => mapMsg(m, authUser.id, expectedRoom));
           oldestLoadedAtRef.current = mapped.length
             ? mapped.reduce(
                 (min, m) => Math.min(min, m.createdAt || Infinity),
@@ -3859,12 +4375,52 @@ export default function MessageScreen() {
             !poll.length
           )
             return;
+          const pollAckIds: string[] = [];
+          const decryptedPoll = await Promise.all(
+            poll
+              .filter((raw) => belongsToConversation(raw, authUser.id, chatId))
+              .map(async (raw) => {
+                if (
+                  String(raw.receiverId) === String(authUser.id) &&
+                  raw.delivered !== true &&
+                  !raw.undelivered &&
+                  raw._id
+                ) {
+                  pollAckIds.push(String(raw._id));
+                }
+                if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+                  const pt = await decryptDirectMessage(authUser.id, {
+                    _id: String(raw._id),
+                    senderId: String(raw.senderId),
+                    receiverId: String(raw.receiverId),
+                    roomId: expectedRoom,
+                    senderDeviceId: raw.senderDeviceId,
+                    isEncrypted: true,
+                    encryptedPayloads: raw.encryptedPayloads,
+                  }).catch(() => null);
+                  if (pt) {
+                    try {
+                      const parsed = JSON.parse(pt);
+                      return {
+                        ...raw,
+                        text: String(parsed?.text ?? pt),
+                        ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
+                      };
+                    } catch {
+                      return { ...raw, text: pt };
+                    }
+                  }
+                  return { ...raw, text: "🔒 Encrypted message" };
+                }
+                return raw;
+              }),
+          );
+          if (pollAckIds.length) void ackMessagesDelivered(token, pollAckIds);
           setMessages((prev) => {
             const byId = new Map(prev.map((m) => [m._id, m]));
             let changed = false;
             let maxAt = messagesLatestAtRef.current || 0;
-            for (const raw of poll) {
-              if (!belongsToConversation(raw, authUser.id, chatId)) continue;
+            for (const raw of decryptedPoll) {
               const mapped = mapMsg(raw, authUser.id, expectedRoom);
               if (mapped.undelivered && mapped.sender === "other") continue;
               if (
@@ -4045,6 +4601,7 @@ export default function MessageScreen() {
                 : m,
             ),
           );
+          setMutationTick((t) => t + 1);
         },
       );
 
@@ -4081,6 +4638,7 @@ export default function MessageScreen() {
               };
             }),
           );
+          setMutationTick((t) => t + 1);
         },
       );
 
@@ -4219,7 +4777,31 @@ export default function MessageScreen() {
             ),
           );
         }
-        if (payload?.code === "INSUFFICIENT_TOKENS") {
+        if (payload?.code === "DAILY_CHAT_LIMIT") {
+          setChatAccess((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ok: false,
+                  code: "DAILY_CHAT_LIMIT",
+                  canChat: false,
+                  hasActiveSession: false,
+                  freePeopleLimit: payload.freePeopleLimit ?? prev.freePeopleLimit,
+                  freePeopleUsed: payload.freePeopleUsed ?? prev.freePeopleUsed,
+                  freePeopleRemaining: 0,
+                  resetAt: payload.resetAt ?? prev.resetAt,
+                  dailyChatResetAt: payload.resetAt ?? prev.dailyChatResetAt,
+                  remainingResetMs: payload.remainingResetMs ?? prev.remainingResetMs,
+                  message: payload?.error || payload?.message || prev.message,
+                }
+              : null,
+          );
+          openDailyChatPassRef.current({
+            resetAt: payload.resetAt ?? null,
+            remainingResetMs: payload.remainingResetMs,
+            message: payload?.error || payload?.message,
+          });
+        } else if (payload?.code === "INSUFFICIENT_TOKENS") {
           if (typeof payload.tokenBalance === "number") {
             setChatAccess((prev) =>
               prev
@@ -4548,7 +5130,11 @@ export default function MessageScreen() {
       !chatAccess.hasActiveSession &&
       chatAccess.canChat === false
     ) {
-      showInsufficientTokensPopup();
+      if (chatAccess.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(chatAccess);
+      } else {
+        showInsufficientTokensPopup();
+      }
       return;
     }
 
@@ -4594,6 +5180,7 @@ export default function MessageScreen() {
       const optText: ChatMsg = {
         _id: optId,
         roomId: user?.id && peerId ? canonicalRoomId(user.id, peerId) : undefined,
+        senderId: user?.id ? String(user.id) : undefined,
         sender: "me",
         text: trimmedText,
         type: "text",
@@ -4601,7 +5188,8 @@ export default function MessageScreen() {
         replyTo: sanitizeReplyQuote(replyingTo),
         pending: true,
         undelivered: isBlockedChat,
-        delivered: !isBlockedChat && otherUserOnline,
+        // Honest delivery receipt: stays false until recipient's device acknowledges receipt!
+        delivered: false,
         read: false,
       };
 
@@ -4638,7 +5226,11 @@ export default function MessageScreen() {
       chatAccess.canChat === false
     ) {
       setSendingPhoto(false);
-      showInsufficientTokensPopup();
+      if (chatAccess.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(chatAccess);
+      } else {
+        showInsufficientTokensPopup();
+      }
       return;
     }
 
@@ -4691,7 +5283,11 @@ export default function MessageScreen() {
       chatAccess.canChat === false
     ) {
       setSendingPhoto(false);
-      showInsufficientTokensPopup();
+      if (chatAccess.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(chatAccess);
+      } else {
+        showInsufficientTokensPopup();
+      }
       return;
     }
 
@@ -4712,7 +5308,8 @@ export default function MessageScreen() {
       createdAt: Date.now(),
       replyTo: reply,
       pending: true,
-      delivered: otherUserOnline,
+      // Honest delivery receipt: stays false until recipient's device acks!
+      delivered: false,
       read: false,
       viewOnce: !!viewOnce,
       viewOnceOpened: false,
@@ -4753,7 +5350,42 @@ export default function MessageScreen() {
       }
 
       const uploadUri = await uploadUriPromise;
-      const uploadedUrl = await uploadImage(uploadUri);
+      const authToken = await getAuthToken();
+      const myUid = String(user?.id || "");
+      let uploadedUrl: string | null = null;
+      let encPayload: {
+        isEncrypted: true;
+        encryptionVersion: number;
+        senderDeviceId: string;
+        encryptedPayloads: unknown[];
+      } | null = null;
+      let encMediaDescriptor: EncryptedMediaDescriptor | null = null;
+
+      if (!viewOnce && authToken && myUid) {
+        try {
+          const encUpload = await uploadEncryptedAttachment(uploadUri, authToken, {
+            fileName: `photo_${Date.now()}.jpg`,
+            mimeType: "image/jpeg",
+          });
+          const encMsg = await encryptDirectMessage(
+            myUid,
+            targetPeerId,
+            JSON.stringify({ text: "", mediaDescriptor: encUpload.descriptor }),
+            authToken,
+          );
+          if (encMsg) {
+            uploadedUrl = encUpload.url;
+            encPayload = encMsg;
+            encMediaDescriptor = encUpload.descriptor;
+          }
+        } catch {
+          /* fallback to legacy upload if peer/server lacks E2EE media support */
+        }
+      }
+
+      if (!uploadedUrl) {
+        uploadedUrl = await uploadImage(uploadUri);
+      }
       if (activePeerIdRef.current !== targetPeerId) return;
       if (uploadedUrl && socketRef.current) {
         const resolved = resolveMediaUrl(uploadedUrl) || uploadedUrl;
@@ -4767,7 +5399,9 @@ export default function MessageScreen() {
                   localImageUri: localUri,
                   pending: true,
                   viewOnce: !!viewOnce,
-                  mediaThumb: thumb || m.mediaThumb,
+                  encryptedMedia: !!encPayload,
+                  mediaDescriptor: encMediaDescriptor,
+                  mediaThumb: encPayload ? undefined : thumb || m.mediaThumb,
                 }
               : m,
           ),
@@ -4777,7 +5411,16 @@ export default function MessageScreen() {
           text: "",
           type: "image",
           mediaUrl: uploadedUrl,
-          mediaThumb: viewOnce ? undefined : thumb,
+          mediaThumb: viewOnce || encPayload ? undefined : thumb,
+          encryptedMedia: !!encPayload,
+          ...(encPayload
+            ? {
+                isEncrypted: true,
+                encryptionVersion: encPayload.encryptionVersion,
+                senderDeviceId: encPayload.senderDeviceId,
+                encryptedPayloads: encPayload.encryptedPayloads,
+              }
+            : {}),
           replyTo: replyTargetId(reply),
           clientMsgId: optId,
           viewOnce: !!viewOnce,
@@ -4850,6 +5493,95 @@ export default function MessageScreen() {
     if (result.canceled || !result.assets?.[0]?.uri) return;
 
     confirmSendPhoto(result.assets[0].uri);
+  };
+
+  const pickVideo = async () => {
+    if (!requireMediaUnlocked()) return;
+    Keyboard.dismiss();
+    inputRef.current?.blur();
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["videos"],
+      allowsEditing: false,
+      quality: 0.7,
+    });
+    if (result.canceled || !result.assets?.[0]?.uri) return;
+    const asset = result.assets[0];
+    const targetPeerId = peerId;
+    const authToken = await getAuthToken();
+    const myUid = String(user?.id || "");
+    if (!authToken || !myUid || !socketRef.current) return;
+    const optId = makeClientMsgId("opt-vid");
+    const fileName = asset.fileName || `video_${Date.now()}.mp4`;
+    const mimeType = asset.mimeType || "video/mp4";
+    const fileSize = asset.fileSize ?? null;
+    setMessages((prev) => [
+      ...prev,
+      {
+        _id: optId,
+        roomId: canonicalRoomId(myUid, targetPeerId),
+        senderId: myUid,
+        sender: "me",
+        text: "",
+        type: "video",
+        fileName,
+        fileSize,
+        mimeType,
+        createdAt: Date.now(),
+        pending: true,
+        delivered: false,
+        read: false,
+      },
+    ]);
+    try {
+      const encUpload = await uploadEncryptedAttachment(asset.uri, authToken, {
+        fileName,
+        mimeType,
+      });
+      const encMsg = await encryptDirectMessage(
+        myUid,
+        targetPeerId,
+        JSON.stringify({ text: "", mediaDescriptor: encUpload.descriptor }),
+        authToken,
+      );
+      setMessages((prev) =>
+        prev.map((m) =>
+          m._id === optId
+            ? {
+                ...m,
+                mediaUrl: encUpload.url,
+                encryptedMedia: true,
+                mediaDescriptor: encUpload.descriptor,
+              }
+            : m,
+        ),
+      );
+      socketRef.current.emit("chat:message", {
+        receiverId: targetPeerId,
+        text: "",
+        type: "video",
+        mediaUrl: encUpload.url,
+        encryptedMedia: true,
+        fileName,
+        fileSize: encUpload.descriptor.size ?? fileSize,
+        mimeType,
+        durationSec: asset.duration ? Math.round(asset.duration / 1000) : null,
+        ...(encMsg
+          ? {
+              isEncrypted: true,
+              encryptionVersion: encMsg.encryptionVersion,
+              senderDeviceId: encMsg.senderDeviceId,
+              encryptedPayloads: encMsg.encryptedPayloads,
+            }
+          : {}),
+        clientMsgId: optId,
+      });
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m._id === optId ? { ...m, pending: false, failed: true, text: "Video failed to send" } : m,
+        ),
+      );
+    }
   };
 
   const takePhoto = async () => {
@@ -4999,7 +5731,11 @@ export default function MessageScreen() {
       !chatAccess.hasActiveSession &&
       chatAccess.canChat === false
     ) {
-      showInsufficientTokensPopup();
+      if (chatAccess.code === "DAILY_CHAT_LIMIT") {
+        openDailyChatPass(chatAccess);
+      } else {
+        showInsufficientTokensPopup();
+      }
       return;
     }
 
@@ -5022,7 +5758,8 @@ export default function MessageScreen() {
         createdAt: Date.now(),
         replyTo: reply,
         pending: true,
-        delivered: otherUserOnline,
+        // Honest delivery receipt: stays false until recipient's device acks!
+        delivered: false,
         read: false,
       },
     ]);
@@ -5314,12 +6051,29 @@ export default function MessageScreen() {
                 {selectedMessages.length} selected
               </Text>
             </View>
-            <TouchableOpacity
-              onPress={deleteSelected}
-              style={styles.actionButton}
-            >
-              <Ionicons name="trash-outline" size={24} color="#ff4444" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {selectedMessages.length === 1 ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    const target = messages.find((m) => m._id === selectedMessages[0]);
+                    if (target) {
+                      setSelectedMessages([]);
+                      setQuickReactMsg(target);
+                    }
+                  }}
+                  style={styles.actionButton}
+                  accessibilityLabel="React, edit, or pin message"
+                >
+                  <Ionicons name="happy-outline" size={24} color={tc("#111", "fg")} />
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={deleteSelected}
+                style={styles.actionButton}
+              >
+                <Ionicons name="trash-outline" size={24} color="#ff4444" />
+              </TouchableOpacity>
+            </View>
           </View>
         ) : (
           <View style={styles.header}>
@@ -5546,6 +6300,195 @@ export default function MessageScreen() {
         behavior="padding"
         keyboardVerticalOffset={0}
       >
+        <E2EESafetyModal
+          visible={safetyModalOpen}
+          myUserId={String(user?.id || "")}
+          peerUserId={peerId}
+          peerName={displayName || "User"}
+          onClose={() => setSafetyModalOpen(false)}
+        />
+        {searchOpen ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: tc("#FFFFFF", "bg"), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tc("#E5E5EA", "line"), zIndex: 12 }}>
+            <Ionicons name="search" size={17} color={tc("#666", "fg")} />
+            <TextInput
+              value={inChatQuery}
+              onChangeText={setInChatQuery}
+              placeholder="Search in conversation…"
+              placeholderTextColor={tc("#888", "fg")}
+              autoFocus
+              style={{ flex: 1, fontSize: 15, color: tc("#111", "fg"), paddingVertical: 4 }}
+            />
+            <TouchableOpacity onPress={() => { setSearchOpen(false); setInChatQuery(""); }} hitSlop={8}>
+              <Ionicons name="close" size={20} color={tc("#666", "fg")} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {pinnedIds.length > 0 ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: tc("#F5F2FA", "bg"), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tc("#E5E5EA", "line"), zIndex: 10 }}>
+            <Ionicons name="pin" size={14} color={tc("#370372", "fg")} />
+            <Text style={{ flex: 1, fontSize: 13, color: tc("#222", "fg") }} numberOfLines={1}>
+              {messages.find((m) => m._id === pinnedIds[pinnedIds.length - 1])?.text || "Pinned message"}
+            </Text>
+            {disappearingTtlSec > 0 ? (
+              <Ionicons name="timer-outline" size={14} color={tc("#666", "fg")} />
+            ) : null}
+            <TouchableOpacity
+              onPress={() => {
+                const lastPin = pinnedIds[pinnedIds.length - 1];
+                void getAuthToken().then((tk) => {
+                  if (tk && lastPin) void unpinMessage(tk, lastPin);
+                });
+              }}
+              hitSlop={8}
+            >
+              <Ionicons name="close" size={16} color={tc("#777", "fg")} />
+            </TouchableOpacity>
+          </View>
+        ) : disappearingTtlSec > 0 ? (
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 5, backgroundColor: tc("rgba(0,0,0,0.04)", "bg"), zIndex: 10 }}>
+            <Ionicons name="timer-outline" size={13} color={tc("#666", "fg")} />
+            <Text style={{ fontSize: 11.5, color: tc("#555", "fg") }}>
+              Disappearing messages ({Math.round(disappearingTtlSec / 86400)}d)
+            </Text>
+          </View>
+        ) : null}
+        <Modal
+          visible={!!quickReactMsg}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setQuickReactMsg(null)}
+        >
+          <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }} onPress={() => setQuickReactMsg(null)}>
+            <View style={{ backgroundColor: tc("#fff", "bg"), borderRadius: 18, padding: 16, gap: 10 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-around", paddingVertical: 4 }}>
+                {["❤️", "😂", "😮", "😢", "🙏", "👍"].map((emoji) => (
+                  <TouchableOpacity
+                    key={emoji}
+                    onPress={() => {
+                      const target = quickReactMsg;
+                      setQuickReactMsg(null);
+                      if (target) {
+                        void getAuthToken().then((tk) => {
+                          if (tk) void toggleMessageReaction(tk, target._id, emoji);
+                        });
+                      }
+                    }}
+                  >
+                    <Text style={{ fontSize: 26 }}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {quickReactMsg?.sender === "me" && quickReactMsg.type === "text" && Date.now() - quickReactMsg.createdAt < 15 * 60 * 1000 ? (
+                <TouchableOpacity
+                  style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 }}
+                  onPress={() => {
+                    const target = quickReactMsg;
+                    setQuickReactMsg(null);
+                    setEditingMsg(target);
+                    setEditDraft(target.text || "");
+                  }}
+                >
+                  <Ionicons name="create-outline" size={18} color={tc("#111", "fg")} />
+                  <Text style={{ fontSize: 15, fontWeight: "600", color: tc("#111", "fg") }}>Edit message</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 }}
+                onPress={() => {
+                  const target = quickReactMsg;
+                  setQuickReactMsg(null);
+                  if (target) {
+                    const isPinned = pinnedIds.includes(target._id);
+                    void getAuthToken().then((tk) =>
+                      tk ? (isPinned ? unpinMessage(tk, target._id) : pinMessage(tk, target._id)) : null,
+                    );
+                  }
+                }}
+              >
+                <Ionicons name="pin-outline" size={18} color={tc("#111", "fg")} />
+                <Text style={{ fontSize: 15, fontWeight: "600", color: tc("#111", "fg") }}>
+                  {quickReactMsg && pinnedIds.includes(quickReactMsg._id) ? "Unpin message" : "Pin message"}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 }}
+                onPress={() => {
+                  const target = quickReactMsg;
+                  setQuickReactMsg(null);
+                  if (target && !target.viewOnce) {
+                    setForwardingMsg(target);
+                  }
+                }}
+              >
+                <Ionicons name="arrow-redo-outline" size={18} color={tc("#111", "fg")} />
+                <Text style={{ fontSize: 15, fontWeight: "600", color: tc("#111", "fg") }}>Forward</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Modal>
+        <ForwardMessageModal
+          visible={!!forwardingMsg}
+          myUserId={String(user?.id || "")}
+          message={forwardingMsg}
+          onClose={() => setForwardingMsg(null)}
+          onForwarded={(targetName) => {
+            showAlert({
+              title: "Forwarded",
+              message: `Message sent to ${targetName}`,
+              icon: "checkmark-circle",
+            });
+          }}
+        />
+        <Modal
+          visible={!!editingMsg}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setEditingMsg(null)}
+        >
+          <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 20 }} onPress={() => setEditingMsg(null)}>
+            <Pressable style={{ backgroundColor: tc("#fff", "bg"), borderRadius: 18, padding: 18, gap: 12 }} onPress={(e) => e.stopPropagation()}>
+              <Text style={{ fontSize: 16, fontWeight: "700", color: tc("#111", "fg") }}>Edit message</Text>
+              <TextInput
+                value={editDraft}
+                onChangeText={setEditDraft}
+                multiline
+                autoFocus
+                style={{ borderWidth: 1, borderColor: tc("#E5E5EA", "line"), borderRadius: 12, padding: 12, fontSize: 15, color: tc("#111", "fg"), maxHeight: 120 }}
+              />
+              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
+                <TouchableOpacity onPress={() => setEditingMsg(null)} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+                  <Text style={{ color: tc("#666", "fg"), fontWeight: "600" }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ backgroundColor: btnBg(), paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 }}
+                  onPress={() => {
+                    const target = editingMsg;
+                    const text = editDraft.trim();
+                    if (!target || !text) return;
+                    setEditingMsg(null);
+                    void getAuthToken().then(async (tk) => {
+                      if (!tk) return;
+                      const enc = await encryptDirectMessage(String(user?.id || ""), peerId, JSON.stringify({ text }), tk);
+                      await editChatMessage(
+                        tk,
+                        target._id,
+                        enc
+                          ? {
+                              isEncrypted: true,
+                              senderDeviceId: enc.senderDeviceId,
+                              encryptedPayloads: enc.encryptedPayloads,
+                            }
+                          : { text },
+                      );
+                    });
+                  }}
+                >
+                  <Text style={{ color: btnFg(), fontWeight: "700" }}>Save</Text>
+                </TouchableOpacity>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
         {chatWallpaperUri ? (
           <Image
             source={{ uri: chatWallpaperUri }}
@@ -5588,89 +6531,27 @@ export default function MessageScreen() {
           <ChatThreadSkeleton />
         ) : (
           <FlatList
-            style={[
-              styles.messagesFlatList,
-              {
-                backgroundColor:
-                  chatWallpaperUri || chatPattern || chatGradient || chatPaper || chatScene
-                    ? "transparent"
-                    : chatBg,
-              },
-            ]}
+            style={flatListStyle}
             ref={flatListRef}
             data={listData}
-            extraData={`${messages.length}:${messages[messages.length - 1]?._id || ""}:${messages[messages.length - 1]?.pending ? 1 : 0}:${messages[messages.length - 1]?.delivered ? 1 : 0}:${messages[messages.length - 1]?.read ? 1 : 0}:${isTyping ? 1 : 0}`}
+            extraData={`${messages.length}:${messages[messages.length - 1]?._id || ""}:${messages[messages.length - 1]?.pending ? 1 : 0}:${messages[messages.length - 1]?.delivered ? 1 : 0}:${messages[messages.length - 1]?.read ? 1 : 0}:${isTyping ? 1 : 0}:${mutationTick}:${searchOpen ? 1 : 0}:${inChatQuery}`}
             inverted
             renderItem={renderMessageItem}
             keyExtractor={keyExtractMessage}
             onEndReached={loadOlderMessages}
             onEndReachedThreshold={0.4}
-            contentContainerStyle={[
-              styles.messagesList,
-              {
-                paddingLeft: insets.left,
-                paddingRight: insets.right,
-                ...(isWideDevice
-                  ? { width: "100%", maxWidth: 760, alignSelf: "center" as const }
-                  : null),
-              },
-            ]}
+            contentContainerStyle={flatListContentStyle}
             showsVerticalScrollIndicator={false}
             onScroll={handleListScroll}
-            scrollEventThrottle={16}
+            scrollEventThrottle={64}
             nestedScrollEnabled
             keyboardShouldPersistTaps="always"
             keyboardDismissMode="none"
-            removeClippedSubviews={Platform.OS === "android"}
-            initialNumToRender={12}
-            maxToRenderPerBatch={10}
-            updateCellsBatchingPeriod={50}
-            windowSize={11}
-            onScrollToIndexFailed={(info) => {
-              setTimeout(() => {
-                flatListRef.current?.scrollToIndex({
-                  index: info.index,
-                  animated: true,
-                  viewPosition: 0.35,
-                });
-              }, 120);
-            }}
-            maintainVisibleContentPosition={
-              scrolledUp
-                ? {
-                    minIndexForVisible: 0,
-                    autoscrollToTopThreshold: 80,
-                  }
-                : undefined
-            }
-            ListFooterComponent={
-              loadingOlder ? (
-                <View style={styles.loadingOlderWrap}>
-                  <ActivityIndicator size="small" color="#6750A4" />
-                </View>
-              ) : undefined
-            }
-            ListHeaderComponent={
-              <View style={{ paddingBottom: composerHeight }}>
-                {isTyping ? (
-                  <View style={styles.messageRow}>
-                    <View style={[styles.messageContainer, styles.otherMessage]}>
-                      <View
-                        style={[
-                          styles.messageBubble,
-                          styles.otherBubbleBorder,
-                          styles.typingBubble,
-                        ]}
-                      >
-                        <TypingDots />
-                      </View>
-                    </View>
-                  </View>
-                ) : (
-                  <View style={{ height: 4 }} />
-                )}
-              </View>
-            }
+            {...adaptiveListProps("chat")}
+            onScrollToIndexFailed={handleScrollToIndexFailed}
+            maintainVisibleContentPosition={maintainVisibleContentPos}
+            ListFooterComponent={listFooterEl}
+            ListHeaderComponent={listHeaderEl}
           />
         )}
         {scrolledUp && !loading ? (
@@ -6446,6 +7327,68 @@ export default function MessageScreen() {
 
               <TouchableOpacity
                 style={styles.optionsRow}
+                onPress={() => setDisappearingPickerOpen((v) => !v)}
+                activeOpacity={0.65}
+              >
+                <Text style={styles.optionsRowText}>
+                  {disappearingTtlSec === 86400
+                    ? "Disappearing (24h)"
+                    : disappearingTtlSec === 604800
+                      ? "Disappearing (7d)"
+                      : disappearingTtlSec === 7776000
+                        ? "Disappearing (90d)"
+                        : "Disappearing messages"}
+                </Text>
+                <Ionicons name="timer-outline" size={22} color={tc("#262626", "fg")} />
+              </TouchableOpacity>
+              {disappearingPickerOpen ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
+                  {(
+                    [
+                      { label: "Off", ttl: 0 },
+                      { label: "24h", ttl: 86400 },
+                      { label: "7d", ttl: 604800 },
+                      { label: "90d", ttl: 7776000 },
+                    ] as const
+                  ).map((opt) => {
+                    const active = disappearingTtlSec === opt.ttl;
+                    return (
+                      <TouchableOpacity
+                        key={opt.ttl}
+                        onPress={() => {
+                          setDisappearingPickerOpen(false);
+                          void getAuthToken().then((tk) => {
+                            if (!tk) return;
+                            void setDisappearingTimer(tk, peerId, opt.ttl)
+                              .then(() => setDisappearingTtlSec(opt.ttl))
+                              .catch(() => {});
+                          });
+                        }}
+                        style={{
+                          paddingHorizontal: 14,
+                          paddingVertical: 7,
+                          borderRadius: 16,
+                          backgroundColor: active ? btnBg() : tc("#F2F2F7", "bg"),
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: "600",
+                            color: active ? btnFg() : tc("#111111", "fg"),
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+              <View style={styles.optionsDivider} />
+
+              <TouchableOpacity
+                style={styles.optionsRow}
                 onPress={handleShareFromMenu}
                 activeOpacity={0.65}
               >
@@ -6773,6 +7716,41 @@ export default function MessageScreen() {
           ) : null}
         </View>
       </Modal>
+      <DailyChatPassModal
+        visible={dailyChatPassOpen}
+        resetAt={dailyChatLimitInfo?.resetAt}
+        remainingResetMs={dailyChatLimitInfo?.remainingResetMs}
+        message={dailyChatLimitInfo?.message}
+        onClose={() => setDailyChatPassOpen(false)}
+        onUnlocked={async () => {
+          setDailyChatPassOpen(false);
+          try {
+            const token = await getAuthToken();
+            if (token && id) {
+              const fresh = await fetchChatAccess(token, String(id));
+              applyChatAccess(fresh);
+            }
+          } catch {
+            setChatAccess((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    ok: true,
+                    canChat: true,
+                    hasActiveSession: true,
+                    hasDailyChatPass: true,
+                    code: undefined,
+                  }
+                : prev,
+            );
+          }
+          showAlert({
+            title: "24-Hour Chat Pass Active",
+            message: "You can now chat with unlimited people for the next 24 hours.",
+            icon: "checkmark-circle",
+          });
+        }}
+      />
       </Animated.View>
     </GestureHandlerRootView>
   );

@@ -4,6 +4,7 @@
  * Expo Go cannot load native WebRTC — isWebRTCAvailable() returns false there.
  */
 
+import { isRunningInExpoGo } from 'expo';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import {
   NativeModules,
@@ -72,6 +73,11 @@ let loadError: string | null = null;
 
 /** True only inside the real Expo Go client (not standalone / APK / dev-client). */
 function isExpoGoRuntime(): boolean {
+  try {
+    if (isRunningInExpoGo()) return true;
+  } catch {
+    /* ignore */
+  }
   if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
     return true;
   }
@@ -103,10 +109,10 @@ function loadWebRTC() {
 
   const nativeMod = probeNativeWebRTCModule();
 
-  // Real Expo Go has no WebRTC native module — stop early with a clear reason.
-  // Standalone APKs must never be treated as Expo Go just because of Constants quirks.
-  if (isExpoGoRuntime() && nativeMod == null) {
-    loadError = 'expo-go';
+  // Never require('react-native-webrtc') when the native module isn't linked —
+  // its top-level throw triggers a Metro RedBox even inside try/catch.
+  if (nativeMod == null) {
+    loadError = isExpoGoRuntime() ? 'expo-go' : 'native-module-missing';
     return null;
   }
 

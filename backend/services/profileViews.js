@@ -49,33 +49,48 @@ async function notifyProfileViewed(io, viewerId, targetId) {
 
     const { createNotification } = require('./notifications');
     const Notification = require('../models/Notification');
+    const User = require('../models/User');
     const day = utcDayKey();
 
     // Popular profiles: after a few pushes a day, further visits land in the
     // in-app list silently instead of buzzing the phone again.
     let pushedToday = 0;
+    let viewer = null;
     try {
-      pushedToday = await Notification.countDocuments({
-        userId: targetId,
-        type: 'profile_view',
-        createdAt: { $gte: new Date(`${day}T00:00:00.000Z`) },
-      });
+      [pushedToday, viewer] = await Promise.all([
+        Notification.countDocuments({
+          userId: targetId,
+          type: 'profile_view',
+          createdAt: { $gte: new Date(`${day}T00:00:00.000Z`) },
+        }),
+        User.findById(viewerId).select('publicId name').lean(),
+      ]);
     } catch {
-      /* count is best-effort */
+      /* count/viewer lookup is best-effort */
     }
+
+    const viewsToday = (pushedToday || 0) + 1;
+    const actorPublicId = viewer?.publicId ? String(viewer.publicId).toUpperCase() : '';
+    const deepLink = actorPublicId
+      ? `/u/${actorPublicId}`
+      : `/profile/${String(viewerId)}`;
 
     return await createNotification(io, {
       userId: String(targetId),
       type: 'profile_view',
-      title: 'Someone viewed your profile.',
-      body: 'Like or message them back.',
+      title: 'Someone just checked out your profile 👀',
+      body: 'Tap to view their profile or say hi.',
       actorId: String(viewerId),
+      actorName: viewer?.name || '',
       data: {
         userId: String(viewerId),
+        actorPublicId,
         action: 'profile_view',
+        viewsToday: String(viewsToday),
       },
-      deepLink: `/(tabs)`,
-      groupKey: `profile_view:${viewerId}`,
+      deepLink,
+      // Coalesce repeat view tray alerts into one slot per day
+      groupKey: 'profile_view:daily',
       // One alert per viewer per day — re-views same day are silent
       dedupeKey: `profile_view:${viewerId}:${day}`,
       priority: 'normal',

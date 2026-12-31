@@ -39,7 +39,6 @@ const {
   isProfileComplete,
   markProfileCompletedIfDone,
 } = require("../utils/userHelpers");
-const { WELCOME_PROFILE_TOKENS, GALLERY_POST_TOKENS_PER_IMAGE } = require("../services/chatTokens");
 const {
   toPersistentMediaUrl,
   sanitizeProfileMediaUpdate,
@@ -518,130 +517,16 @@ router.put("/me", auth, async (req, res) => {
       }
     }
 
-    // One-time welcome tokens: only when profile becomes complete the first time
-    let welcomeTokensGranted = 0;
-    let galleryPostTokensGranted = 0;
-    if (
-      !wasComplete &&
-      isProfileComplete(user) &&
-      !before.welcomeTokensGrantedAt
-    ) {
-      const granted = await User.findOneAndUpdate(
-        {
-          _id: req.userId,
-          $or: [
-            { welcomeTokensGrantedAt: null },
-            { welcomeTokensGrantedAt: { $exists: false } },
-          ],
-        },
-        {
-          $inc: { tokenBalance: WELCOME_PROFILE_TOKENS },
-          $set: { welcomeTokensGrantedAt: new Date() },
-        },
-        { returnDocument: "after" },
-      ).select("tokenBalance welcomeTokensGrantedAt");
-
-      if (granted) {
-        welcomeTokensGranted = WELCOME_PROFILE_TOKENS;
-        user.tokenBalance = granted.tokenBalance;
-        user.welcomeTokensGrantedAt = granted.welcomeTokensGrantedAt;
-        try {
-          const { createNotification } = require("../services/notifications");
-          await createNotification(req.app.get("io"), {
-            userId: req.userId,
-            type: "token",
-            title: "Welcome bonus!",
-            body: `You received ${WELCOME_PROFILE_TOKENS} free tokens for completing your profile.`,
-            deepLink: "/(tabs)/token",
-            data: {
-              screen: "token",
-              code: "WELCOME_BONUS",
-              amount: WELCOME_PROFILE_TOKENS,
-            },
-          });
-        } catch (e) {
-          console.warn("welcome token notification failed", e?.message || e);
-        }
-      }
-    }
-
-    // Post gallery: +5 tokens per image, first add only (new users / empty gallery)
-    if (updates.photos !== undefined) {
-      const beforePhotos = Array.isArray(before.photos)
-        ? before.photos.filter((u) => String(u || "").trim())
-        : [];
-      const afterPhotos = Array.isArray(user.photos)
-        ? user.photos.filter((u) => String(u || "").trim())
-        : [];
-      const nextCount = Math.min(afterPhotos.length, MAX_PROFILE_PHOTOS);
-
-      let rewardCount = Number(before.galleryPostRewardCount) || 0;
-      let initialized = !!before.galleryPostRewardInitialized;
-
-      if (!initialized) {
-        // Existing users who already have posts: lock out (no free tokens)
-        if (beforePhotos.length > 0) {
-          rewardCount = MAX_PROFILE_PHOTOS;
-        } else {
-          rewardCount = 0;
-        }
-        initialized = true;
-        await User.findByIdAndUpdate(req.userId, {
-          $set: {
-            galleryPostRewardInitialized: true,
-            galleryPostRewardCount: rewardCount,
-          },
-        });
-      }
-
-      const slotsToReward = Math.max(0, nextCount - rewardCount);
-      if (slotsToReward > 0 && rewardCount < MAX_PROFILE_PHOTOS) {
-        const grantSlots = Math.min(
-          slotsToReward,
-          MAX_PROFILE_PHOTOS - rewardCount,
-        );
-        const grantTokens = grantSlots * GALLERY_POST_TOKENS_PER_IMAGE;
-        const granted = await User.findOneAndUpdate(
-          {
-            _id: req.userId,
-            galleryPostRewardCount: { $lt: MAX_PROFILE_PHOTOS },
-          },
-          {
-            $inc: {
-              tokenBalance: grantTokens,
-              galleryPostRewardCount: grantSlots,
-            },
-            $set: { galleryPostRewardInitialized: true },
-          },
-          { returnDocument: "after" },
-        ).select("tokenBalance galleryPostRewardCount");
-
-        if (granted) {
-          galleryPostTokensGranted = grantTokens;
-          user.tokenBalance = granted.tokenBalance;
-          try {
-            const { createNotification } = require("../services/notifications");
-            await createNotification(req.app.get("io"), {
-              userId: req.userId,
-              type: "token",
-              title: "Post photo bonus!",
-              body: `You received ${galleryPostTokensGranted} tokens for adding ${grantSlots} post photo${grantSlots > 1 ? "s" : ""}.`,
-              deepLink: "/(tabs)/token",
-              data: {
-                screen: "token",
-                code: "GALLERY_POST_BONUS",
-                amount: galleryPostTokensGranted,
-                images: grantSlots,
-              },
-            });
-          } catch (e) {
-            console.warn("gallery post token notification failed", e?.message || e);
-          }
-        }
-      }
-    }
+    // Free welcome & post-photo token bonuses are disabled (always 0).
+    const welcomeTokensGranted = 0;
+    const galleryPostTokensGranted = 0;
 
     // Instantly sync profile changes across Discover, Chat, etc.
+    if (updates.bio !== undefined || updates.photo !== undefined) {
+      const { evaluateUserSpamSignals } = require("../services/antiSpam");
+      void evaluateUserSpamSignals(req.userId).catch(() => {});
+    }
+
     const publicFieldsChanged = [
       "name",
       "bio",

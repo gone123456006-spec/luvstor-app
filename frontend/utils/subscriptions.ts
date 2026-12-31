@@ -40,6 +40,9 @@ export type SubscriptionStatus = {
   spinsUsedToday: number;
   canSpin: boolean;
   discoverBoost: boolean;
+  discoverExtraProfiles?: boolean;
+  unlimitedLikes?: boolean;
+  dailyLikeLimit?: number | null;
   topSpotDaily: boolean;
   explorePrefs?: boolean;
   /** Gold / Platinum / Black unlock Profile View identities */
@@ -56,6 +59,8 @@ export type PlanFeatureSet = {
   tokenBonus: string | null;
   dailySpin: string;
   discoverBoost: string | null;
+  discoverExtra?: string | null;
+  dailyLikes?: string | null;
   topSpotDaily: string | null;
   explorePrefs?: string | null;
   calls: string;

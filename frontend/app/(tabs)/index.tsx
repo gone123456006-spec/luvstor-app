@@ -9,6 +9,7 @@ import {
     Animated,
     FlatList,
     Keyboard,
+    Linking,
     Modal,
     PanResponder,
     Platform,
@@ -23,7 +24,7 @@ import {
     useWindowDimensions,
     View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppAlert } from "../../components/AppAlert";
 import { ListRowSkeleton } from "../../components/ScreenSkeleton";
 import MoodMascot from "../../components/MoodMascot";
@@ -31,6 +32,13 @@ import SearchModeOverlay, {
   type SearchBarRect,
 } from "../../components/SearchModeOverlay";
 import DiscoverPremiumModal from "../../components/DiscoverPremiumModal";
+import DiscoverInstaCard from "../../components/DiscoverInstaCard";
+import { adaptiveListProps } from "../../utils/deviceUi";
+import DiscoverInstaPromoCard, {
+    INSTA_FEED_PROMOS,
+    type InstaFeedPromo,
+} from "../../components/DiscoverInstaPromoCard";
+import { useAccessibility } from "../../contexts/AccessibilityContext";
 import { SmoothBottomSheet } from "../../components/SmoothPopup";
 import UserProfileModal from "../../components/UserProfileModal";
 import WhatsAppAvatar, {
@@ -54,6 +62,14 @@ import {
     sendLike,
     unlikeUser,
 } from "../../utils/friends";
+import {
+    isDailyLikeLimitReachedLocally,
+    refreshLikeQuota,
+} from "../../utils/likeQuotaCache";
+import {
+    createTabBarScrollTracker,
+    setTabBarCollapsed,
+} from "../../utils/tabBarScroll";
 import {
     fetchSavedDiscoveryPrefs,
     fetchUserProfile,
@@ -396,11 +412,23 @@ const ItemSeparator = () => <View style={styles.separator} />;
 
 export default function DiscoverScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { showAlert } = useAppAlert();
   const { sessionVersion, user } = useAuth();
   const stableBottom = useStableBottomInset();
   const { width: winW, height: winH } = useWindowDimensions();
   const isWideDiscover = winW >= 768;
+  const INSTA_FEED_LOCKED = true;
+  const { prefs: a11yPrefs, isDark: appIsDark } = useAccessibility();
+  const instaFeedMode = !INSTA_FEED_LOCKED && !!a11yPrefs.instaFeedMode;
+  const [dismissedPromoIds, setDismissedPromoIds] = React.useState<string[]>([]);
+  const isInstaWide = winW >= 640;
+  const isInstaLandscape = winW > winH;
+  const tabScrollTrackerRef = React.useRef(createTabBarScrollTracker());
+  const instaCardWidth = isInstaWide ? Math.min(520, winW - 32) : winW;
+  const instaPhotoHeight = isInstaLandscape
+    ? Math.round(Math.min(instaCardWidth * 0.85, Math.max(280, winH * 0.58)))
+    : Math.round(Math.min(instaCardWidth * 1.24, Math.max(360, winH * 0.62)));
   const footerFadeHeight =
     Math.max(stableBottom, 12) + (winH < 480 ? 68 : winW >= 600 ? 104 : 92);
   const {
@@ -660,9 +688,18 @@ export default function DiscoverScreen() {
         () => refreshNearbyAuto(prefsRef.current),
         NEARBY_AUTO_REFRESH_MS,
       );
-      return () => clearInterval(iv);
+      return () => {
+        clearInterval(iv);
+        tabScrollTrackerRef.current.reset();
+        setTabBarCollapsed(false);
+      };
     }, [prefsHydrated]),
   );
+
+  React.useEffect(() => {
+    tabScrollTrackerRef.current.reset();
+    setTabBarCollapsed(false);
+  }, [feedTab, instaFeedMode]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -673,6 +710,7 @@ export default function DiscoverScreen() {
         try {
           const token = await getAuthToken();
           if (!token || cancelled) return;
+          void refreshLikeQuota(token);
           const saved = await fetchSavedDiscoveryPrefs(token);
           if (cancelled || !saved) return;
           const gender = GENDER_OPTIONS.find(
@@ -1249,8 +1287,28 @@ export default function DiscoverScreen() {
       return;
     }
 
-    // Instant like UI
     const theyLiked = !!current?.theyLiked;
+    // Instant 0ms gate when the free daily like limit is already exhausted
+    // (mutual like-backs stay free and never consume a slot)
+    if (!theyLiked && isDailyLikeLimitReachedLocally()) {
+      showAlert({
+        title: "Daily Like Limit Reached",
+        message:
+          "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+        icon: "heart",
+        buttons: [
+          { text: "Not now", style: "cancel" },
+          {
+            text: "Upgrade to Gold",
+            onPress: () =>
+              router.push("/subscription?reason=likes_limit&focus=gold" as any),
+          },
+        ],
+      });
+      return;
+    }
+
+    // Instant like UI
     applyLocal({
       status: theyLiked ? "friends" : "pending_like",
       areFriends: theyLiked,
@@ -1291,11 +1349,53 @@ export default function DiscoverScreen() {
         iLiked: false,
         theyLiked: !!current?.theyLiked,
       });
-      showAlert({
-        title: "Could not send like",
-        message: e?.message || "Please try again.",
-        icon: "alert-circle",
-      });
+      if (e?.code === "DAILY_LIKE_LIMIT") {
+        showAlert({
+          title: "Daily Like Limit Reached",
+          message:
+            e?.message ||
+            "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+          icon: "heart",
+          buttons: [
+            { text: "Not now", style: "cancel" },
+            {
+              text: "Upgrade to Gold",
+              onPress: () =>
+                router.push("/subscription?reason=likes_limit&focus=gold" as any),
+            },
+          ],
+        });
+      } else if (e?.code === "DISCOVER_PREMIUM_REQUIRED") {
+        const target =
+          nearbyUsers.find((u) => u.id === id) ||
+          forYouUsers.find((u) => u.id === id) ||
+          (selectedUser?.id === id ? selectedUser : null);
+        if (target) {
+          setPremiumGateUser({ ...target, discoverPremiumLocked: true });
+        } else {
+          showAlert({
+            title: "Discover Plus Required",
+            message:
+              e?.message ||
+              "Subscribe to Discover Plus (₹49/week) or Gold to like this profile.",
+            icon: "diamond",
+            buttons: [
+              { text: "Not now", style: "cancel" },
+              {
+                text: "View Plans",
+                onPress: () =>
+                  router.push("/subscription?reason=discover_extra&focus=gold" as any),
+              },
+            ],
+          });
+        }
+      } else {
+        showAlert({
+          title: "Could not send like",
+          message: e?.message || "Please try again.",
+          icon: "alert-circle",
+        });
+      }
     } finally {
       setLikingId(null);
     }
@@ -1303,6 +1403,8 @@ export default function DiscoverScreen() {
 
   // ── Pull to refresh — WhatsApp same technique ───────────────────
   const onRefresh = React.useCallback(async () => {
+    tabScrollTrackerRef.current.reset();
+    setTabBarCollapsed(false);
     if (feedTab === "for_you") {
       setRefreshing(true);
       try {
@@ -1650,12 +1752,185 @@ export default function DiscoverScreen() {
     ],
   );
 
-  const keyExtractUser = React.useCallback((item: NearbyUser) => item.id, []);
+  const relationshipByIdRef = React.useRef(relationshipById);
+  relationshipByIdRef.current = relationshipById;
+
+  const handleInstaOpenProfile = React.useCallback(
+    (item: NearbyUser) => {
+      openProfile(item);
+    },
+    [openProfile],
+  );
+
+  const handleInstaOpenChat = React.useCallback(
+    (item: NearbyUser) => {
+      dismissSearchKeyboard();
+      const locked = isUserPremiumLocked(item);
+      if (locked) {
+        setPremiumGateUser({ ...item, discoverPremiumLocked: true });
+        return;
+      }
+      const rel = relationshipByIdRef.current[item.id];
+      const matched =
+        !!rel?.areFriends ||
+        !!item.areFriends ||
+        rel?.status === "friends" ||
+        rel?.status === "mutual_match" ||
+        item.friendshipStatus === "friends" ||
+        item.friendshipStatus === "mutual_match";
+      router.push({
+        pathname: "/messages/[id]",
+        params: {
+          id: item.id,
+          name: item.name,
+          photo: item.photo,
+          gender: item.gender,
+          isOnline: item.isOnline ? "true" : "false",
+          areFriends: matched ? "true" : "false",
+          iLiked: rel?.iLiked || item.iLiked || matched ? "true" : "false",
+          theyLiked:
+            rel?.theyLiked || item.theyLiked || matched ? "true" : "false",
+          friendshipStatus:
+            rel?.status || item.friendshipStatus || (matched ? "friends" : ""),
+        },
+      });
+    },
+    [dismissSearchKeyboard, isUserPremiumLocked, router],
+  );
+
+  const handleInstaToggleLike = React.useCallback(
+    (item: NearbyUser) => {
+      dismissSearchKeyboard();
+      const locked = isUserPremiumLocked(item);
+      if (locked) {
+        setPremiumGateUser({ ...item, discoverPremiumLocked: true });
+        return;
+      }
+      toggleLike(item.id);
+    },
+    [dismissSearchKeyboard, isUserPremiumLocked, toggleLike],
+  );
+
+  const handleFeedScroll = React.useCallback(
+    (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+      tabScrollTrackerRef.current.onScrollY(e.nativeEvent.contentOffset.y);
+    },
+    [],
+  );
+
+  const handleDismissPromo = React.useCallback((promoId: string) => {
+    setDismissedPromoIds((prev) =>
+      prev.includes(promoId) ? prev : [...prev, promoId],
+    );
+  }, []);
+
+  const handlePromoAction = React.useCallback(
+    (promo: InstaFeedPromo) => {
+      dismissSearchKeyboard();
+      if (promo.externalUrl) {
+        void Linking.openURL(promo.externalUrl).catch(() => {});
+        return;
+      }
+      if (promo.route) {
+        router.push(promo.route as any);
+      }
+    },
+    [dismissSearchKeyboard, router],
+  );
+
+  const instaPromoHeight = Math.round(instaPhotoHeight * 0.86);
+
+  const renderFeedEntry = React.useCallback(
+    ({
+      item: entry,
+      index,
+    }: {
+      item:
+        | { kind: "user"; key: string; user: NearbyUser }
+        | { kind: "promo"; key: string; promo: InstaFeedPromo };
+      index: number;
+    }) => {
+      if (entry.kind === "promo") {
+        return (
+          <DiscoverInstaPromoCard
+            promo={entry.promo}
+            cardWidth={instaCardWidth}
+            photoHeight={instaPromoHeight}
+            isWide={isInstaWide}
+            isDark={appIsDark}
+            onAction={handlePromoAction}
+            onDismiss={handleDismissPromo}
+          />
+        );
+      }
+      const item = entry.user;
+      if (!instaFeedMode) {
+        return renderItem({ item, index });
+      }
+      const rel = relationshipById[item.id];
+      const liked = !!(rel?.iLiked || rel?.areFriends || item.iLiked || item.areFriends);
+      const areFriends = !!(rel?.areFriends || item.areFriends);
+      const theyLiked = !!(rel?.theyLiked || item.theyLiked);
+      return (
+        <DiscoverInstaCard
+          item={item}
+          cardWidth={instaCardWidth}
+          photoHeight={instaPhotoHeight}
+          isWide={isInstaWide}
+          liked={!!liked}
+          areFriends={areFriends}
+          theyLiked={theyLiked}
+          feedTab={feedTab}
+          liking={likingId === item.id}
+          onOpenProfile={handleInstaOpenProfile}
+          onOpenChat={handleInstaOpenChat}
+          onToggleLike={handleInstaToggleLike}
+        />
+      );
+    },
+    [
+      instaFeedMode,
+      instaCardWidth,
+      instaPhotoHeight,
+      instaPromoHeight,
+      isInstaWide,
+      appIsDark,
+      renderItem,
+      relationshipById,
+      feedTab,
+      likingId,
+      handleInstaOpenProfile,
+      handleInstaOpenChat,
+      handleInstaToggleLike,
+      handlePromoAction,
+      handleDismissPromo,
+    ],
+  );
+
+  const keyExtractEntry = React.useCallback(
+    (
+      entry:
+        | { kind: "user"; key: string; user: NearbyUser }
+        | { kind: "promo"; key: string; promo: InstaFeedPromo },
+    ) => entry.key,
+    [],
+  );
 
   /** Stable identity so the list doesn't repaint on every parent render */
   const listExtraData = React.useMemo(
-    () => `${feedTab}:${likingId ?? ""}:${staggerReveal}:${nearbyFeed.revision}`,
-    [feedTab, likingId, staggerReveal, nearbyFeed.revision],
+    () =>
+      `${feedTab}:${likingId ?? ""}:${staggerReveal}:${nearbyFeed.revision}:${instaFeedMode ? "ig" : "list"}:${instaCardWidth}:${instaPhotoHeight}:${appIsDark ? "d" : "l"}:${dismissedPromoIds.length}`,
+    [
+      feedTab,
+      likingId,
+      staggerReveal,
+      nearbyFeed.revision,
+      instaFeedMode,
+      instaCardWidth,
+      instaPhotoHeight,
+      appIsDark,
+      dismissedPromoIds.length,
+    ],
   );
 
   const listLoading = feedTab === "nearby" ? nearbyFeed.loading : loading;
@@ -1742,6 +2017,38 @@ export default function DiscoverScreen() {
         : activeUsers,
     [activeUsers, feedTab, relationshipById],
   );
+
+  // Interleave Premium Feature & Sponsored Ad cards strictly in Insta Feed mode only (every 3 users)
+  const feedEntries = React.useMemo(() => {
+    const out: (
+      | { kind: "user"; key: string; user: NearbyUser }
+      | { kind: "promo"; key: string; promo: InstaFeedPromo }
+    )[] = [];
+    if (!instaFeedMode) {
+      for (const u of feedUsers) {
+        out.push({ kind: "user", key: u.id, user: u });
+      }
+      return out;
+    }
+    const activePromos = INSTA_FEED_PROMOS.filter(
+      (p) => !dismissedPromoIds.includes(p.id),
+    );
+    let promoCursor = 0;
+    for (let i = 0; i < feedUsers.length; i += 1) {
+      const u = feedUsers[i];
+      out.push({ kind: "user", key: u.id, user: u });
+      if (activePromos.length > 0 && (i + 1) % 3 === 0) {
+        const promo = activePromos[promoCursor % activePromos.length];
+        out.push({
+          kind: "promo",
+          key: `promo-${promo.id}-${promoCursor}`,
+          promo,
+        });
+        promoCursor += 1;
+      }
+    }
+    return out;
+  }, [feedUsers, instaFeedMode, dismissedPromoIds]);
 
   // Combine searched user with filtered users (used inside SearchModeOverlay)
   const displayUsers = React.useMemo(() => {
@@ -1886,98 +2193,206 @@ export default function DiscoverScreen() {
     );
   };
 
-  return (
-    <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
-      <View style={{ flex: 1, backgroundColor: D.bg }}>
-        <StatusBar barStyle={statusBarStyle()} backgroundColor={D.bg} />
+  const showFixedChrome =
+    !instaFeedMode || ((listLoading || !prefsHydrated) && feedUsers.length === 0);
 
-        {/* ── Header ── */}
-        <View style={styles.header}>
-          <View style={styles.headerTitleContainer}>
-            <Image
-              source={require("../../assets/images/luvstoer logo.png")}
-              style={[styles.headerLogo, { tintColor: btnBg() }]}
-              contentFit="contain"
-            />
-          </View>
-          <View style={styles.headerActions}>
-            <TouchableOpacity
-              style={styles.notifBtn}
-              onPress={() => router.push("/notifications")}
-              activeOpacity={0.8}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons
-                name={
-                  notifUnreadCount > 0
-                    ? "notifications"
-                    : "notifications-outline"
-                }
-                size={22}
-                color={D.black}
-              />
-              {notifUnreadCount > 0 && (
-                <View style={styles.notifBadge}>
-                  <Text style={styles.notifBadgeText}>
-                    {notifUnreadCount > 99 ? "99+" : notifUnreadCount}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => router.push("/profile")}
-              style={styles.profileBtn}
-              activeOpacity={0.85}
-              accessibilityLabel="Open profile"
-            >
-              <WhatsAppAvatar
-                photo={profilePhoto || ""}
-                name="Me"
-                size={28}
-                style={styles.headerAvatar}
-              />
-            </TouchableOpacity>
-          </View>
+  const topChrome = (
+    <View style={instaFeedMode ? { paddingTop: insets.top } : undefined}>
+      {/* ── Header ── */}
+      <View style={styles.header}>
+        <View style={styles.headerTitleContainer}>
+          <Image
+            source={require("../../assets/images/luvstoer logo.png")}
+            style={[styles.headerLogo, { tintColor: btnBg() }]}
+            contentFit="contain"
+          />
         </View>
-
-        {/* ── Search (opens WhatsApp-style search page) ── */}
-        <View style={styles.searchOuter}>
-          <View
-            ref={searchBarRef}
-            collapsable={false}
-            style={styles.searchMeasureWrap}
-            onLayout={() => measureSearchBar()}
+        <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={styles.notifBtn}
+            onPress={() => router.push("/notifications")}
+            activeOpacity={0.8}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <TouchableOpacity
-              style={[
-                styles.searchContainer,
-                searchBarHidden && styles.searchContainerHidden,
-              ]}
-              activeOpacity={0.85}
-              onPress={() => {
-                setSearchQuery("");
-                setDebouncedSearch("");
-                setSearchedUser(null);
-                setSearchByIdError(null);
-                setSearchInstantClose(false);
-                if (searchBarRect) {
-                  setSearchMode(true);
-                  measureSearchBar();
-                } else {
-                  measureSearchBar(() => setSearchMode(true));
-                }
-              }}
-            >
-              <Ionicons
-                name="search"
-                size={18}
-                color={tc("#65676B", "fg")}
-                style={styles.searchIcon}
-              />
-              <Text style={styles.searchPlaceholder}>Search</Text>
-            </TouchableOpacity>
-          </View>
+            <Ionicons
+              name={
+                notifUnreadCount > 0
+                  ? "notifications"
+                  : "notifications-outline"
+              }
+              size={22}
+              color={D.black}
+            />
+            {notifUnreadCount > 0 && (
+              <View style={styles.notifBadge}>
+                <Text style={styles.notifBadgeText}>
+                  {notifUnreadCount > 99 ? "99+" : notifUnreadCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => router.push("/profile")}
+            style={styles.profileBtn}
+            activeOpacity={0.85}
+            accessibilityLabel="Open profile"
+          >
+            <WhatsAppAvatar
+              photo={profilePhoto || ""}
+              name="Me"
+              size={28}
+              style={styles.headerAvatar}
+            />
+          </TouchableOpacity>
         </View>
+      </View>
+
+      {/* ── Search (opens WhatsApp-style search page) ── */}
+      <View style={styles.searchOuter}>
+        <View
+          ref={searchBarRef}
+          collapsable={false}
+          style={styles.searchMeasureWrap}
+          onLayout={() => measureSearchBar()}
+        >
+          <TouchableOpacity
+            style={[
+              styles.searchContainer,
+              searchBarHidden && styles.searchContainerHidden,
+            ]}
+            activeOpacity={0.85}
+            onPress={() => {
+              setSearchQuery("");
+              setDebouncedSearch("");
+              setSearchedUser(null);
+              setSearchByIdError(null);
+              setSearchInstantClose(false);
+              if (searchBarRect) {
+                setSearchMode(true);
+                measureSearchBar();
+              } else {
+                measureSearchBar(() => setSearchMode(true));
+              }
+            }}
+          >
+            <Ionicons
+              name="search"
+              size={18}
+              color={tc("#65676B", "fg")}
+              style={styles.searchIcon}
+            />
+            <Text style={styles.searchPlaceholder}>Search</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Sticky section bar while list scrolls */}
+      <View
+        style={styles.stickySectionHeader}
+        onTouchStart={dismissSearchKeyboard}
+      >
+        <View style={styles.feedTabs}>
+          <TouchableOpacity
+            style={[
+              styles.feedTab,
+              feedTab === "nearby" && styles.feedTabActive,
+            ]}
+            onPress={() => {
+              dismissSearchKeyboard();
+              setFeedTab("nearby");
+            }}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.feedTabText,
+                feedTab === "nearby" && styles.feedTabTextActive,
+              ]}
+            >
+              Nearby
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.feedTab,
+              feedTab === "for_you" && styles.feedTabActive,
+            ]}
+            onPress={() => {
+              dismissSearchKeyboard();
+              setFeedTab("for_you");
+              if (!forYouUsers.length) void reloadForYou();
+            }}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.feedTabText,
+                feedTab === "for_you" && styles.feedTabTextActive,
+              ]}
+            >
+              For you
+            </Text>
+          </TouchableOpacity>
+        </View>
+        {feedTab === "nearby" && !searchedUser && (
+          <Pressable
+            style={({ pressed }) => [
+              styles.filterBtn,
+              pressed && Platform.OS === "ios" && styles.filterBtnPressed,
+            ]}
+            hitSlop={8}
+            android_ripple={{ color: tc("rgba(0,0,0,0.08)", "fg"), radius: 14 }}
+            onPress={() => {
+              dismissSearchKeyboard();
+              setPrefsVisible(true);
+            }}
+          >
+            <Ionicons name="options-outline" size={22} color={D.black} />
+          </Pressable>
+        )}
+      </View>
+
+      {showLocationPrompt && !searchedUser ? (
+        <View style={styles.locationPrompt}>
+          <Ionicons name="location-outline" size={18} color={D.purple} />
+          <Text style={styles.locationPromptText} numberOfLines={2}>
+            {locationAccess.status === "services-off"
+              ? "Turn on Location to see Nearby users"
+              : "Enable Location to see Nearby users"}
+          </Text>
+          <TouchableOpacity
+            style={styles.locationPromptBtn}
+            onPress={onEnableLocation}
+            disabled={enablingLocation}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+          >
+            {enablingLocation ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={styles.locationPromptBtnText}>
+                {locationAccess.status === "blocked" ? "Settings" : "Enable"}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <SafeAreaView
+      style={styles.container}
+      edges={instaFeedMode ? ["left", "right"] : ["top", "left", "right"]}
+    >
+      <View style={{ flex: 1, backgroundColor: D.bg }}>
+        <StatusBar
+          barStyle={statusBarStyle()}
+          translucent={instaFeedMode}
+          backgroundColor={instaFeedMode ? "transparent" : D.bg}
+        />
+
+        {showFixedChrome ? topChrome : null}
 
         <SearchModeOverlay
           visible={searchMode}
@@ -2068,98 +2483,6 @@ export default function DiscoverScreen() {
           />
         </SearchModeOverlay>
 
-        {/* Sticky section bar while list scrolls */}
-        <View
-          style={styles.stickySectionHeader}
-          onTouchStart={dismissSearchKeyboard}
-        >
-          <View style={styles.feedTabs}>
-            <TouchableOpacity
-              style={[
-                styles.feedTab,
-                feedTab === "nearby" && styles.feedTabActive,
-              ]}
-              onPress={() => {
-                dismissSearchKeyboard();
-                setFeedTab("nearby");
-              }}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[
-                  styles.feedTabText,
-                  feedTab === "nearby" && styles.feedTabTextActive,
-                ]}
-              >
-                Nearby
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[
-                styles.feedTab,
-                feedTab === "for_you" && styles.feedTabActive,
-              ]}
-              onPress={() => {
-                dismissSearchKeyboard();
-                setFeedTab("for_you");
-                if (!forYouUsers.length) void reloadForYou();
-              }}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[
-                  styles.feedTabText,
-                  feedTab === "for_you" && styles.feedTabTextActive,
-                ]}
-              >
-                For you
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {feedTab === "nearby" && !searchedUser && (
-            <Pressable
-              style={({ pressed }) => [
-                styles.filterBtn,
-                pressed && Platform.OS === "ios" && styles.filterBtnPressed,
-              ]}
-              hitSlop={8}
-              android_ripple={{ color: tc("rgba(0,0,0,0.08)", "fg"), radius: 14 }}
-              onPress={() => {
-                dismissSearchKeyboard();
-                setPrefsVisible(true);
-              }}
-            >
-              <Ionicons name="options-outline" size={22} color={D.black} />
-            </Pressable>
-          )}
-        </View>
-
-        {showLocationPrompt && !searchedUser ? (
-          <View style={styles.locationPrompt}>
-            <Ionicons name="location-outline" size={18} color={D.purple} />
-            <Text style={styles.locationPromptText} numberOfLines={2}>
-              {locationAccess.status === "services-off"
-                ? "Turn on Location to see Nearby users"
-                : "Enable Location to see Nearby users"}
-            </Text>
-            <TouchableOpacity
-              style={styles.locationPromptBtn}
-              onPress={onEnableLocation}
-              disabled={enablingLocation}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-            >
-              {enablingLocation ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-            <Text style={styles.locationPromptBtnText}>
-              {locationAccess.status === "blocked" ? "Settings" : "Enable"}
-            </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        ) : null}
-
         {/* ── List / horizontal loading rows ── */}
         {(listLoading || !prefsHydrated) && feedUsers.length === 0 ? (
           <TouchableWithoutFeedback onPress={dismissSearchKeyboard}>
@@ -2169,15 +2492,16 @@ export default function DiscoverScreen() {
           </TouchableWithoutFeedback>
         ) : (
           <FlatList
-            data={feedUsers}
+            key={instaFeedMode ? "insta-feed" : "list-feed"}
+            data={feedEntries}
             extraData={listExtraData}
-            renderItem={renderItem}
-            keyExtractor={keyExtractUser}
+            renderItem={renderFeedEntry}
+            keyExtractor={keyExtractEntry}
             contentContainerStyle={[
               styles.listContent,
               {
                 paddingBottom: footerFadeHeight + 20,
-                ...(isWideDiscover
+                ...(isWideDiscover && !instaFeedMode
                   ? { width: "100%", maxWidth: 760, alignSelf: "center" as const }
                   : null),
               },
@@ -2185,13 +2509,18 @@ export default function DiscoverScreen() {
             ]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            onScroll={handleFeedScroll}
+            scrollEventThrottle={16}
             onScrollBeginDrag={dismissSearchKeyboard}
-            onTouchStart={dismissSearchKeyboard}
-            removeClippedSubviews={true}
-            maxToRenderPerBatch={10}
-            updateCellsBatchingPeriod={50}
-            windowSize={10}
-            initialNumToRender={8}
+            {...(!instaFeedMode ? { onTouchStart: dismissSearchKeyboard } : null)}
+            {...adaptiveListProps("feed")}
+            {...(instaFeedMode
+              ? {
+                  maxToRenderPerBatch: 3,
+                  windowSize: 5,
+                  initialNumToRender: 3,
+                }
+              : null)}
             refreshControl={
               <RefreshControl
                 refreshing={listRefreshing}
@@ -2201,20 +2530,23 @@ export default function DiscoverScreen() {
               />
             }
             ListHeaderComponent={
-              listHint && feedUsers.length > 0 ? (
-                <Pressable
-                  onPress={() => {
-                    if (feedTab === "for_you") void reloadForYou(true);
-                    else void refreshNearbyFeed({ prefs, reason: "pull" });
-                  }}
-                  style={styles.refreshHint}
-                >
-                  <Ionicons name="refresh" size={14} color={D.purple} />
-                  <Text style={styles.refreshHintText}>{listHint}</Text>
-                </Pressable>
-              ) : null
+              <>
+                {instaFeedMode ? topChrome : null}
+                {listHint && feedUsers.length > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      if (feedTab === "for_you") void reloadForYou(true);
+                      else void refreshNearbyFeed({ prefs, reason: "pull" });
+                    }}
+                    style={styles.refreshHint}
+                  >
+                    <Ionicons name="refresh" size={14} color={D.purple} />
+                    <Text style={styles.refreshHintText}>{listHint}</Text>
+                  </Pressable>
+                ) : null}
+              </>
             }
-            ItemSeparatorComponent={ItemSeparator}
+            ItemSeparatorComponent={instaFeedMode ? undefined : ItemSeparator}
             ListEmptyComponent={ListEmpty}
             ListFooterComponent={
               feedUsers.length ? (

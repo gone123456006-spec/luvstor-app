@@ -24,6 +24,7 @@ const {
   DISCOVER_PREMIUM_EXTRA_COUNT,
   hasDiscoverPremium,
 } = require('./discoverPremium');
+const { isPayingViewer, SHADOW_THROTTLE_THRESHOLD } = require('./antiSpam');
 
 /**
  * Timezone used to decide when the rotation day flips. Server-side only, so a
@@ -74,7 +75,8 @@ const RECENT_HISTORY_CAP = 500;
 const DISCOVERY_SELECT =
   'publicId name age bio photo coverPhoto photos gender interests height relationshipGoal ' +
   'isOnline lastSeen location createdAt subscriptionPlan subscriptionExpiresAt ' +
-  'discoverTopSpotUntil discoverTopSpotDate discoveryExposureCount discoveryPrefs photoVerification';
+  'discoverTopSpotUntil discoverTopSpotDate discoveryExposureCount discoveryPrefs photoVerification ' +
+  'spamScore shadowThrottled';
 
 function toObjectId(id) {
   try {
@@ -324,6 +326,7 @@ function buildEligibilityFilter({
   genderFilter,
   activeWithinMinutes,
   requireVerified = true,
+  excludeShadowThrottled = false,
 }) {
   const filter = {
     _id: { $nin: excludeOids },
@@ -336,6 +339,20 @@ function buildEligibilityFilter({
     'location.coordinates': { $ne: [0, 0] },
   };
   if (requireVerified) filter.isVerified = true;
+
+  if (excludeShadowThrottled) {
+    filter.shadowThrottled = { $ne: true };
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { spamScore: { $exists: false } },
+          { spamScore: null },
+          { spamScore: { $lt: SHADOW_THROTTLE_THRESHOLD } },
+        ],
+      },
+    ];
+  }
 
   if (genderFilter && genderFilter !== 'all') {
     const raw = String(genderFilter).trim();
@@ -686,6 +703,7 @@ async function fetchGeoEligible({
   genderFilter,
   activeWithinMinutes,
   requireVerified = true,
+  excludeShadowThrottled = false,
   limit,
 }) {
   const filter = buildEligibilityFilter({
@@ -693,6 +711,7 @@ async function fetchGeoEligible({
     genderFilter,
     activeWithinMinutes,
     requireVerified,
+    excludeShadowThrottled,
   });
   const near = { $geometry: { type: 'Point', coordinates: [lng, lat] } };
   if (maxDistance != null) near.$maxDistance = maxDistance;
@@ -707,6 +726,7 @@ async function fetchEligibleAnywhere({
   genderFilter,
   activeWithinMinutes,
   requireVerified = true,
+  excludeShadowThrottled = false,
   limit,
 }) {
   if (limit <= 0) return [];
@@ -715,6 +735,7 @@ async function fetchEligibleAnywhere({
     genderFilter,
     activeWithinMinutes,
     requireVerified,
+    excludeShadowThrottled,
   });
   return User.find(filter)
     .select(DISCOVERY_SELECT)
@@ -748,6 +769,7 @@ async function fillRemainingRandom({
   skip,
   genderFilter,
   activeWithinMinutes,
+  excludeShadowThrottled = false,
   need,
 }) {
   if (need <= 0) return [];
@@ -779,6 +801,7 @@ async function fillRemainingRandom({
           genderFilter: pass.genderFilter,
           activeWithinMinutes: pass.activeWithinMinutes,
           requireVerified: pass.requireVerified,
+          excludeShadowThrottled,
           limit: remaining + 10,
         })
       : await fetchEligibleAnywhere({
@@ -786,6 +809,7 @@ async function fillRemainingRandom({
           genderFilter: pass.genderFilter,
           activeWithinMinutes: pass.activeWithinMinutes,
           requireVerified: pass.requireVerified,
+          excludeShadowThrottled,
           limit: remaining + 10,
         });
     take(docs);
@@ -1204,6 +1228,22 @@ async function buildNearbyFeed({
     ? 0
     : Math.min(WIDER_SECTION_SIZE, Math.max(0, NEARBY_MAX_RESPONSE - already));
 
+  const payingViewer = isPayingViewer(viewer, now);
+  const sinkThrottled = (items) => {
+    if (payingViewer || !Array.isArray(items) || items.length < 2) return items;
+    const clean = [];
+    const throttled = [];
+    for (const item of items) {
+      const doc = item?.doc || item;
+      const isBad =
+        doc?.shadowThrottled === true ||
+        (Number(doc?.spamScore) || 0) >= SHADOW_THROTTLE_THRESHOLD;
+      if (isBad) throttled.push(item);
+      else clean.push(item);
+    }
+    return clean.concat(throttled);
+  };
+
   let cycle = readNearbyCycle(viewer);
   let reshuffle = false;
   let pool100 = [];
@@ -1217,6 +1257,7 @@ async function buildNearbyFeed({
         excludeOids: toObjectIds([...excludeSet, ...skipIds]),
         genderFilter,
         activeWithinMinutes,
+        excludeShadowThrottled: payingViewer,
         limit: NEARBY_POOL_SIZE,
       });
 
@@ -1237,6 +1278,7 @@ async function buildNearbyFeed({
       const extra = splitPool(await fetch100(pool100.map(candidateId)));
       pool100 = [...pool100, ...extra];
     }
+    pool100 = sinkThrottled(pool100);
   }
 
   let widerPool = [];
@@ -1255,13 +1297,16 @@ async function buildNearbyFeed({
         excludeOids: toObjectIds([...skip]),
         genderFilter,
         activeWithinMinutes,
+        excludeShadowThrottled: payingViewer,
         limit: WIDER_POOL_SIZE,
       });
-      widerPool = takeWiderSection(widerDocs, skip, {
-        lat,
-        lng,
-        size: WIDER_POOL_SIZE,
-      });
+      widerPool = sinkThrottled(
+        takeWiderSection(widerDocs, skip, {
+          lat,
+          lng,
+          size: WIDER_POOL_SIZE,
+        }),
+      );
     }
   }
 
@@ -1299,6 +1344,7 @@ async function buildNearbyFeed({
       skip,
       genderFilter,
       activeWithinMinutes,
+      excludeShadowThrottled: payingViewer,
       need: fillSlots - widerItems.length,
     });
     widerItems = [...widerItems, ...extra];
@@ -1340,6 +1386,7 @@ async function buildNearbyFeed({
         skip: skipExtra,
         genderFilter,
         activeWithinMinutes,
+        excludeShadowThrottled: payingViewer,
         need: DISCOVER_PREMIUM_EXTRA_COUNT - extraItems.length,
       });
       for (const item of topped) {

@@ -38,8 +38,11 @@ import ExploreCallOverlay from '../components/call/ExploreCallOverlay';
 import {
   fadeScreenOptions,
   instantScreenOptions,
+  SCREEN_BG,
   stackScreenOptions,
 } from '../utils/navigation';
+import { DEVICE_UI } from '../utils/deviceUi';
+import { requestStartupPermissions } from '../utils/startupPermissions';
 import { btnBg, btnFg, D, themedStyles } from '../utils/theme';
 
 const navDarkTheme = {
@@ -82,6 +85,11 @@ function RootLayoutContent() {
     syncNavigationBar(isDark);
   }, [isDark]);
 
+  // Ask Notification & Location permissions once on app open using default OS dialogs
+  React.useEffect(() => {
+    void requestStartupPermissions();
+  }, []);
+
   // App-wide style change remounts the navigator — bring the user back without
   // any visible slide: screens are covered and transitions are off until done
   // Push once the new navigator has painted; reveal as soon as the target screen
@@ -108,9 +116,13 @@ function RootLayoutContent() {
 
   const m = (opts: ScreenOptions): ScreenOptions =>
     reduceMotion || restoring ? { ...opts, animation: 'none' } : opts;
+  const themedStackOptions: ScreenOptions = {
+    ...stackScreenOptions,
+    contentStyle: { backgroundColor: isDark ? D.page : SCREEN_BG },
+  };
   return (
     <ThemeProvider value={isDark ? navDarkTheme : DefaultTheme}>
-      <Stack key={uiKey} screenOptions={m(stackScreenOptions)}>
+      <Stack key={uiKey} screenOptions={m(themedStackOptions)}>
         <Stack.Screen name="index" options={m(instantScreenOptions)} />
         <Stack.Screen
           name="(tabs)"
@@ -141,8 +153,8 @@ function RootLayoutContent() {
         <Stack.Screen
           name="messages/[id]"
           options={m({
-            ...stackScreenOptions,
-            animationDuration: 280,
+            ...themedStackOptions,
+            animationDuration: DEVICE_UI.navAnimationDuration,
           })}
         />
         <Stack.Screen name="settings" options={m(stackScreenOptions)} />

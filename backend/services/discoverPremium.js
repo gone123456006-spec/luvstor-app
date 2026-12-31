@@ -8,6 +8,7 @@
 const User = require('../models/User');
 const Friendship = require('../models/Friendship');
 const Message = require('../models/Message');
+const { includesDiscoverPremium } = require('./subscriptions');
 
 const DISCOVER_PREMIUM_EXTRA_COUNT = 50;
 const DISCOVER_PREMIUM_PRICE_INR = 49;
@@ -19,7 +20,9 @@ function roomId(a, b) {
 }
 
 function hasDiscoverPremium(user, now = new Date()) {
-  if (!user?.discoverPremiumExpiresAt) return false;
+  if (!user) return false;
+  if (includesDiscoverPremium(user, now)) return true;
+  if (!user.discoverPremiumExpiresAt) return false;
   const exp = new Date(user.discoverPremiumExpiresAt);
   return Number.isFinite(exp.getTime()) && exp.getTime() > now.getTime();
 }
@@ -39,7 +42,9 @@ function isTargetLockedInList(viewer, targetUserId, now = new Date()) {
  */
 async function checkDiscoverPremiumAccess(viewerId, targetUserId, now = new Date()) {
   const viewer = await User.findById(viewerId)
-    .select('discoverPremiumExpiresAt discoverPremiumLockedIds')
+    .select(
+      'subscriptionPlan subscriptionExpiresAt discoverPremiumExpiresAt discoverPremiumLockedIds',
+    )
     .lean();
 
   if (!viewer || !isTargetLockedInList(viewer, targetUserId, now)) {

@@ -23,6 +23,15 @@ async function revokeUserSessions(userId, io) {
   } catch (err) {
     console.warn('ban: push token cleanup failed:', err?.message || err);
   }
+  try {
+    const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+    await DeviceKeyBundle.updateMany(
+      { userId: uid },
+      { $set: { active: false, oneTimePreKeys: [], lastSeenAt: new Date() } },
+    );
+  } catch (err) {
+    console.warn('ban: device key revocation failed:', err?.message || err);
+  }
   if (io) {
     try {
       io.to(`user:${uid}`).emit('account:banned', { message: BANNED_MESSAGE });

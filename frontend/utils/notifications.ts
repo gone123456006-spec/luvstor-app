@@ -102,6 +102,22 @@ export async function deleteNotification(token: string, id: string) {
   return apiRequest(`/api/notifications/${id}`, token, { method: 'DELETE' });
 }
 
+export async function deleteNotifications(token: string, ids: string[]) {
+  if (!ids.length) return { ok: true, deleted: 0 };
+  try {
+    return await apiRequest('/api/notifications/delete-many', token, {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  } catch (err: any) {
+    if (Number(err?.status) === 404) {
+      await Promise.all(ids.map((id) => deleteNotification(token, id)));
+      return { ok: true, deleted: ids.length };
+    }
+    throw err;
+  }
+}
+
 export async function clearAllNotifications(token: string) {
   return apiRequest('/api/notifications', token, { method: 'DELETE' });
 }

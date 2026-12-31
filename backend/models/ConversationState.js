@@ -67,6 +67,16 @@ const conversationStateSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
+  /** WhatsApp-style: pin conversation to top of chat list (max 5 per user) */
+  pinned: {
+    type: Boolean,
+    default: false,
+    index: true,
+  },
+  pinnedAt: {
+    type: Date,
+    default: null,
+  },
   /** User deleted this chat — hidden until a new message arrives */
   clearedAt: {
     type: Date,
@@ -89,6 +99,17 @@ const conversationStateSchema = new mongoose.Schema({
   sessionClaimId: {
     type: mongoose.Schema.Types.ObjectId,
     default: null,
+  },
+  /** WhatsApp-style pinned messages (max 3 per conversation) */
+  pinnedMessageIds: {
+    type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Message' }],
+    default: [],
+  },
+  /** Disappearing message timer in seconds (0 = off, 86400 = 24h, 604800 = 7d, 7776000 = 90d) */
+  disappearingTtlSec: {
+    type: Number,
+    default: 0,
+    min: 0,
   },
 }, { timestamps: true });
 

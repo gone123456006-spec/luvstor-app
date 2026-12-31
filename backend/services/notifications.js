@@ -19,6 +19,11 @@ const deviceTokens = require('./deviceTokens');
 const pushQueue = require('./pushQueue');
 const { absoluteMediaUrl } = require('../utils/absoluteUrl');
 const cache = require('../utils/cache');
+const {
+  buildMatchCopy,
+  buildLikeCopy,
+  buildProfileViewCopy,
+} = require('./tinderNotificationCopy');
 
 /**
  * Per-type push defaults.
@@ -100,8 +105,11 @@ function resolveDeepLink(type, data = {}, actorId = null) {
       return userId ? `/messages/${userId}` : '/(tabs)/chat';
     case 'friend_request':
     case 'like':
+      return '/(tabs)/chat?filter=Request';
     case 'profile_view':
-      return userId ? `/(tabs)` : '/notifications';
+      if (data.locked) return '/notifications?filter=Profile%20View';
+      if (data.actorPublicId) return `/u/${String(data.actorPublicId).toUpperCase()}`;
+      return userId ? `/profile/${userId}` : '/notifications?filter=Profile%20View';
     case 'token':
     case 'token_purchase':
     case 'token_low':
@@ -120,31 +128,31 @@ function resolveDeepLink(type, data = {}, actorId = null) {
 }
 
 /** Titles/bodies that read naturally once we know who triggered them. */
-function applyActorCopy(type, title, body, actorName) {
+function applyActorCopy(type, title, body, actorName, data = {}) {
   if (!actorName) return { title, body };
   switch (type) {
     case 'friend_request':
-      return {
-        title: `${actorName} liked you`,
-        body: body || 'Open Requests to respond.',
-      };
+    case 'like':
+      if (Number(data?.todayCount) > 1) return { title, body };
+      return buildLikeCopy({ actorName, todayCount: 1 });
     case 'friends':
       return {
         title: `You're friends with ${actorName}!`,
         body: body || 'Say hi and start chatting.',
       };
-    case 'match':
-      return {
-        title: `It's a match with ${actorName}!`,
-        body: body || 'Start the conversation now.',
-      };
-    case 'like':
-      return { title: `${actorName} liked your profile`, body };
+    case 'match': {
+      const first = String(actorName).trim().split(/\s+/)[0];
+      if (title && (/match/i.test(title) || (first && title.includes(first)))) {
+        return { title, body };
+      }
+      return buildMatchCopy(actorName);
+    }
     case 'profile_view':
-      return {
-        title: `${actorName} viewed your profile.`,
-        body: body || 'Like or message them back.',
-      };
+      return buildProfileViewCopy({
+        actorName,
+        viewsToday: Number(data?.viewsToday) || 1,
+        locked: false,
+      });
     case 'chat':
       return { title: actorName, body };
     case 'call':
@@ -186,10 +194,12 @@ function serialize(doc, actor = {}) {
  */
 function redactProfileViewPayload(payload) {
   if (!payload || payload.type !== 'profile_view') return payload;
+  const viewsToday = Number(payload?.data?.viewsToday) || 1;
+  const copy = buildProfileViewCopy({ viewsToday, locked: true });
   return {
     ...payload,
-    title: 'Someone viewed your profile.',
-    body: 'Subscribe to Gold, Platinum, or Black to see who.',
+    title: copy.title,
+    body: copy.body,
     // Keep photo for blurred DP preview — strip identity fields
     actorId: null,
     actorName: '',
@@ -198,8 +208,10 @@ function redactProfileViewPayload(payload) {
     data: {
       locked: true,
       action: 'profile_view',
+      filter: 'Profile View',
+      viewsToday: String(viewsToday),
     },
-    deepLink: '/subscription',
+    deepLink: '/notifications?filter=Profile%20View',
     locked: true,
   };
 }
@@ -609,14 +621,18 @@ async function createNotification(io, opts = {}) {
       }
     }
 
-    const copy = applyActorCopy(type, opts.title, opts.body || '', actorName);
+    const copy = applyActorCopy(type, opts.title, opts.body || '', actorName, data);
     const title = copy.title;
     const body = copy.body;
 
     const deepLink = opts.deepLink || resolveDeepLink(type, data, actorId);
     const groupKey =
       opts.groupKey ||
-      (SOCIAL_TYPES.has(type) && actorId ? `${type}:${actorId}` : type);
+      ((type === 'friend_request' || type === 'like') && data?.pushGroupKey
+        ? String(data.pushGroupKey)
+        : SOCIAL_TYPES.has(type) && actorId
+          ? `${type}:${actorId}`
+          : type);
     const priority = opts.priority || defaultsFor(type).priority;
 
     // Personal messages: FCM/tray only — never Notification Center / badge

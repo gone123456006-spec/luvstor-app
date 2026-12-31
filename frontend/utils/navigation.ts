@@ -4,6 +4,7 @@
  */
 import { Platform } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
+import { DEVICE_UI } from './deviceUi';
 
 export const SCREEN_BG = '#F2F2F7';
 
@@ -56,9 +57,13 @@ export function getSheetBottomPadding(safeBottom: number): number {
 /** Primary push navigation (chat, settings, profile sub-screens) */
 export const stackScreenOptions = {
   headerShown: false,
-  // Native push per platform (iOS slide + parallax, Android system transition)
-  animation: 'default' as const,
-  animationDuration: 260,
+  // Native push per platform & tier (iOS slide + parallax, Android OEM slide / fade_from_bottom on lite)
+  animation: (DEVICE_UI.isApple
+    ? 'default'
+    : DEVICE_UI.isLite
+      ? 'fade_from_bottom'
+      : 'slide_from_right') as 'default' | 'fade_from_bottom' | 'slide_from_right',
+  animationDuration: DEVICE_UI.navAnimationDuration,
   gestureEnabled: true,
   // iOS: edge swipe-back like system apps (full-screen swipe forces simple_push)
   fullScreenGestureEnabled: false,
@@ -97,11 +102,11 @@ export const wizardScreenOptions = {
   animationDuration: 240,
 };
 
-/** Bottom tabs — keep screens alive like WhatsApp, no freeze/reload on return */
+/** Bottom tabs — keep screens alive on high/balanced devices; lazy + freeze on lite Android */
 export const tabScreenOptions = {
   headerShown: false,
-  lazy: false,
-  freezeOnBlur: false,
+  lazy: DEVICE_UI.lazyTabs,
+  freezeOnBlur: DEVICE_UI.freezeInactiveTabs,
   tabBarHideOnKeyboard: false,
   sceneStyle: { backgroundColor: SCREEN_BG },
 };

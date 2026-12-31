@@ -625,6 +625,9 @@ test('Socket.IO delivers chat:message, chat:typing, and chat:image-preview stric
   const origHasBi = chatMediaAccess.hasBidirectionalChat;
   const origMarkPrivate = mediaStore.markMediaPrivate;
   const origConvUpdateOne = ConversationState.updateOne;
+  const origConvFindOne = ConversationState.findOne;
+  const origGroupFind = require('../models/GroupConversation').find;
+  const GroupConversation = require('../models/GroupConversation');
 
   const BC_MSG_ID = '999999999999999999999999';
   const socketStore = [];
@@ -702,6 +705,8 @@ test('Socket.IO delivers chat:message, chat:typing, and chat:image-preview stric
   chatMediaAccess.hasBidirectionalChat = async () => true;
   mediaStore.markMediaPrivate = async () => {};
   ConversationState.updateOne = async () => ({});
+  ConversationState.findOne = () => makeChain(null);
+  GroupConversation.find = () => makeChain([]);
 
   const server = http.createServer();
   const io = new Server(server, { cors: { origin: '*' } });
@@ -712,16 +717,13 @@ test('Socket.IO delivers chat:message, chat:typing, and chat:image-preview stric
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
 
-  const [sockA, sockB, sockC] = await Promise.all([
-    connectClient(port, tokenFor(USER_A)),
-    connectClient(port, tokenFor(USER_B)),
-    connectClient(port, tokenFor(USER_C)),
-  ]);
-
+  let sockA;
+  let sockB;
+  let sockC;
   t.after(async () => {
-    sockA.disconnect();
-    sockB.disconnect();
-    sockC.disconnect();
+    try { sockA?.disconnect(); } catch { /* ignore */ }
+    try { sockB?.disconnect(); } catch { /* ignore */ }
+    try { sockC?.disconnect(); } catch { /* ignore */ }
     await new Promise((r) => io.close(r));
     delete require.cache[socketModPath];
     User.findById = origUserFindById;
@@ -748,7 +750,15 @@ test('Socket.IO delivers chat:message, chat:typing, and chat:image-preview stric
     chatMediaAccess.hasBidirectionalChat = origHasBi;
     mediaStore.markMediaPrivate = origMarkPrivate;
     ConversationState.updateOne = origConvUpdateOne;
+    ConversationState.findOne = origConvFindOne;
+    GroupConversation.find = origGroupFind;
   });
+
+  [sockA, sockB, sockC] = await Promise.all([
+    connectClient(port, tokenFor(USER_A)),
+    connectClient(port, tokenFor(USER_B)),
+    connectClient(port, tokenFor(USER_C)),
+  ]);
 
   // A & B join A<->B room; C joins A<->C room
   sockA.emit('chat:join', { otherUserId: USER_B });
@@ -906,9 +916,20 @@ test('Socket.IO delivers chat:message, chat:typing, and chat:image-preview stric
   assert.equal(freshCb.ok, true);
   assert.equal(freshCb.message.text, 'instant-ack-check');
   assert.equal(freshCb.message.roomId, roomId(USER_A, USER_B));
-  assert.equal(freshCb.message.delivered, true);
+  assert.equal(freshCb.message.delivered, false, 'must stay undelivered until recipient device acknowledges receipt');
   assert.equal(freshCb.message.clientMsgId, 'ack-key-1');
   assert.equal(String(freshCb.message._id), String(freshOnB._id));
+
+  // 9b. Real recipient device ack flips delivered -> true and notifies sender (not C)
+  const aDelivered = waitForEvent(sockAReconnected, 'chat:delivered');
+  const cDeliveredSilent = expectNoEvent(sockC, 'chat:delivered', 200);
+  sockB.emit('chat:delivered-ack', {
+    otherUserId: USER_A,
+    messageIds: [String(freshOnB._id)],
+  });
+  const [delivPayload] = await Promise.all([aDelivered, cDeliveredSilent]);
+  assert.equal(delivPayload.roomId, roomId(USER_A, USER_B));
+  assert.ok(delivPayload.messageIds.includes(String(freshOnB._id)));
 
   // 10. chat:read immediately sends blue-tick read receipt to sender (and not to C)
   const aReadReceipt = waitForEvent(sockAReconnected, 'chat:read');

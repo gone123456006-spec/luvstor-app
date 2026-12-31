@@ -2,11 +2,106 @@ const express = require('express');
 const router = express.Router();
 const Friendship = require('../models/Friendship');
 const User = require('../models/User');
+const Notification = require('../models/Notification');
 const auth = require('../middleware/auth');
 const { emitFriendUpdate, emitFriendSync } = require('../utils/realtime');
 const { createNotification } = require('../services/notifications');
+const {
+  buildMatchCopy,
+  buildLikeCopy,
+  shouldPushIncomingLike,
+} = require('../services/tinderNotificationCopy');
 const { hasBidirectionalChat } = require('../utils/chatMediaAccess');
 const { checkDiscoverPremiumAccess } = require('../services/discoverPremium');
+const {
+  checkAndConsumeDailyLike,
+  getDailyLikeQuota,
+  evaluateUserSpamSignals,
+} = require('../services/antiSpam');
+
+/**
+ * Tinder-style incoming like notification with anti-flood coalescing.
+ * Every like is persisted in Notification Center; phone pushes are throttled
+ * on burst activity (1st, 2nd, 3rd, 5th, every 10th, or after >= 3h gap).
+ */
+async function notifyIncomingLike(io, reqUserId, targetUserId) {
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+
+  const [todayCountExisting, lastLikeNotif, sender] = await Promise.all([
+    Notification.countDocuments({
+      userId: targetUserId,
+      type: { $in: ['friend_request', 'like'] },
+      createdAt: { $gte: dayStart },
+    }).catch(() => 0),
+    Notification.findOne({
+      userId: targetUserId,
+      type: { $in: ['friend_request', 'like'] },
+    })
+      .sort({ createdAt: -1 })
+      .select('createdAt')
+      .lean()
+      .catch(() => null),
+    User.findById(reqUserId).select('name').lean().catch(() => null),
+  ]);
+
+  const todayCount = (todayCountExisting || 0) + 1;
+  const msSinceLast = lastLikeNotif?.createdAt
+    ? Date.now() - new Date(lastLikeNotif.createdAt).getTime()
+    : Infinity;
+  const shouldPush = shouldPushIncomingLike(todayCount, msSinceLast);
+  const copy = buildLikeCopy({ actorName: sender?.name, todayCount });
+
+  await createNotification(io, {
+    userId: targetUserId,
+    type: 'friend_request',
+    title: copy.title,
+    body: copy.body,
+    actorId: reqUserId,
+    deepLink: '/(tabs)/chat?filter=Request',
+    groupKey: todayCount > 1 ? 'likes:incoming' : undefined,
+    push: shouldPush,
+    data: {
+      screen: 'chat',
+      filter: 'Request',
+      userId: String(reqUserId),
+      todayCount: String(todayCount),
+    },
+  });
+}
+
+/** Notify both sides of a mutual match; skip redundant push to the tapper. */
+async function notifyMutualMatch(io, actorUserId, waitingUserId) {
+  const users = await User.find({ _id: { $in: [actorUserId, waitingUserId] } })
+    .select('_id name')
+    .lean()
+    .catch(() => []);
+  const byId = new Map(users.map((u) => [String(u._id), u.name]));
+  const seed = Date.now();
+  const forWaiting = buildMatchCopy(byId.get(String(actorUserId)), seed);
+  const forActor = buildMatchCopy(byId.get(String(waitingUserId)), seed + 1);
+
+  await createNotification(io, {
+    userId: waitingUserId,
+    type: 'match',
+    title: forWaiting.title,
+    body: forWaiting.body,
+    actorId: actorUserId,
+    deepLink: `/messages/${actorUserId}`,
+    push: true,
+    data: { screen: 'messages', userId: String(actorUserId) },
+  });
+  await createNotification(io, {
+    userId: actorUserId,
+    type: 'match',
+    title: forActor.title,
+    body: forActor.body,
+    actorId: waitingUserId,
+    deepLink: `/messages/${waitingUserId}`,
+    push: false,
+    data: { screen: 'messages', userId: String(waitingUserId) },
+  });
+}
 
 /**
  * List endpoints return plain arrays (app contract), so paging is a hard cap
@@ -96,25 +191,8 @@ router.post('/like', auth, async (req, res) => {
           const io = req.app.get('io');
           await emitFriendUpdate(io, User, targetUserId, req.userId, 'friends', 'friends');
           await emitFriendSync(io, User, req.userId, targetUserId, 'friends');
-          // Mutual like → it's a match for both sides
-          await createNotification(io, {
-            userId: targetUserId,
-            type: 'match',
-            title: "It's a match!",
-            body: 'You liked each other. Start chatting now!',
-            actorId: req.userId,
-            deepLink: `/messages/${req.userId}`,
-            data: { screen: 'messages', userId: String(req.userId) },
-          });
-          await createNotification(io, {
-            userId: req.userId,
-            type: 'match',
-            title: "It's a match!",
-            body: 'You liked each other. Start chatting now!',
-            actorId: targetUserId,
-            deepLink: `/messages/${targetUserId}`,
-            data: { screen: 'messages', userId: String(targetUserId) },
-          });
+          // Mutual like → it's a match for both sides (push only to the waiting user)
+          await notifyMutualMatch(io, req.userId, targetUserId);
           
           return res.json({ 
             message: 'You are now friends!', 
@@ -133,6 +211,11 @@ router.post('/like', auth, async (req, res) => {
 
       // They cut the request — allow a new like, keep declinedAt for low Nearby rank.
       if (friendship.status === 'declined') {
+        const quota = await checkAndConsumeDailyLike(req.userId);
+        if (!quota.allowed) {
+          return res.status(quota.code === 'USER_NOT_FOUND' ? 404 : 429).json(quota);
+        }
+
         friendship.status = 'pending_like';
         friendship.initiatedBy = req.userId;
         friendship.likedAt = new Date();
@@ -144,21 +227,22 @@ router.post('/like', auth, async (req, res) => {
         const io = req.app.get('io');
         await emitFriendUpdate(io, User, targetUserId, req.userId, 'like', 'pending_like');
         await emitFriendSync(io, User, req.userId, targetUserId, 'pending_like');
-        await createNotification(io, {
-          userId: targetUserId,
-          type: 'friend_request',
-          title: 'New friend request',
-          body: 'Someone liked you. Open Requests to respond.',
-          actorId: req.userId,
-          data: { screen: 'chat', filter: 'Request', userId: String(req.userId) },
-        });
+        await notifyIncomingLike(io, req.userId, targetUserId);
 
         return res.json({
           message: 'Like sent successfully',
           status: 'pending_like',
           friendship,
+          likesQuota: quota,
         });
       }
+    }
+
+    // Enforce free daily like limit (25/day; Gold/Platinum/Black unlimited).
+    // Mutual like-backs above never consume quota.
+    const quota = await checkAndConsumeDailyLike(req.userId);
+    if (!quota.allowed) {
+      return res.status(quota.code === 'USER_NOT_FOUND' ? 404 : 429).json(quota);
     }
 
     // Create new friendship with pending_like status
@@ -173,22 +257,33 @@ router.post('/like', auth, async (req, res) => {
     const io = req.app.get('io');
     await emitFriendUpdate(io, User, targetUserId, req.userId, 'like', 'pending_like');
     await emitFriendSync(io, User, req.userId, targetUserId, 'pending_like');
-    await createNotification(io, {
-      userId: targetUserId,
-      type: 'friend_request',
-      title: 'New friend request',
-      body: 'Someone liked you. Open Requests to respond.',
-      actorId: req.userId,
-      data: { screen: 'chat', filter: 'Request', userId: String(req.userId) },
-    });
+    await notifyIncomingLike(io, req.userId, targetUserId);
 
     res.json({ 
       message: 'Like sent successfully', 
       status: 'pending_like',
-      friendship 
+      friendship,
+      likesQuota: quota,
     });
   } catch (err) {
     console.error('friends/like error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// GET /api/friends/like-quota
+// Current daily outgoing like quota for the logged-in user
+// ─────────────────────────────────────────────
+router.get('/like-quota', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId)
+      .select('subscriptionPlan subscriptionExpiresAt dailyLikesCount dailyLikesDate')
+      .lean();
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json(getDailyLikeQuota(user));
+  } catch (err) {
+    console.error('friends/like-quota error:', err);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -303,24 +398,7 @@ router.post('/accept', auth, async (req, res) => {
       const io = req.app.get('io');
       await emitFriendUpdate(io, User, targetUserId, req.userId, 'friends', 'friends');
       await emitFriendSync(io, User, req.userId, targetUserId, 'friends');
-      await createNotification(io, {
-        userId: targetUserId,
-        type: 'match',
-        title: "It's a match!",
-        body: 'You liked each other. Start chatting now!',
-        actorId: req.userId,
-        deepLink: `/messages/${req.userId}`,
-        data: { screen: 'messages', userId: String(req.userId) },
-      });
-      await createNotification(io, {
-        userId: req.userId,
-        type: 'match',
-        title: "It's a match!",
-        body: 'You liked each other. Start chatting now!',
-        actorId: targetUserId,
-        deepLink: `/messages/${targetUserId}`,
-        data: { screen: 'messages', userId: String(targetUserId) },
-      });
+      await notifyMutualMatch(io, req.userId, targetUserId);
 
       return res.json({
         message: 'You are now friends!',
@@ -1014,6 +1092,7 @@ router.post('/report', auth, async (req, res) => {
       details: String(details || '').slice(0, 1000),
     });
     void sendReportWarningIfNeeded(req.app.get('io'), Report, targetUserId);
+    void evaluateUserSpamSignals(targetUserId).catch(() => {});
 
     let blocked = false;
     if (alsoBlock) {

@@ -27,6 +27,7 @@ import {
 } from "react-native-safe-area-context";
 import { nativeAlert } from "../../components/AppAlert";
 import BonusCoin from "../../components/BonusCoin";
+import PaymentTrustStrip from "../../components/PaymentTrustStrip";
 import { SmoothBottomSheet } from "../../components/SmoothPopup";
 import WhatsAppAvatar from "../../components/WhatsAppAvatar";
 import {
@@ -1304,10 +1305,7 @@ export default function TokenScreen() {
                   : `Buy ${selectedPack.count.toLocaleString()} tokens · ${selectedPackPriceLabel}`}
               </Text>
             </TouchableOpacity>
-            <View style={styles.secureRow}>
-              <Ionicons name="lock-closed" size={12} color={tc("#8696A0", "fg")} />
-              <Text style={styles.secureText}>Secure payment · Tokens are added instantly</Text>
-            </View>
+            <PaymentTrustStrip />
           </View>
         </ScrollView>
       </View>
@@ -1386,6 +1384,7 @@ export default function TokenScreen() {
                 {buying ? "Processing…" : `Pay ${selectedPackPriceLabel}`}
               </Text>
             </TouchableOpacity>
+            <PaymentTrustStrip style={{ marginTop: 10, marginBottom: 4 }} />
             <TouchableOpacity
               style={styles.sheetCancel}
               activeOpacity={0.6}

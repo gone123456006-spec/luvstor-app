@@ -173,7 +173,7 @@ async function collectRelationshipSignals(userIds, since) {
       {
         $or: [
           { status: 'pending_like', likedAt: { $gte: since } },
-          { status: 'mutual_match', matchedAt: { $gte: since } },
+          { status: { $in: ['mutual_match', 'friends'] }, matchedAt: { $gte: since } },
         ],
       },
     ],
@@ -187,7 +187,7 @@ async function collectRelationshipSignals(userIds, since) {
   for (const row of rows) {
     const a = String(row.userA);
     const b = String(row.userB);
-    if (row.status === 'mutual_match') {
+    if (row.status === 'mutual_match' || row.status === 'friends') {
       // A match is news for both sides.
       if (inPage.has(a)) bump(matches, a);
       if (inPage.has(b)) bump(matches, b);
@@ -314,6 +314,8 @@ async function sendDailySuggestions(io, { now = new Date(), force = false } = {}
         data: {
           code: 'DAILY_SUGGESTION',
           day: dayKey,
+          screen: signals.matches > 0 || signals.likes > 0 ? 'chat' : 'discover',
+          ...(signals.matches === 0 && signals.likes > 0 ? { filter: 'Request' } : {}),
           matches: String(signals.matches),
           likes: String(signals.likes),
           views: String(signals.views),

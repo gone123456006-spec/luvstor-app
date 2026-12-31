@@ -1,9 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { Stack, useFocusEffect, useRouter } from "expo-router";
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     ActivityIndicator,
+    BackHandler,
     Dimensions,
     FlatList,
     Modal,
@@ -32,6 +33,7 @@ import {
     AppNotification,
     clearAllNotifications,
     deleteNotification,
+    deleteNotifications,
     fetchNotifications,
     markNotificationsRead,
     markNotificationsUnread,
@@ -269,6 +271,7 @@ function displayBody(
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const { filter: filterParam } = useLocalSearchParams<{ filter?: string }>();
   const insets = useSafeAreaInsets();
   const bottomInset = useStableBottomInset();
   const { notifTick, refreshNotifUnread, notifUnreadCount, setNotifUnreadLocal } =
@@ -290,9 +293,32 @@ export default function NotificationsScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("All");
+
+  useEffect(() => {
+    const allowed: FilterKey[] = ["All", "Unread", "Profile View"];
+    if (filterParam && allowed.includes(filterParam as FilterKey)) {
+      setFilter(filterParam as FilterKey);
+    }
+  }, [filterParam]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 56, right: 12 });
   const [selected, setSelected] = useState<AppNotification | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+  }, [filter]);
+  useEffect(() => {
+    if (!selectionMode) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelectionMode(false);
+      setSelectedIds([]);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selectionMode]);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [likedActors, setLikedActors] = useState<Record<string, boolean>>({});
   const [profileViewsUnlocked, setProfileViewsUnlocked] = useState(
@@ -765,6 +791,74 @@ export default function NotificationsScreen() {
     }
   };
 
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+  }, []);
+
+  const toggleSelectId = useCallback((id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }, []);
+
+  const visibleItemIds = useMemo(
+    () => rows.filter((r) => r.kind === "item").map((r) => r.item._id),
+    [rows],
+  );
+
+  const allVisibleSelected =
+    visibleItemIds.length > 0 &&
+    visibleItemIds.every((id) => selectedIdSet.has(id));
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (!visibleItemIds.length) return;
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(visibleItemIds);
+    }
+  }, [visibleItemIds, allVisibleSelected]);
+
+  const startSelectMode = () => {
+    setMenuOpen(false);
+    setSelected(null);
+    setSelectionMode(true);
+    setSelectedIds([]);
+  };
+
+  const deleteSelected = () => {
+    if (!selectedIds.length) return;
+    const idsToDelete = [...selectedIds];
+    const count = idsToDelete.length;
+    showAlert({
+      title: `Delete ${count} notification${count > 1 ? "s" : ""}?`,
+      message: "Selected notifications will be removed permanently.",
+      icon: "trash-outline",
+      buttons: [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const doomed = new Set(idsToDelete);
+            setItems((prev) => prev.filter((x) => !doomed.has(x._id)));
+            setSelectionMode(false);
+            setSelectedIds([]);
+            try {
+              const token = await getAuthToken();
+              if (!token) return;
+              await deleteNotifications(token, idsToDelete);
+              void refreshNotifUnread(true);
+            } catch {
+              load(true);
+            }
+          },
+        },
+      ],
+    });
+  };
+
   const toggleRead = async (n: AppNotification) => {
     setSelected(null);
     const nextRead = !n.read;
@@ -803,15 +897,42 @@ export default function NotificationsScreen() {
       PERSON_TYPES.has(item.type) &&
       (!!item.actorId || isLockedProfileView);
     const unread = !item.read;
+    const isChecked = selectionMode && selectedIdSet.has(item._id);
 
     return (
       <TouchableOpacity
-        style={styles.chatItem}
+        style={[styles.chatItem, isChecked && styles.chatItemSelected]}
         activeOpacity={0.55}
-        onPress={() => openNotification(item)}
-        onLongPress={() => setSelected(item)}
-        delayLongPress={280}
+        onPress={() => {
+          if (selectionMode) toggleSelectId(item._id);
+          else openNotification(item);
+        }}
+        onLongPress={() => {
+          if (!selectionMode) {
+            setSelectionMode(true);
+            setSelectedIds([item._id]);
+          } else {
+            toggleSelectId(item._id);
+          }
+        }}
+        delayLongPress={260}
       >
+        {selectionMode ? (
+          <View style={styles.selectCheckWrap}>
+            <View
+              style={[
+                styles.selectCheckCircle,
+                isChecked
+                  ? { backgroundColor: btnBg(), borderColor: btnBg() }
+                  : { borderColor: C.muted },
+              ]}
+            >
+              {isChecked ? (
+                <Ionicons name="checkmark" size={14} color={btnFg()} />
+              ) : null}
+            </View>
+          </View>
+        ) : null}
         <View style={styles.avatarWrap}>
           <View style={styles.avatarClip}>
             {isLockedProfileView ? (
@@ -965,7 +1086,7 @@ export default function NotificationsScreen() {
   };
 
   const goSubscribe = useCallback(() => {
-    router.push("/subscription" as any);
+    router.push("/subscription?reason=profile_views&focus=gold" as any);
   }, [router]);
 
   const unlockBanner = (
@@ -1008,33 +1129,92 @@ export default function NotificationsScreen() {
       {/* WhatsApp-style header */}
       <View style={styles.header}>
         <View style={styles.headerTop}>
-          <TouchableOpacity
-            onPress={() => router.back()}
-            style={styles.backBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name={NAV_ICON.back} size={24} color={C.text} />
-          </TouchableOpacity>
+          {selectionMode ? (
+            <>
+              <TouchableOpacity
+                onPress={exitSelectionMode}
+                style={styles.backBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel selection"
+              >
+                <Ionicons name="close" size={24} color={C.text} />
+              </TouchableOpacity>
 
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            Notifications
-          </Text>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {selectedIds.length > 0
+                  ? `${selectedIds.length} selected`
+                  : "Select"}
+              </Text>
 
-          {/* WhatsApp-style ⋮ — measured so the popup stays under it on every device */}
-          <View ref={moreBtnRef} collapsable={false} style={styles.moreBtnWrap}>
-            <TouchableOpacity
-              onPress={openMenu}
-              style={styles.moreBtn}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              activeOpacity={0.55}
-              accessibilityRole="button"
-              accessibilityLabel="More options"
-            >
-              <Ionicons name={NAV_ICON.more} size={22} color={C.text} />
-            </TouchableOpacity>
-          </View>
+              <View style={styles.headerActionsRow}>
+                <TouchableOpacity
+                  onPress={toggleSelectAllVisible}
+                  style={styles.headerActionBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  disabled={!visibleItemIds.length}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    allVisibleSelected ? "Deselect all" : "Select all"
+                  }
+                >
+                  <Ionicons
+                    name={
+                      allVisibleSelected
+                        ? "checkmark-done"
+                        : "checkmark-done-outline"
+                    }
+                    size={22}
+                    color={visibleItemIds.length ? C.text : C.muted}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={deleteSelected}
+                  style={styles.headerActionBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  disabled={!selectedIds.length}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete selected notifications"
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={22}
+                    color={selectedIds.length ? "#DC2626" : C.muted}
+                  />
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : (
+            <>
+              <TouchableOpacity
+                onPress={() => router.back()}
+                style={styles.backBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+              >
+                <Ionicons name={NAV_ICON.back} size={24} color={C.text} />
+              </TouchableOpacity>
+
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Notifications
+              </Text>
+
+              {/* WhatsApp-style ⋮ — measured so the popup stays under it on every device */}
+              <View ref={moreBtnRef} collapsable={false} style={styles.moreBtnWrap}>
+                <TouchableOpacity
+                  onPress={openMenu}
+                  style={styles.moreBtn}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  activeOpacity={0.55}
+                  accessibilityRole="button"
+                  accessibilityLabel="More options"
+                >
+                  <Ionicons name={NAV_ICON.more} size={22} color={C.text} />
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
         </View>
       </View>
 
@@ -1107,6 +1287,7 @@ export default function NotificationsScreen() {
         <FlatList
           data={rows}
           keyExtractor={(row) => row.id}
+          extraData={`${selectionMode ? 1 : 0}:${selectedIds.length}:${selectedIds.join(",")}`}
           renderItem={renderRow}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={
@@ -1143,7 +1324,7 @@ export default function NotificationsScreen() {
           }
           onEndReached={loadMore}
           onEndReachedThreshold={0.4}
-          removeClippedSubviews
+          removeClippedSubviews={false}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={9}
@@ -1212,6 +1393,14 @@ export default function NotificationsScreen() {
             ]}
             onStartShouldSetResponder={() => true}
           >
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={startSelectMode}
+              activeOpacity={0.65}
+            >
+              <Text style={styles.menuText}>Select</Text>
+            </TouchableOpacity>
+            <View style={styles.menuDivider} />
             <TouchableOpacity
               style={styles.menuItem}
               onPress={markAll}
@@ -1367,6 +1556,35 @@ const styles = themedStyles(() =>
     height: 44,
     alignItems: "center",
     justifyContent: "center",
+  },
+  headerActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    marginRight: 4,
+  },
+  headerActionBtn: {
+    width: 42,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 21,
+  },
+  selectCheckWrap: {
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
+  },
+  selectCheckCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatItemSelected: {
+    backgroundColor: tc("#EFE8F8", "bg"),
   },
   searchContainer: {
     flexDirection: "row",

@@ -5,24 +5,26 @@ import { AreaChart, BarList } from '../components/charts';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader, PLAN_LABELS, Stat, Tabs, UserChip } from '../components/ui';
 import { ago, dateTime, inr, num, pct } from '../format';
 
-type Tab = 'revenue' | 'payments' | 'tokens' | 'referrals';
+type Tab = 'revenue' | 'spenders' | 'payments' | 'tokens' | 'referrals';
 
 export default function Money() {
   const [tab, setTab] = useState<Tab>('revenue');
   return (
     <>
-      <PageHeader title="Revenue" subtitle="Total revenue from subscriptions and token packs, payments, the token economy and referrals." />
+      <PageHeader title="Revenue" subtitle="Total revenue from subscriptions, Discover Plus, Chat Pass, token packs, top spenders, and referrals." />
       <Tabs
         value={tab}
         onChange={setTab}
         tabs={[
           { key: 'revenue', label: 'Total revenue' },
+          { key: 'spenders', label: 'Top spenders (₹)' },
           { key: 'payments', label: 'Payments' },
           { key: 'tokens', label: 'Token economy' },
           { key: 'referrals', label: 'Referrals' },
         ]}
       />
       {tab === 'revenue' ? <Revenue /> : null}
+      {tab === 'spenders' ? <TopSpenders /> : null}
       {tab === 'payments' ? <Payments /> : null}
       {tab === 'tokens' ? <Tokens /> : null}
       {tab === 'referrals' ? <Referrals /> : null}
@@ -33,8 +35,7 @@ export default function Money() {
 function NotConfigured() {
   return (
     <div className="info-box">
-      Razorpay keys are not configured for the admin service. Set <span className="mono">RAZORPAY_KEY_ID</span> and{' '}
-      <span className="mono">RAZORPAY_KEY_SECRET</span> (read-only use) to see revenue and payments.
+      Razorpay keys are not configured for the admin service. Revenue and payments automatically use your MongoDB payment ledger independently.
     </div>
   );
 }
@@ -69,23 +70,24 @@ function Revenue() {
           ))}
         </div>
         <span className="spacer" />
+        {data?.source ? <Badge value={`source: ${data.source}`} tone="info" /> : null}
         <button className="btn btn-sm" onClick={reload} disabled={loading}>Refresh</button>
       </div>
-      {loading && !data ? <Loading text="Fetching paid orders from Razorpay…" /> : null}
+      {loading && !data ? <Loading text="Loading revenue…" /> : null}
       {error && !data ? <ErrorBox error={error} onRetry={reload} /> : null}
       {data && !data.configured ? <NotConfigured /> : null}
       {data?.configured ? (
         <>
           {data.truncated ? (
-            <div className="warn-box" style={{ marginBottom: 14 }}>Only the most recent 5,000 orders were counted; the total for this period may be higher.</div>
+            <div className="warn-box" style={{ marginBottom: 14 }}>Results were capped at the most recent batch; totals may be higher.</div>
           ) : null}
           <div className="stats">
             <Stat label={`Total revenue · ${current.label.toLowerCase()}`} value={inr(data.total)} tone="good" hint={`${num(data.orders)} paid orders`} />
             <Stat label="Subscriptions" value={inr(data.subscriptions.amount)} hint={`${num(data.subscriptions.count)} purchases`} />
             <Stat label="Token packs" value={inr(data.tokens.amount)} hint={`${num(data.tokens.count)} purchases`} />
-            <Stat label="Paying users" value={data.payers} />
-            <Stat label="Average order" value={data.orders ? inr(data.averageOrder) : '—'} />
-            {data.other.count ? <Stat label="Other orders" value={inr(data.other.amount)} hint={`${num(data.other.count)} without plan/pack notes`} /> : null}
+            <Stat label="Discover Plus (₹49)" value={inr(data.discoverPremium?.amount || 0)} hint={`${num(data.discoverPremium?.count || 0)} purchases`} />
+            <Stat label="Chat Pass (₹10)" value={inr(data.chatPass?.amount || 0)} hint={`${num(data.chatPass?.count || 0)} purchases`} />
+            <Stat label="Paying users" value={data.payers} hint={`Avg ${data.orders ? inr(data.averageOrder) : '—'}`} />
           </div>
           <Card title={data.series.unit === 'month' ? 'Revenue by month' : 'Revenue by day'}>
             <AreaChart
@@ -103,11 +105,56 @@ function Revenue() {
             </Card>
           </div>
           <p className="muted small">
-            Gross amount of paid Razorpay orders (refunds are not deducted). Days are counted in UTC. Figures refresh every 5 minutes.
+            Reads directly from MongoDB GST payment ledger (independent of Razorpay availability), falling back to Razorpay when the ledger is empty.
           </p>
         </>
       ) : null}
     </>
+  );
+}
+
+function TopSpenders() {
+  const { data, error, loading, reload } = useApi<any>('/money/top-spenders');
+  if (loading && !data) return <Loading text="Calculating top spenders…" />;
+  if (error && !data) return <ErrorBox error={error} onRetry={reload} />;
+  const spenders = data?.spenders || [];
+  return (
+    <Card title="Top paying users (₹ breakdown)">
+      {spenders.length ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>User</th>
+                <th className="num">Coins (₹)</th>
+                <th className="num">Subscriptions (₹)</th>
+                <th className="num">Plus / Pass (₹)</th>
+                <th className="num">Orders</th>
+                <th className="num">Total (₹)</th>
+                <th>Last paid</th>
+              </tr>
+            </thead>
+            <tbody>
+              {spenders.map((s: any, idx: number) => (
+                <tr key={s.user?.id || idx}>
+                  <td className="small muted">{idx + 1}</td>
+                  <td><UserChip user={s.user} /></td>
+                  <td className="num small">{inr(s.coinsInr)}</td>
+                  <td className="num small">{inr(s.subscriptionInr)}</td>
+                  <td className="num small">{inr((s.discoverPremiumInr || 0) + (s.chatPassInr || 0))}</td>
+                  <td className="num small">{num(s.orderCount)}</td>
+                  <td className="num"><strong>{inr(s.totalInr)}</strong></td>
+                  <td className="small">{ago(s.lastPaidAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty text="No verified payments recorded in the ledger yet." />
+      )}
+    </Card>
   );
 }
 
@@ -131,65 +178,67 @@ function Payments() {
 
   return (
     <>
-    <PaymentHealth />
-    <Card>
-      <div className="toolbar">
-        <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label="Status">
-          <option value="">All statuses</option>
-          <option value="captured">Captured</option>
-          <option value="failed">Failed</option>
-          <option value="refunded">Refunded</option>
-          <option value="authorized">Authorized (not captured)</option>
-        </select>
-        <span className="muted small">Last 30 days, newest first</span>
-      </div>
-      {error ? <ErrorBox error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Loading /> : null}
-      {data && !data.configured ? <NotConfigured /> : null}
-      {data?.configured && !data.payments.length ? <Empty text="No payments." /> : null}
-      {data?.payments?.length ? (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Payment</th>
-                <th className="num">Amount</th>
-                <th>Status</th>
-                <th>Method</th>
-                <th>Customer</th>
-                <th>Description</th>
-                <th>When</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.payments.map((p: any) => (
-                <tr key={p.id}>
-                  <td className="mono">{p.id}</td>
-                  <td className="num">{inr(p.amount)}</td>
-                  <td>
-                    <Badge value={p.status} />
-                    {p.errorReason ? <div className="muted small">{p.errorReason}</div> : null}
-                  </td>
-                  <td className="small">{p.method || '—'}</td>
-                  <td className="small">{p.email || p.contact || '—'}</td>
-                  <td className="small">{p.description || Object.values(p.notes || {}).join(' · ') || '—'}</td>
-                  <td className="small" title={dateTime(p.createdAt)}>{ago(p.createdAt)}</td>
+      <PaymentHealth />
+      <Card>
+        <div className="toolbar">
+          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} aria-label="Status">
+            <option value="">All statuses</option>
+            <option value="captured">Captured / Paid</option>
+            <option value="failed">Failed</option>
+            <option value="refunded">Refunded</option>
+            <option value="authorized">Authorized (not captured)</option>
+          </select>
+          {data?.source ? <Badge value={`source: ${data.source}`} tone="info" /> : null}
+          <span className="muted small">Newest first</span>
+        </div>
+        {error ? <ErrorBox error={error} onRetry={reload} /> : null}
+        {loading && !data ? <Loading /> : null}
+        {data && !data.configured ? <NotConfigured /> : null}
+        {data?.configured && !data.payments.length ? <Empty text="No payments." /> : null}
+        {data?.payments?.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Payment / Invoice</th>
+                  <th>Customer</th>
+                  <th className="num">Amount</th>
+                  <th>Status</th>
+                  <th>Description</th>
+                  <th>When</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {data?.configured ? (
-        <div className="pager">
-          <span className="muted small">Page {page}</span>
-          <div className="row gap-sm">
-            <button className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-            <button className="btn btn-sm" disabled={!data.hasMore} onClick={() => setPage(page + 1)}>Next</button>
+              </thead>
+              <tbody>
+                {data.payments.map((p: any) => (
+                  <tr key={p.id}>
+                    <td className="mono small">
+                      <div>{p.id}</div>
+                      {p.invoiceNumber ? <div className="muted">{p.invoiceNumber}</div> : null}
+                    </td>
+                    <td className="small">{p.user ? <UserChip user={p.user} /> : p.email || p.contact || '—'}</td>
+                    <td className="num"><strong>{inr(p.amount)}</strong></td>
+                    <td>
+                      <Badge value={p.status} />
+                      {p.errorReason ? <div className="muted small">{p.errorReason}</div> : null}
+                    </td>
+                    <td className="small">{p.description || Object.values(p.notes || {}).join(' · ') || '—'}</td>
+                    <td className="small" title={dateTime(p.createdAt)}>{ago(p.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      ) : null}
-    </Card>
+        ) : null}
+        {data?.configured ? (
+          <div className="pager">
+            <span className="muted small">Page {page}</span>
+            <div className="row gap-sm">
+              <button className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <button className="btn btn-sm" disabled={!data.hasMore} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          </div>
+        ) : null}
+      </Card>
     </>
   );
 }

@@ -113,12 +113,11 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test('constant is 5 per image', async (t) => {
-  if (!available) return t.skip('no MongoDB');
-  assert.equal(GALLERY_POST_TOKENS_PER_IMAGE, 5);
+test('constant is 0 per image (gallery post bonus disabled)', async () => {
+  assert.equal(GALLERY_POST_TOKENS_PER_IMAGE, 0);
 });
 
-test('new user gets 5 per first post images; remove+readd gives 0', async (t) => {
+test('new user gets 0 tokens for first post images', async (t) => {
   if (!available) return t.skip('no MongoDB');
 
   const user = await User.create({
@@ -129,31 +128,31 @@ test('new user gets 5 per first post images; remove+readd gives 0', async (t) =>
   });
 
   let r = await applyGalleryReward(user._id, ['/uploads/a/1.jpg']);
-  assert.equal(r.granted, 5);
-  assert.equal(r.tokenBalance, 5);
+  assert.equal(r.granted, 0);
+  assert.equal(r.tokenBalance, 0);
   assert.equal(r.galleryPostRewardCount, 1);
 
   r = await applyGalleryReward(user._id, [
     '/uploads/a/1.jpg',
     '/uploads/a/2.jpg',
   ]);
-  assert.equal(r.granted, 5);
-  assert.equal(r.tokenBalance, 10);
+  assert.equal(r.granted, 0);
+  assert.equal(r.tokenBalance, 0);
   assert.equal(r.galleryPostRewardCount, 2);
 
   // Remove all
   r = await applyGalleryReward(user._id, []);
   assert.equal(r.granted, 0);
-  assert.equal(r.tokenBalance, 10);
+  assert.equal(r.tokenBalance, 0);
   assert.equal(r.galleryPostRewardCount, 2);
 
-  // Re-add 2 — no more tokens
+  // Re-add 2 — still 0 tokens
   r = await applyGalleryReward(user._id, [
     '/uploads/a/3.jpg',
     '/uploads/a/4.jpg',
   ]);
   assert.equal(r.granted, 0);
-  assert.equal(r.tokenBalance, 10);
+  assert.equal(r.tokenBalance, 0);
   assert.equal(r.galleryPostRewardCount, 2);
 });
 

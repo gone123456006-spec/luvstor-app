@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React from "react";
 import {
   ActivityIndicator,
+  Alert,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -24,6 +25,7 @@ import {
   sendLike,
   unlikeUser,
 } from "../../utils/friends";
+import { isDailyLikeLimitReachedLocally } from "../../utils/likeQuotaCache";
 import { btnBg, btnFg, tc, themedStyles } from "../../utils/theme";
 
 /**
@@ -135,6 +137,21 @@ export default function NotificationProfileScreen() {
 
   const onLike = async () => {
     if (!profileUser || liking) return;
+    if (!friendship?.theyLiked && isDailyLikeLimitReachedLocally()) {
+      Alert.alert(
+        "Daily Like Limit Reached",
+        "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+        [
+          { text: "Not now", style: "cancel" },
+          {
+            text: "Upgrade to Gold",
+            onPress: () =>
+              router.push("/subscription?reason=likes_limit&focus=gold" as any),
+          },
+        ],
+      );
+      return;
+    }
     const token = await getAuthToken();
     if (!token) return;
     setLiking(true);
@@ -152,8 +169,22 @@ export default function NotificationProfileScreen() {
             }
           : prev,
       );
-    } catch {
-      /* ignore */
+    } catch (e: any) {
+      if (e?.code === "DAILY_LIKE_LIMIT") {
+        Alert.alert(
+          "Daily Like Limit Reached",
+          e?.message ||
+            "You've used all 10 free likes today. Upgrade to Gold for unlimited likes + 50 extra Discover profiles.",
+          [
+            { text: "Not now", style: "cancel" },
+            {
+              text: "Upgrade to Gold",
+              onPress: () =>
+                router.push("/subscription?reason=likes_limit&focus=gold" as any),
+            },
+          ],
+        );
+      }
     } finally {
       setLiking(false);
     }

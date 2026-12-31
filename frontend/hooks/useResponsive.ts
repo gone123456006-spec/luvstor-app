@@ -1,5 +1,6 @@
 import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DEVICE_UI } from '../utils/deviceUi';
 import { getTabBarClearance } from '../utils/navigation';
 import { useStableBottomInset } from './useStableBottomInset';
 
@@ -48,5 +49,9 @@ export function useResponsive() {
     tabBarClearance,
     fontScale,
     rf,
+    deviceUi: DEVICE_UI,
+    isApple: DEVICE_UI.isApple,
+    isSamsung: DEVICE_UI.isSamsung,
+    perfTier: DEVICE_UI.perfTier,
   };
 }

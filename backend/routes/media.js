@@ -86,7 +86,7 @@ router.get('/:id', async (req, res) => {
     const mime = String(meta.mimeType || '');
     res.setHeader(
       'Content-Type',
-      /^(image\/(jpeg|jpg|png|gif|webp|heic|heif|avif)|audio\/[a-z0-9.+-]+)$/i.test(mime)
+      /^(image\/(jpeg|jpg|png|gif|webp|heic|heif|avif)|audio\/[a-z0-9.+-]+|video\/(mp4|webm|quicktime)|application\/pdf)$/i.test(mime)
         ? mime
         : 'application/octet-stream',
     );

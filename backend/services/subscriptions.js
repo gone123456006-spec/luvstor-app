@@ -39,7 +39,7 @@ const PLANS = {
   gold: {
     id: 'gold',
     name: 'Gold',
-    chatSessionHours: 6,
+    chatSessionHours: 12,
     unlimitedChat: false,
     tokenBonusPercent: 10,
     monthlyTokenGrant: 100,
@@ -55,7 +55,7 @@ const PLANS = {
     id: 'platinum',
     name: 'Platinum',
     chatSessionHours: 12,
-    unlimitedChat: false,
+    unlimitedChat: true,
     tokenBonusPercent: 25,
     monthlyTokenGrant: 350,
     spinsPerDay: 4,
@@ -70,7 +70,7 @@ const PLANS = {
     id: 'black',
     name: 'Black',
     chatSessionHours: 24,
-    unlimitedChat: false,
+    unlimitedChat: true,
     tokenBonusPercent: 40,
     monthlyTokenGrant: 1200,
     spinsPerDay: 999,
@@ -235,9 +235,22 @@ function getSpinStatus(user, now = new Date()) {
 
 /** Plans that unlock Profile View identities (Explore/Free stay locked). */
 const PROFILE_VIEW_PLANS = new Set(['gold', 'platinum', 'black']);
+/** Plans that automatically include the 50 extra Discover Plus profiles. */
+const PAID_DISCOVER_PLANS = new Set(['gold', 'platinum', 'black']);
+/** Plans with unlimited daily likes (Free & Explore Plus get FREE_DAILY_LIKE_LIMIT). */
+const UNLIMITED_LIKE_PLANS = new Set(['gold', 'platinum', 'black']);
+const FREE_DAILY_LIKE_LIMIT = 10;
 
 function canSeeProfileViews(user, now = new Date()) {
   return PROFILE_VIEW_PLANS.has(getEffectivePlan(user, now));
+}
+
+function includesDiscoverPremium(user, now = new Date()) {
+  return PAID_DISCOVER_PLANS.has(getEffectivePlan(user, now));
+}
+
+function hasUnlimitedLikes(user, now = new Date()) {
+  return UNLIMITED_LIKE_PLANS.has(getEffectivePlan(user, now));
 }
 
 function getPlanEntitlements(user, now = new Date()) {
@@ -251,6 +264,7 @@ function getPlanEntitlements(user, now = new Date()) {
     effectivePlan !== 'free' &&
     expiresAt &&
     expiresAt.getTime() > now.getTime();
+  const unlimitedLikes = hasUnlimitedLikes(user, now);
 
   return {
     plan: effectivePlan,
@@ -271,6 +285,9 @@ function getPlanEntitlements(user, now = new Date()) {
     spinCooldownMs: spin.spinCooldownMs,
     spinTokensDailyCap: spin.spinTokensDailyCap,
     discoverBoost: Boolean(config.discoverBoost && isActive),
+    discoverExtraProfiles: includesDiscoverPremium(user, now),
+    unlimitedLikes,
+    dailyLikeLimit: unlimitedLikes ? null : FREE_DAILY_LIKE_LIMIT,
     topSpotDaily: Boolean(config.topSpotDaily && isActive),
     topSpotMinutes: config.topSpotDaily && isActive ? (config.topSpotMinutes || 0) : 0,
     explorePrefs: Boolean(config.explorePrefs && isActive),
@@ -452,6 +469,9 @@ async function activateSubscription(userId, planId, durationDays = 30, options =
   if (paymentId) {
     $set.lastSubscriptionPaymentId = paymentId;
   }
+  if (PAID_DISCOVER_PLANS.has(planId)) {
+    $set.discoverPremiumLockedIds = [];
+  }
 
   // Chat session rules per plan
   if (config.unlimitedChat) {
@@ -474,6 +494,13 @@ async function activateSubscription(userId, planId, durationDays = 30, options =
     const err = new Error('User not found');
     err.status = 404;
     throw err;
+  }
+
+  try {
+    const { invalidateChatSessionCache } = require('./chatTokens');
+    invalidateChatSessionCache(userId);
+  } catch {
+    /* non-fatal */
   }
 
   const result = serializeSubscription(user, now);
@@ -529,6 +556,12 @@ function listPlansForClient() {
             ? 'Unlimited daily spins*'
             : `${p.spinsPerDay} daily spin${p.spinsPerDay > 1 ? 's' : ''}`,
         discoverBoost: p.discoverBoost ? 'Priority in Discover' : null,
+        discoverExtra: PAID_DISCOVER_PLANS.has(id)
+          ? '50 extra Discover profiles included'
+          : null,
+        dailyLikes: UNLIMITED_LIKE_PLANS.has(id)
+          ? 'Unlimited daily likes'
+          : `${FREE_DAILY_LIKE_LIMIT} likes per day`,
         topSpotDaily: p.topSpotDaily
           ? `Daily ${p.topSpotMinutes || 40}-min top spot`
           : null,
@@ -580,7 +613,12 @@ module.exports = {
   compareDiscoverUsers,
   getPlanEntitlements,
   canSeeProfileViews,
+  includesDiscoverPremium,
+  hasUnlimitedLikes,
   PROFILE_VIEW_PLANS,
+  PAID_DISCOVER_PLANS,
+  UNLIMITED_LIKE_PLANS,
+  FREE_DAILY_LIKE_LIMIT,
   ensureDiscoverTopSpot,
   syncExpiredSubscription,
   expireDueSubscriptions,

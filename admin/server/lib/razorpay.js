@@ -78,7 +78,11 @@ const MAX_ORDER_PAGES = 50;
  */
 function shapeOrder(o) {
   const notes = o.notes && typeof o.notes === 'object' && !Array.isArray(o.notes) ? o.notes : {};
-  const kind = notes.planId || notes.type === 'subscription' ? 'subscription' : notes.packId ? 'tokens' : 'other';
+  let kind = 'other';
+  if (notes.type === 'discover_premium') kind = 'discover_premium';
+  else if (notes.type === 'daily_chat_pass') kind = 'chat_pass';
+  else if (notes.planId || notes.type === 'subscription') kind = 'subscription';
+  else if (notes.packId) kind = 'tokens';
   return {
     id: o.id,
     amount: (Number(o.amount_paid) || 0) / 100,

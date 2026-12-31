@@ -217,6 +217,33 @@ const userSchema = new mongoose.Schema({
     }],
     default: [],
   },
+  /** Automated anti-spam, fake-profile scoring & shadow-throttling */
+  bioHash: { type: String, default: null, index: true },
+  spamScore: { type: Number, default: 0, min: 0, max: 100, index: true },
+  accountQualityScore: { type: Number, default: 60, min: 0, max: 100 },
+  shadowThrottled: { type: Boolean, default: false, index: true },
+  shadowThrottleReasons: { type: [String], default: [] },
+  spamUpdatedAt: { type: Date, default: null },
+  spamSignals: {
+    copiedBioMatches: { type: Number, default: 0 },
+    spamBioPattern: { type: Boolean, default: false },
+    stockImageHits: { type: Number, default: 0 },
+    rapidLikeBursts: { type: Number, default: 0 },
+    reports24h: { type: Number, default: 0 },
+    reports7d: { type: Number, default: 0 },
+    duplicatePhotoMatches: { type: Number, default: 0 },
+  },
+  /** Daily outgoing like quota (10/24h rolling free; unlimited Gold/Platinum/Black) */
+  dailyLikesCount: { type: Number, default: 0, min: 0 },
+  dailyLikesDate: { type: String, default: null },
+  dailyLikesWindowStart: { type: Date, default: null },
+  likeBurstWindowStart: { type: Date, default: null },
+  likeBurstCount: { type: Number, default: 0, min: 0 },
+  /** Daily chat allowance (3 free people per 24h; ₹10 unlocks unlimited chat for 24h) */
+  dailyChatWindowStart: { type: Date, default: null },
+  dailyChatPersonIds: { type: [String], default: [] },
+  dailyChatPassExpiresAt: { type: Date, default: null, index: true },
+  lastDailyChatPassPaymentId: { type: String, default: null, index: true },
 }, { timestamps: true });
 
 // Nearby $near + eligibility in one compound 2dsphere index

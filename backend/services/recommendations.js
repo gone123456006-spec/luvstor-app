@@ -15,6 +15,7 @@ const SearchHistory = require('../models/SearchHistory');
 const ContactMatch = require('../models/ContactMatch');
 const { hasRealLocation } = require('./discovery');
 const recommendationCache = require('./recommendationCache');
+const { isPayingViewer, SHADOW_THROTTLE_THRESHOLD } = require('./antiSpam');
 
 /**
  * Configurable signal weights (can be adjusted via env vars)
@@ -393,12 +394,12 @@ class RecommendationService {
    * Filter eligible candidates
    */
   async filterEligible(userId, candidateIds) {
-    const userOid = mongoose.Types.ObjectId(userId);
+    const userOid = new mongoose.Types.ObjectId(userId);
     const dismissalDate = new Date(Date.now() - RECENT_DISMISSAL_DAYS * 24 * 60 * 60 * 1000);
     const inactiveDate = new Date(Date.now() - MAX_INACTIVE_DAYS * 24 * 60 * 60 * 1000);
 
-    // Batch fetch exclusions
-    const [following, dismissed, blocked] = await Promise.all([
+    // Batch fetch exclusions + viewer subscription tier (paying users never see shadow-throttled accounts)
+    const [following, dismissed, blocked, viewer] = await Promise.all([
       Friendship.distinct('friendId', { userId: userOid, status: 'accepted' }),
       RecommendationImpression.distinct('suggestedUserId', {
         userId: userOid,
@@ -406,7 +407,10 @@ class RecommendationService {
         dismissedAt: { $gte: dismissalDate }
       }),
       // Get blocked users from your existing block model
-      this.getBlockedUserIds(userId)
+      this.getBlockedUserIds(userId),
+      User.findById(userOid)
+        .select('subscriptionPlan subscriptionExpiresAt discoverPremiumExpiresAt')
+        .lean()
     ]);
 
     const excludeSet = new Set([
@@ -419,17 +423,45 @@ class RecommendationService {
     // Filter candidates
     const candidateOids = candidateIds
       .filter(id => !excludeSet.has(String(id)))
-      .map(id => mongoose.Types.ObjectId(id));
+      .map(id => new mongoose.Types.ObjectId(id));
+
+    const payingViewer = isPayingViewer(viewer);
+    const andClauses = [
+      {
+        $or: [
+          { accountQualityScore: { $exists: false } },
+          { accountQualityScore: null },
+          { accountQualityScore: { $gte: MIN_ACCOUNT_QUALITY } }
+        ]
+      }
+    ];
+    if (payingViewer) {
+      andClauses.push({
+        $or: [
+          { spamScore: { $exists: false } },
+          { spamScore: null },
+          { spamScore: { $lt: SHADOW_THROTTLE_THRESHOLD } }
+        ]
+      });
+    } else {
+      andClauses.push({
+        $or: [
+          { spamScore: { $exists: false } },
+          { spamScore: null },
+          { spamScore: { $lte: MAX_SPAM_SCORE } }
+        ]
+      });
+    }
 
     // Final eligibility check
     const eligible = await User.find({
       _id: { $in: candidateOids },
-      isDeactivated: false,
+      isDeactivated: { $ne: true },
       deletionScheduledAt: null,
       lastSeen: { $gte: inactiveDate },
-      spamScore: { $lte: MAX_SPAM_SCORE },
-      accountQualityScore: { $gte: MIN_ACCOUNT_QUALITY },
-      'privacySettings.showInSuggestions': { $ne: false }
+      ...(payingViewer ? { shadowThrottled: { $ne: true } } : {}),
+      'privacySettings.showInSuggestions': { $ne: false },
+      $and: andClauses
     })
       .select('_id')
       .lean();
@@ -464,7 +496,7 @@ class RecommendationService {
       .select(
         'publicId name age bio photo photos location interests school college company ' +
         'createdAt lastSeen isOnline followersCount followingCount ' +
-        'accountQualityScore spamScore isVerified'
+        'accountQualityScore spamScore shadowThrottled isVerified'
       )
       .lean();
 
@@ -736,7 +768,8 @@ class RecommendationService {
     }
 
     // 6. Account Quality
-    score += (candidate.accountQualityScore / 100) * WEIGHTS.accountQuality;
+    const qualityScore = candidate.accountQualityScore ?? 60;
+    score += (qualityScore / 100) * WEIGHTS.accountQuality;
 
     // 7. New User Boost
     const accountAgeHours = (Date.now() - candidate.createdAt) / (1000 * 60 * 60);
@@ -751,9 +784,12 @@ class RecommendationService {
       score += 1;
     }
 
-    // 9. Spam Penalty
+    // 9. Spam Penalty & Shadow-Throttle Demotion
     if (candidate.spamScore > 0) {
       score *= 1 - candidate.spamScore / 100;
+    }
+    if (candidate.shadowThrottled) {
+      score -= 45;
     }
 
     // Normalize to 0-100

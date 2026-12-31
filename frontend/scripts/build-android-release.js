@@ -281,12 +281,54 @@ function ensureAndroidPackageAlignment() {
   }
 }
 
+function ensureOptimizedProguard() {
+  const gradlePath = path.join(androidDir, "app", "build.gradle");
+  if (!fs.existsSync(gradlePath)) return;
+  const gradle = fs.readFileSync(gradlePath, "utf8");
+  const next = gradle.replace(
+    /getDefaultProguardFile\(\s*(['"])proguard-android\.txt\1\s*\)/g,
+    'getDefaultProguardFile("proguard-android-optimize.txt")',
+  );
+  if (next !== gradle) {
+    fs.writeFileSync(gradlePath, next);
+    console.log("✔ Upgraded ProGuard default file → proguard-android-optimize.txt");
+  }
+}
+
 /** Persist network/TLS hardening across expo prebuild regenerations. */
 function patchAndroidGradleConfig() {
   ensureAndroidColors();
   ensureAndroidCallPermissions();
   ensureAndroidPackageAlignment();
+  ensureOptimizedProguard();
   ensureReleaseSigningConfig();
+  const wrapperPropsPath = path.join(
+    androidDir,
+    "gradle",
+    "wrapper",
+    "gradle-wrapper.properties",
+  );
+  if (fs.existsSync(wrapperPropsPath)) {
+    const wrapperProps = fs.readFileSync(wrapperPropsPath, "utf8");
+    const match = wrapperProps.match(/gradle-(\d+\.\d+(?:\.\d+)?)-bin\.zip/);
+    if (match) {
+      const [major, minor = 0, patch = 0] = match[1].split(".").map(Number);
+      const tooOld =
+        major < 9 ||
+        (major === 9 && minor < 4) ||
+        (major === 9 && minor === 4 && patch < 1);
+      if (tooOld) {
+        const nextWrapper = wrapperProps.replace(
+          match[0],
+          "gradle-9.4.1-bin.zip",
+        );
+        fs.writeFileSync(wrapperPropsPath, nextWrapper);
+        console.log(
+          `✔ Upgraded Gradle wrapper ${match[1]} → 9.4.1 in gradle-wrapper.properties`,
+        );
+      }
+    }
+  }
   const propsPath = path.join(androidDir, "gradle.properties");
   if (fs.existsSync(propsPath)) {
     let props = fs.readFileSync(propsPath, "utf8");
@@ -323,6 +365,15 @@ function patchAndroidGradleConfig() {
       [
         "android.enableShrinkResourcesInReleaseBuilds=",
         "android.enableShrinkResourcesInReleaseBuilds=true\n",
+      ],
+      // AGP 9+ enables built-in Kotlin and new DSL by default, colliding with org.jetbrains.kotlin.android
+      [
+        "android.builtInKotlin=",
+        "android.builtInKotlin=false\n",
+      ],
+      [
+        "android.newDsl=",
+        "android.newDsl=false\n",
       ],
     ];
     let changed = false;

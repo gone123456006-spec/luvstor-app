@@ -75,6 +75,8 @@ export type A11yPrefs = {
   wallpaperCustom: string;
   /** Picked colour for "custom" bubbles */
   bubbleCustom: string;
+  /** Full-screen Instagram-style cards in Discover */
+  instaFeedMode: boolean;
 };
 
 export const CHAT_TEXT_SIZES: Record<
@@ -150,6 +152,7 @@ const DEFAULTS: A11yPrefs = {
   wallpaperDark: false,
   wallpaperCustom: "#D7E8F5",
   bubbleCustom: "#8E24AA",
+  instaFeedMode: false,
 };
 
 const STORAGE_KEY = "luvstor:a11y:v1";

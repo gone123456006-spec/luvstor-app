@@ -1,20 +1,36 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { runWhenIdle } from './idle';
 import { chatHistoryKey } from './accountStorage';
 import { apiRequest } from './api';
 import { belongsToConversation, canonicalRoomId } from './chatIsolation';
+import { reconcileMessageListOwnership } from './chatOwnership';
+import { sealJsonForStorage, unsealJsonFromStorage } from './e2ee/keyStore';
 import { normalizeEmail } from './normalizeEmail';
 
 /** Serializable chat row — matches messages/[id].tsx ChatMsg */
 export type CachedChatMsg = {
   _id: string;
   roomId?: string;
+  /** Authenticated sender ID — single source of truth for bubble alignment */
+  senderId?: string;
+  receiverId?: string;
   sender: 'me' | 'other';
   text: string;
-  type: 'text' | 'image' | 'audio' | 'call';
+  type: 'text' | 'image' | 'video' | 'audio' | 'document' | 'call';
   mediaUrl?: string | null;
   mediaThumb?: string | null;
   localImageUri?: string;
   localVoiceUri?: string;
+  encryptedMedia?: boolean;
+  fileName?: string | null;
+  fileSize?: number | null;
+  mimeType?: string | null;
+  durationSec?: number | null;
+  isEncrypted?: boolean;
+  reactions?: { userId: string; emoji: string; createdAt?: string }[];
+  editedAt?: string | null;
+  forwarded?: boolean;
+  expiresAt?: string | null;
   replyTo?: CachedChatMsg;
   isDeleted?: boolean;
   createdAt: number;
@@ -28,11 +44,12 @@ export type CachedChatMsg = {
   callMeta?: Record<string, unknown>;
 };
 
-const THREAD_CACHE_VERSION = 2;
+const THREAD_CACHE_VERSION = 3;
 
 type StoredThread =
   | { v: number; roomId?: string; kind: 'mapped'; messages: CachedChatMsg[]; at: number }
-  | { v: number; roomId?: string; kind: 'raw'; raw: unknown[]; at: number };
+  | { v: number; roomId?: string; kind: 'raw'; raw: unknown[]; at: number }
+  | { v: number; roomId?: string; kind: 'encrypted'; blob: string; at: number };
 
 type PendingThreadWrite = {
   email: string;
@@ -127,27 +144,35 @@ export function getRawThreadFromMemory(
   return rows?.length ? rows : undefined;
 }
 
+async function decodeStoredThread(raw: string | null): Promise<StoredThread | null> {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as StoredThread;
+    if (parsed?.v !== THREAD_CACHE_VERSION) return null;
+    if (parsed.kind === 'encrypted' && typeof parsed.blob === 'string') {
+      const inner = await unsealJsonFromStorage<StoredThread>(parsed.blob);
+      return inner || null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 function rememberStored(email: string, chatId: string, raw: string | null) {
   if (!raw) return;
   const key = memKey(email, chatId);
   if (!key) return;
-  try {
-    const parsed = JSON.parse(raw) as StoredThread;
-    if (parsed?.v !== THREAD_CACHE_VERSION) return;
+  void decodeStoredThread(raw).then((parsed) => {
+    if (!parsed) return;
     if (parsed.kind === 'mapped' && Array.isArray(parsed.messages)) {
       if (!memory.has(key)) memory.set(key, parsed.messages);
     } else if (parsed.kind === 'raw' && Array.isArray(parsed.raw)) {
       rawMemory.set(key, parsed.raw);
     }
-  } catch {
-    /* corrupt cache */
-  }
+  });
 }
 
-/**
- * Pull saved threads from disk into memory ahead of time (chat list idle,
- * finger-down on a row) so opening them never waits on storage.
- */
 export async function warmThreadsFromDisk(
   email: string | null | undefined,
   chatIds: string[],
@@ -165,7 +190,7 @@ export async function warmThreadsFromDisk(
     );
     pairs.forEach(([, value], i) => rememberStored(normalized, ids[i], value));
   } catch {
-    /* storage unavailable — the screen loads normally */
+    /* storage unavailable */
   }
 }
 
@@ -181,7 +206,9 @@ export async function hydrateThreadFromDisk(
 
   const expectedRoom = myUid ? canonicalRoomId(myUid, id) : undefined;
   const cached = getThreadFromMemory(id, expectedRoom, normalized);
-  if (cached?.length) return cached;
+  if (cached?.length) {
+    return myUid ? reconcileMessageListOwnership(cached, myUid) : cached;
+  }
 
   const storageKey = chatHistoryKey(normalized, id);
   const key = memKey(normalized, id);
@@ -190,8 +217,8 @@ export async function hydrateThreadFromDisk(
   try {
     const raw = await AsyncStorage.getItem(storageKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredThread;
-    if (parsed?.v !== THREAD_CACHE_VERSION) {
+    const parsed = await decodeStoredThread(raw);
+    if (!parsed) {
       await AsyncStorage.removeItem(storageKey).catch(() => {});
       return null;
     }
@@ -207,15 +234,12 @@ export async function hydrateThreadFromDisk(
         await AsyncStorage.removeItem(storageKey).catch(() => {});
         return null;
       }
-      memory.set(key, scoped);
-      return scoped;
+      // Strictly recompute bubble ownership from senderId on every hydration
+      const reconciled = myUid ? reconcileMessageListOwnership(scoped, myUid) : scoped;
+      memory.set(key, reconciled);
+      return reconciled;
     }
-    if (
-      parsed.kind === 'raw' &&
-      Array.isArray(parsed.raw) &&
-      mapRaw &&
-      myUid
-    ) {
+    if (parsed.kind === 'raw' && Array.isArray(parsed.raw) && mapRaw && myUid) {
       const filteredRaw = parsed.raw.filter((r) =>
         belongsToConversation(r as Record<string, unknown>, myUid, id),
       );
@@ -223,10 +247,13 @@ export async function hydrateThreadFromDisk(
         await AsyncStorage.removeItem(storageKey).catch(() => {});
         return null;
       }
-      const mapped = mapRaw(filteredRaw, myUid).map((m) => ({
-        ...m,
-        roomId: expectedRoom,
-      }));
+      const mapped = reconcileMessageListOwnership(
+        mapRaw(filteredRaw, myUid).map((m) => ({
+          ...m,
+          roomId: expectedRoom,
+        })),
+        myUid,
+      );
       memory.set(key, mapped);
       return mapped;
     }
@@ -236,9 +263,8 @@ export async function hydrateThreadFromDisk(
   return null;
 }
 
-/** Disk copy is for instant open; older pages still load from the server. */
-const PERSIST_MAX_MESSAGES = 300;
-const PERSIST_DEBOUNCE_MS = 600;
+const PERSIST_MAX_MESSAGES = 120;
+const PERSIST_DEBOUNCE_MS = 1800;
 
 export function schedulePersistThread(
   chatId: string,
@@ -276,30 +302,51 @@ export function schedulePersistThread(
   }, PERSIST_DEBOUNCE_MS);
 }
 
+function stripOversizedThumbsForDisk(messages: CachedChatMsg[]): CachedChatMsg[] {
+  return messages.map((m) => {
+    if (typeof m.mediaThumb === 'string' && m.mediaThumb.length > 4096) {
+      return { ...m, mediaThumb: undefined };
+    }
+    return m;
+  });
+}
+
 async function flushThreadWrites() {
   persistTimer = null;
   const entries = Array.from(pendingWrites.values());
   pendingWrites.clear();
   if (!entries.length) return;
-  await Promise.all(
-    entries.map((entry) =>
-      AsyncStorage.setItem(
-        chatHistoryKey(entry.email, entry.chatId),
-        JSON.stringify({
-          v: THREAD_CACHE_VERSION,
-          roomId: entry.roomId,
-          kind: 'mapped',
-          messages: entry.messages.slice(-PERSIST_MAX_MESSAGES),
-          at: Date.now(),
-        } satisfies StoredThread),
-      ).catch(() => {}),
-    ),
-  );
+  runWhenIdle(() => {
+    void Promise.all(
+      entries.map(async (entry) => {
+        try {
+          const inner: StoredThread = {
+            v: THREAD_CACHE_VERSION,
+            roomId: entry.roomId,
+            kind: 'mapped',
+            messages: stripOversizedThumbsForDisk(entry.messages.slice(-PERSIST_MAX_MESSAGES)),
+            at: Date.now(),
+          };
+          const sealed = await sealJsonForStorage(inner);
+          const envelope: StoredThread = {
+            v: THREAD_CACHE_VERSION,
+            roomId: entry.roomId,
+            kind: 'encrypted',
+            blob: sealed,
+            at: Date.now(),
+          };
+          await AsyncStorage.setItem(
+            chatHistoryKey(entry.email, entry.chatId),
+            JSON.stringify(envelope),
+          );
+        } catch {
+          /* non-fatal */
+        }
+      }),
+    );
+  });
 }
 
-/** Background preload — stores raw API rows until the thread is opened.
- *  Must NOT pass markRead — visiting Chats must not blue-tick messages.
- */
 export async function preloadThreadRaw(
   email: string,
   chatId: string,
@@ -316,8 +363,8 @@ export async function preloadThreadRaw(
   try {
     const existing = await AsyncStorage.getItem(chatHistoryKey(normalized, id));
     if (existing) {
-      const parsed = JSON.parse(existing) as StoredThread;
-      if (parsed?.v === THREAD_CACHE_VERSION) {
+      const parsed = await decodeStoredThread(existing);
+      if (parsed) {
         rememberStored(normalized, id, existing);
         return;
       }
@@ -328,7 +375,6 @@ export async function preloadThreadRaw(
   }
 
   try {
-    // Intentionally no markRead — list preload must not mark messages seen
     const history: unknown[] = await apiRequest(`/api/chat/history/${id}`, token);
     if (persistEmail && normalized !== persistEmail) return;
     if (!Array.isArray(history) || !history.length) return;
@@ -344,13 +390,21 @@ export async function preloadThreadRaw(
     if (!scoped.length) return;
 
     if (!memory.has(key)) rawMemory.set(key, scoped);
+    const roomId = myUserId ? canonicalRoomId(myUserId, id) : undefined;
+    const sealed = await sealJsonForStorage({
+      v: THREAD_CACHE_VERSION,
+      roomId,
+      kind: 'raw',
+      raw: scoped,
+      at: Date.now(),
+    });
     await AsyncStorage.setItem(
       chatHistoryKey(normalized, id),
       JSON.stringify({
         v: THREAD_CACHE_VERSION,
-        roomId: myUserId ? canonicalRoomId(myUserId, id) : undefined,
-        kind: 'raw',
-        raw: scoped,
+        roomId,
+        kind: 'encrypted',
+        blob: sealed,
         at: Date.now(),
       } satisfies StoredThread),
     );
@@ -372,11 +426,6 @@ export async function preloadRecentThreads(
   );
 }
 
-/**
- * Atomically append or replace (by _id or clientMsgId) a single live socket
- * message in the account- & room-scoped threadCache so opening the chat
- * displays it on Frame 1 even if it arrived while on Chats list / Discover.
- */
 export function appendMessageToThreadCache(
   chatId: string,
   msg: CachedChatMsg,
@@ -393,9 +442,7 @@ export function appendMessageToThreadCache(
   const key = memKey(acct, id);
   if (!key) return;
 
-  const existing = (memory.get(key) || []).filter(
-    (m) => m.roomId === expectedRoomId,
-  );
+  const existing = (memory.get(key) || []).filter((m) => m.roomId === expectedRoomId);
   if (existing.some((m) => m._id === msg._id)) return;
 
   let next: CachedChatMsg[];
@@ -445,9 +492,7 @@ export async function clearThreadCache(
     rawMemory.delete(key);
     pendingWrites.delete(key);
   }
-
   if (!normalized) return;
-
   try {
     const { chatHistoryKey: keyFn } = await import('./accountStorage');
     await AsyncStorage.removeItem(keyFn(normalized, id));

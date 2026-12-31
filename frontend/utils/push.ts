@@ -322,15 +322,9 @@ export async function requestPermission(): Promise<PermissionResult> {
         PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
       );
       if (!already) {
+        // Pure native Android system dialog (no custom rationale alert)
         await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-          {
-            title: 'Notifications',
-            message:
-              'Luvstor needs notification access so you see new messages and calls.',
-            buttonPositive: 'Allow',
-            buttonNegative: 'Deny',
-          },
         );
       }
     } catch {
@@ -805,6 +799,20 @@ export function hrefToAppRoute(
     return /[?&]section=packs\b/i.test(path) ? TOKEN_PACKS_HREF : '/(tabs)/token';
   }
 
+  if (pathOnly === '/(tabs)/chat') {
+    const queryMatch = q >= 0 ? path.slice(q) : '';
+    if (/[?&]filter=/i.test(queryMatch)) return `${pathOnly}${queryMatch}`;
+    if (data?.filter) return `${pathOnly}?filter=${encodeURIComponent(String(data.filter))}`;
+    return pathOnly;
+  }
+
+  if (pathOnly === '/notifications') {
+    const queryMatch = q >= 0 ? path.slice(q) : '';
+    if (/[?&]filter=/i.test(queryMatch)) return `${pathOnly}${queryMatch}`;
+    if (data?.filter) return `${pathOnly}?filter=${encodeURIComponent(String(data.filter))}`;
+    return pathOnly;
+  }
+
   if (pathOnly.startsWith('/(tabs)/discover') || pathOnly === '/discover') {
     return '/(tabs)';
   }
@@ -842,7 +850,11 @@ export function routeForData(data: Record<string, any> = {}) {
       return userId ? `/messages/${userId}` : '/(tabs)/chat';
     case 'friend_request':
     case 'like':
+      return '/(tabs)/chat?filter=Request';
     case 'profile_view':
+      return data.locked
+        ? '/notifications?filter=Profile%20View'
+        : profileRouteFromData(data);
     case 'suggestion':
       return profileRouteFromData(data);
     case 'token_low':

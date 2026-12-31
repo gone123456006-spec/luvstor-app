@@ -1,8 +1,23 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = require('express-rate-limit');
 const router = express.Router();
 const Message = require('../models/Message');
 const Friendship = require('../models/Friendship');
 const auth = require('../middleware/auth');
+
+const chatMutationLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => (req.userId ? `chatmut:${req.userId}` : ipKeyGenerator(req.ip || '')),
+  handler: (_req, res) =>
+    res.status(429).json({
+      error: 'Too many chat actions. Please slow down briefly.',
+      code: 'RATE_LIMITED',
+    }),
+});
 const { 
   ensureChatSession, 
   canSendMessage, 
@@ -77,16 +92,23 @@ async function ensureConversationState(userId, otherUserId) {
 async function getConversationVisibility(userId) {
   const ConversationState = require('../models/ConversationState');
   const states = await ConversationState.find({ userId })
-    .select('otherUserId archived clearedAt')
+    .select('otherUserId archived clearedAt pinned pinnedAt muted disappearingTtlSec')
     .lean();
   const archived = new Set();
   const cleared = new Set();
+  const metaMap = new Map();
   for (const s of states) {
     const oid = String(s.otherUserId);
     if (s.clearedAt) cleared.add(oid);
     else if (s.archived) archived.add(oid);
+    metaMap.set(oid, {
+      pinned: !!s.pinned,
+      pinnedAt: s.pinnedAt || null,
+      muted: !!s.muted,
+      disappearingTtlSec: Number(s.disappearingTtlSec) || 0,
+    });
   }
-  return { archived, cleared };
+  return { archived, cleared, metaMap };
 }
 
 /** New message restores a deleted chat. Archived chats stay archived (WhatsApp keep-archived). */
@@ -349,6 +371,13 @@ function shapeViewOnceForViewer(msg, viewerId) {
   if (out.mediaUrl) {
     out.mediaUrl = signMediaUrl(normalizeMessageMediaUrl(out.mediaUrl));
   }
+  // Strict E2EE envelope scoping: return ONLY envelopes meant for the authenticated viewer
+  if (Array.isArray(out.encryptedPayloads) && out.encryptedPayloads.length) {
+    const me = String(viewerId);
+    out.encryptedPayloads = out.encryptedPayloads.filter(
+      (p) => String(p?.recipientUserId || '') === me,
+    );
+  }
   if (msg.viewOnce) {
     const isSender = String(msg.senderId) === String(viewerId);
     if (msg.viewOnceOpened) {
@@ -387,15 +416,22 @@ function shapeReplyToSnapshot(parent) {
   };
 }
 
-/** Chat-list preview row: signed media, view-once hidden like in history */
+/** Chat-list preview row: signed media, view-once hidden, E2EE envelopes scoped strictly to viewerId */
 function shapeLastMessageForList(msg, viewerId) {
-  if (!msg?.mediaUrl) return msg;
-  const hidden =
-    msg.viewOnce && (msg.viewOnceOpened || String(msg.senderId) !== String(viewerId));
-  return {
-    ...msg,
-    mediaUrl: hidden ? null : signMediaUrl(normalizeMessageMediaUrl(msg.mediaUrl)),
-  };
+  if (!msg) return msg;
+  const viewer = String(viewerId);
+  const out = { ...msg };
+  if (Array.isArray(out.encryptedPayloads)) {
+    out.encryptedPayloads = out.encryptedPayloads.filter(
+      (p) => String(p?.recipientUserId) === viewer,
+    );
+  }
+  if (out.mediaUrl) {
+    const hidden =
+      out.viewOnce && (out.viewOnceOpened || String(out.senderId) !== viewer);
+    out.mediaUrl = hidden ? null : signMediaUrl(normalizeMessageMediaUrl(out.mediaUrl));
+  }
+  return out;
 }
 
 const REPLY_TO_SELECT =
@@ -586,7 +622,7 @@ router.get('/conversations', auth, async (req, res) => {
       : await cache.getOrSet(`conv:${req.userId}:${msgVersion}`, CONVERSATIONS_TTL_SEC, loadAgg);
 
     // Populate the other user's profile for each conversation
-    const { archived: archivedIds, cleared: clearedIds } =
+    const { archived: archivedIds, cleared: clearedIds, metaMap } =
       await getConversationVisibility(req.userId);
 
     const me = String(req.userId);
@@ -608,7 +644,31 @@ router.get('/conversations', auth, async (req, res) => {
       visible.map((c) => ({ ...c, lastMessage: shapeLastMessageForList(c.lastMessage, req.userId) })),
     );
 
-    res.json(enriched);
+    // Attach pin/mute/disappearing metadata and sort pinned conversations to top
+    const withMeta = enriched.map((c) => {
+      const otherId = String(c.otherUser?._id || c.otherUser?.id || '');
+      const meta = metaMap?.get(otherId);
+      return {
+        ...c,
+        pinned: !!meta?.pinned,
+        pinnedAt: meta?.pinnedAt || null,
+        muted: !!meta?.muted,
+        disappearingTtlSec: meta?.disappearingTtlSec || 0,
+      };
+    });
+    withMeta.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (a.pinned && b.pinned) {
+        const pa = a.pinnedAt ? new Date(a.pinnedAt).getTime() : 0;
+        const pb = b.pinnedAt ? new Date(b.pinnedAt).getTime() : 0;
+        if (pa !== pb) return pb - pa;
+      }
+      const ta = a.lastMessage?.createdAt ? new Date(a.lastMessage.createdAt).getTime() : 0;
+      const tb = b.lastMessage?.createdAt ? new Date(b.lastMessage.createdAt).getTime() : 0;
+      return tb - ta;
+    });
+
+    res.json(withMeta);
   } catch (err) {
     console.error('conversations error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -620,7 +680,7 @@ router.get('/conversations', auth, async (req, res) => {
 // Send a message via REST (used when socket client unavailable)
 // Ownership: sender must be authenticated user
 // ─────────────────────────────────────────────
-router.post('/send', auth, async (req, res) => {
+router.post('/send', auth, chatMutationLimiter, async (req, res) => {
   try {
     const {
       receiverId,
@@ -630,14 +690,38 @@ router.post('/send', auth, async (req, res) => {
       replyTo = null,
       viewOnce = false,
       clientMsgId = null,
+      isEncrypted = false,
+      encryptionVersion = 0,
+      senderDeviceId = null,
+      encryptedPayloads = [],
+      encryptedMedia = false,
+      fileName = null,
+      fileSize = null,
+      mimeType = null,
+      durationSec = null,
+      forwarded = false,
     } = req.body;
 
-    if (!receiverId || (!text && !mediaUrl)) {
-      return res.status(400).json({ error: 'receiverId and text or mediaUrl are required' });
+    const validEnvelopes =
+      isEncrypted && Array.isArray(encryptedPayloads)
+        ? encryptedPayloads.filter((p) => {
+            const rid = String(p?.recipientUserId || '').trim();
+            return (
+              (rid === String(req.userId) || rid === String(receiverId)) &&
+              typeof p?.ciphertext === 'string' &&
+              p.ciphertext.length > 0 &&
+              typeof p?.nonce === 'string' &&
+              p.nonce.length > 0
+            );
+          })
+        : [];
+
+    if (!receiverId || (!isEncrypted && !text && !mediaUrl) || (isEncrypted && !validEnvelopes.length && !mediaUrl)) {
+      return res.status(400).json({ error: 'receiverId and valid message content are required' });
     }
 
     const persistentMediaUrl = mediaUrl ? normalizeMessageMediaUrl(mediaUrl) : null;
-    if ((type === 'image' || type === 'audio') && mediaUrl && !persistentMediaUrl) {
+    if ((type === 'image' || type === 'audio' || type === 'video' || type === 'document') && mediaUrl && !persistentMediaUrl) {
       return res.status(400).json({
         error: 'Invalid media URL — upload the file first, then send the server path',
         code: 'INVALID_MEDIA_URL',
@@ -779,22 +863,48 @@ router.post('/send', auth, async (req, res) => {
     }
 
     const isViewOnce = !!(viewOnce && type === 'image');
+    const ConversationState = require('../models/ConversationState');
+    const convState = await ConversationState.findOne({
+      userId: req.userId,
+      otherUserId: receiverId,
+    })
+      .select('disappearingTtlSec')
+      .lean();
+    const expiresAt =
+      convState?.disappearingTtlSec > 0
+        ? new Date(Date.now() + convState.disappearingTtlSec * 1000)
+        : null;
+
     let message;
     try {
       message = await Message.create({
         roomId: room,
+        conversationType: 'direct',
         senderId: req.userId,
         receiverId,
-        text: text || '',
-        type,
+        // Never store plaintext when message is E2EE
+        text: isEncrypted ? '' : text || '',
+        type: ['text', 'image', 'video', 'audio', 'document'].includes(type) ? type : 'text',
         mediaUrl: persistentMediaUrl,
+        encryptedMedia: !!encryptedMedia,
+        fileName: fileName ? String(fileName).slice(0, 200) : null,
+        fileSize: fileSize != null ? Math.max(0, Number(fileSize) || 0) : null,
+        mimeType: mimeType ? String(mimeType).slice(0, 120) : null,
+        durationSec: durationSec != null ? Math.max(0, Number(durationSec) || 0) : null,
+        isEncrypted: !!isEncrypted,
+        encryptionVersion: isEncrypted ? Number(encryptionVersion) || 1 : 0,
+        senderDeviceId: senderDeviceId || req.deviceId || null,
+        encryptedPayloads: isEncrypted ? validEnvelopes : [],
         undelivered,
-        delivered: !!receiverOnline,
-        deliveredAt: receiverOnline ? now : null,
+        // Honest delivery receipt: NEVER mark delivered until recipient device acks!
+        delivered: false,
+        deliveredAt: null,
         read: false,
         replyTo: replyToId,
         viewOnce: isViewOnce,
         viewOnceOpened: false,
+        forwarded: !!forwarded,
+        expiresAt,
         clientMsgId: safeClientMsgId,
       });
     } catch (createErr) {
@@ -839,13 +949,26 @@ router.post('/send', auth, async (req, res) => {
       const payload = {
         _id: String(message._id),
         roomId: String(room),
+        conversationType: 'direct',
         senderId: String(req.userId),
         receiverId: String(receiverId),
         text: message.text,
         type: message.type,
         mediaUrl: signMediaUrl(message.mediaUrl),
-        delivered: !!message.delivered,
-        read: !!message.read,
+        encryptedMedia: !!message.encryptedMedia,
+        fileName: message.fileName,
+        fileSize: message.fileSize,
+        mimeType: message.mimeType,
+        durationSec: message.durationSec,
+        isEncrypted: !!message.isEncrypted,
+        encryptionVersion: message.encryptionVersion,
+        senderDeviceId: message.senderDeviceId,
+        encryptedPayloads: message.encryptedPayloads || [],
+        forwarded: !!message.forwarded,
+        expiresAt: message.expiresAt,
+        reactions: [],
+        delivered: false,
+        read: false,
         undelivered: !!message.undelivered,
         createdAt: message.createdAt
           ? new Date(message.createdAt).toISOString()
@@ -861,26 +984,47 @@ router.post('/send', auth, async (req, res) => {
         senderPhoto: actor.fromPhoto,
         senderGender: actor.fromGender,
       };
-      const receiverPayload = message.viewOnce
-        ? { ...payload, mediaUrl: null }
+      const senderScopedPayload = message.isEncrypted
+        ? {
+            ...payload,
+            encryptedPayloads: (payload.encryptedPayloads || []).filter(
+              (p) => String(p.recipientUserId) === String(req.userId),
+            ),
+          }
         : payload;
+      const receiverScopedPayload = {
+        ...(message.viewOnce ? { ...payload, mediaUrl: null } : payload),
+        ...(message.isEncrypted
+          ? {
+              encryptedPayloads: (payload.encryptedPayloads || []).filter(
+                (p) => String(p.recipientUserId) === String(receiverId),
+              ),
+            }
+          : {}),
+      };
 
       // Instant ack to sender
-      notifyUser(io, req.userId, 'chat:message', payload);
+      notifyUser(io, req.userId, 'chat:message', senderScopedPayload);
 
       if (!undelivered) {
-        notifyUser(io, receiverId, 'chat:message', receiverPayload);
-        if (message.delivered) {
-          notifyUser(io, req.userId, 'chat:delivered', {
-            by: String(receiverId),
-            roomId: room,
-            messageIds: [String(message._id)],
-          });
-        }
+        notifyUser(io, receiverId, 'chat:message', receiverScopedPayload);
+        const safePreview = message.isEncrypted
+          ? message.type === 'image'
+            ? '📷 Encrypted photo'
+            : message.type === 'video'
+              ? '🎬 Encrypted video'
+              : message.type === 'audio'
+                ? '🎵 Voice message'
+                : message.type === 'document'
+                  ? '📎 Encrypted document'
+                  : '🔒 New encrypted message'
+          : message.text || 'New message';
         notifyUser(io, receiverId, 'chat:notification', {
           from: req.userId,
           roomId: room,
-          text: message.text,
+          text: message.isEncrypted ? '' : message.text,
+          preview: safePreview,
+          isEncrypted: !!message.isEncrypted,
           type: message.type,
           messageId: String(message._id),
           fromName: actor.fromName,
@@ -908,14 +1052,29 @@ router.post('/send', auth, async (req, res) => {
                   );
                 }
               }
-              const preview =
-                message.viewOnce
+              const preview = message.isEncrypted
+                ? message.viewOnce
+                  ? '📷 View once photo'
+                  : message.type === 'image'
+                    ? '📷 Encrypted photo'
+                    : message.type === 'video'
+                      ? '🎬 Encrypted video'
+                      : message.type === 'audio'
+                        ? '🎵 Voice message'
+                        : message.type === 'document'
+                          ? '📎 Encrypted document'
+                          : 'New encrypted message'
+                : message.viewOnce
                   ? '📷 View once photo'
                   : message.type === 'image'
                     ? '📷 Photo'
-                    : message.type === 'audio'
-                      ? '🎵 Voice message'
-                      : message.text || 'New message';
+                    : message.type === 'video'
+                      ? '🎬 Video'
+                      : message.type === 'audio'
+                        ? '🎵 Voice message'
+                        : message.type === 'document'
+                          ? '📎 Document'
+                          : message.text || 'New message';
               void createNotification(io, {
                 userId: receiverId,
                 type: 'chat',
@@ -1114,7 +1273,7 @@ router.post('/view-once/:messageId', auth, async (req, res) => {
 //   scope: "me"       — hide from your chat only (any message)
 // Body: { messageIds: string[], scope?: "me" | "everyone" }
 // ─────────────────────────────────────────────
-router.post('/delete', auth, async (req, res) => {
+router.post('/delete', auth, chatMutationLimiter, async (req, res) => {
   try {
     const messageIds = Array.isArray(req.body.messageIds) ? req.body.messageIds : [];
     const scope = req.body.scope === 'everyone' ? 'everyone' : 'me';
@@ -1630,6 +1789,658 @@ router.delete('/conversation/:otherUserId', auth, async (req, res) => {
     res.json({ success: true, deleted: true });
   } catch (err) {
     console.error('chat/conversation delete error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/ack-delivered
+// Honest delivery receipt: marks delivered ONLY when recipient device acks
+// ─────────────────────────────────────────────
+router.post('/ack-delivered', auth, async (req, res) => {
+  try {
+    const mongoose = require('mongoose');
+    const rawIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+    const validIds = rawIds.filter((id) => isValidObjectId(String(id || ''))).slice(0, 200);
+    if (!validIds.length) return res.json({ ok: true, updated: 0 });
+
+    const myObjId = new mongoose.Types.ObjectId(req.userId);
+    const objIds = validIds.map((id) => new mongoose.Types.ObjectId(id));
+    const messages = await Message.find({
+      _id: { $in: objIds },
+      receiverId: myObjId,
+      delivered: { $ne: true },
+      undelivered: { $ne: true },
+    })
+      .select('_id senderId roomId')
+      .lean();
+
+    if (!messages.length) return res.json({ ok: true, updated: 0 });
+    const now = new Date();
+    await Message.updateMany(
+      { _id: { $in: messages.map((m) => m._id) } },
+      { $set: { delivered: true, deliveredAt: now } },
+    );
+
+    const io = req.app.get('io');
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      const bySender = new Map();
+      for (const m of messages) {
+        const key = `${String(m.senderId)}|${String(m.roomId)}`;
+        if (!bySender.has(key)) bySender.set(key, { senderId: String(m.senderId), roomId: String(m.roomId), ids: [] });
+        bySender.get(key).ids.push(String(m._id));
+      }
+      for (const { senderId, roomId: r, ids } of bySender.values()) {
+        notifyUser(io, senderId, 'chat:delivered', {
+          by: String(req.userId),
+          roomId: r,
+          messageIds: ids,
+          deliveredAt: now.toISOString(),
+        });
+      }
+    }
+    res.json({ ok: true, updated: messages.length });
+  } catch (err) {
+    console.error('ack-delivered error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/messages/:messageId/react  { emoji }
+// ─────────────────────────────────────────────
+router.post('/messages/:messageId/react', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const emoji = String(req.body?.emoji || '').trim().slice(0, 16);
+    if (!isValidObjectId(messageId)) return res.status(400).json({ error: 'Invalid messageId' });
+
+    const msg = await Message.findById(messageId);
+    if (!msg || msg.isDeleted) return res.status(404).json({ error: 'Message not found' });
+
+    const me = String(req.userId);
+    let participants = [];
+    if (msg.conversationType === 'group' && msg.groupId) {
+      const GroupConversation = require('../models/GroupConversation');
+      const group = await GroupConversation.findById(msg.groupId).select('members.userId').lean();
+      if (!group || !group.members.some((m) => String(m.userId) === me)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      participants = group.members.map((m) => String(m.userId));
+    } else {
+      if (String(msg.senderId) !== me && String(msg.receiverId) !== me) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      participants = [String(msg.senderId), String(msg.receiverId)];
+    }
+
+    const list = Array.isArray(msg.reactions) ? [...msg.reactions] : [];
+    const idx = list.findIndex((r) => String(r.userId) === me);
+    if (!emoji || (idx >= 0 && list[idx].emoji === emoji)) {
+      if (idx >= 0) list.splice(idx, 1);
+    } else if (idx >= 0) {
+      list[idx] = { userId: req.userId, emoji, createdAt: new Date() };
+    } else {
+      list.push({ userId: req.userId, emoji, createdAt: new Date() });
+    }
+    msg.reactions = list;
+    await msg.save();
+
+    const reactions = msg.reactions.map((r) => ({
+      userId: String(r.userId),
+      emoji: r.emoji,
+      createdAt: r.createdAt,
+    }));
+    const io = req.app.get('io');
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      for (const uid of new Set(participants)) {
+        notifyUser(io, uid, 'chat:reacted', {
+          messageId: String(msg._id),
+          roomId: msg.roomId,
+          reactions,
+        });
+      }
+    }
+    res.json({ ok: true, messageId: String(msg._id), reactions });
+  } catch (err) {
+    console.error('chat/react error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// PATCH /api/chat/messages/:messageId — sender edits within 15 minutes
+// ─────────────────────────────────────────────
+router.patch('/messages/:messageId', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    if (!isValidObjectId(messageId)) return res.status(400).json({ error: 'Invalid messageId' });
+
+    const msg = await Message.findById(messageId);
+    if (!msg || msg.isDeleted) return res.status(404).json({ error: 'Message not found' });
+    if (String(msg.senderId) !== String(req.userId)) {
+      return res.status(403).json({ error: 'Only the sender can edit this message' });
+    }
+    if (Date.now() - new Date(msg.createdAt).getTime() > 15 * 60 * 1000) {
+      return res.status(403).json({ error: 'Messages can only be edited within 15 minutes' });
+    }
+
+    const { text, isEncrypted, encryptedPayloads, senderKeyEnvelope, senderDeviceId } = req.body || {};
+    if (isEncrypted && Array.isArray(encryptedPayloads) && encryptedPayloads.length) {
+      msg.isEncrypted = true;
+      msg.text = '';
+      if (senderDeviceId && typeof senderDeviceId === 'string') {
+        msg.senderDeviceId = senderDeviceId.trim().slice(0, 128);
+      }
+      msg.encryptedPayloads = encryptedPayloads.filter((p) => {
+        const rid = String(p?.recipientUserId || '');
+        return rid === String(msg.senderId) || rid === String(msg.receiverId);
+      });
+    } else if (isEncrypted && senderKeyEnvelope?.ciphertext) {
+      msg.isEncrypted = true;
+      msg.text = '';
+      if (senderDeviceId && typeof senderDeviceId === 'string') {
+        msg.senderDeviceId = senderDeviceId.trim().slice(0, 128);
+      }
+      msg.senderKeyEnvelope = senderKeyEnvelope;
+    } else if (typeof text === 'string' && text.trim()) {
+      msg.text = text.trim().slice(0, 4000);
+    } else {
+      return res.status(400).json({ error: 'Updated text or ciphertext is required' });
+    }
+    msg.editedAt = new Date();
+    await msg.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      const base = {
+        messageId: String(msg._id),
+        roomId: msg.roomId,
+        senderId: String(msg.senderId),
+        receiverId: msg.receiverId ? String(msg.receiverId) : null,
+        senderDeviceId: msg.senderDeviceId || null,
+        editedAt: msg.editedAt.toISOString(),
+        isEncrypted: !!msg.isEncrypted,
+      };
+      if (msg.conversationType === 'group' && msg.groupId) {
+        const GroupConversation = require('../models/GroupConversation');
+        const group = await GroupConversation.findById(msg.groupId).select('members.userId').lean();
+        for (const m of group?.members || []) {
+          notifyUser(io, m.userId, 'chat:edited', {
+            ...base,
+            text: msg.text,
+            senderKeyEnvelope: msg.senderKeyEnvelope,
+          });
+        }
+      } else {
+        for (const uid of [String(msg.senderId), String(msg.receiverId)]) {
+          notifyUser(io, uid, 'chat:edited', {
+            ...base,
+            text: msg.text,
+            encryptedPayloads: (msg.encryptedPayloads || []).filter(
+              (p) => String(p.recipientUserId) === uid,
+            ),
+          });
+        }
+      }
+    }
+    res.json({ ok: true, messageId: String(msg._id), editedAt: msg.editedAt });
+  } catch (err) {
+    console.error('chat/edit error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/pin/:messageId  &  DELETE /api/chat/pin/:messageId
+// ─────────────────────────────────────────────
+router.post('/pin/:messageId', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    if (!isValidObjectId(messageId)) return res.status(400).json({ error: 'Invalid messageId' });
+    const msg = await Message.findById(messageId).lean();
+    if (!msg || msg.isDeleted) return res.status(404).json({ error: 'Message not found' });
+
+    const me = String(req.userId);
+    const io = req.app.get('io');
+    if (msg.conversationType === 'group' && msg.groupId) {
+      const GroupConversation = require('../models/GroupConversation');
+      const group = await GroupConversation.findById(msg.groupId);
+      if (!group || !group.members.some((m) => String(m.userId) === me)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const next = [...new Set([...group.pinnedMessageIds.map(String), String(msg._id)])].slice(-3);
+      group.pinnedMessageIds = next;
+      await group.save();
+      if (io) {
+        const { notifyUser } = require('../utils/realtime');
+        for (const m of group.members) {
+          notifyUser(io, m.userId, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+        }
+      }
+      return res.json({ ok: true, pinnedMessageIds: next });
+    }
+
+    if (String(msg.senderId) !== me && String(msg.receiverId) !== me) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const otherId = String(msg.senderId) === me ? String(msg.receiverId) : String(msg.senderId);
+    const state = await ensureConversationState(me, otherId);
+    const next = [...new Set([...(state.pinnedMessageIds || []).map(String), String(msg._id)])].slice(-3);
+    const ConversationState = require('../models/ConversationState');
+    await Promise.all([
+      ConversationState.updateOne({ userId: me, otherUserId: otherId }, { $set: { pinnedMessageIds: next, roomId: msg.roomId } }, { upsert: true }),
+      ConversationState.updateOne({ userId: otherId, otherUserId: me }, { $set: { pinnedMessageIds: next, roomId: msg.roomId } }, { upsert: true }),
+    ]);
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      notifyUser(io, me, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+      notifyUser(io, otherId, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+    }
+    res.json({ ok: true, pinnedMessageIds: next });
+  } catch (err) {
+    console.error('chat/pin error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.delete('/pin/:messageId', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    if (!isValidObjectId(messageId)) return res.status(400).json({ error: 'Invalid messageId' });
+    const msg = await Message.findById(messageId).lean();
+    if (!msg) return res.status(404).json({ error: 'Message not found' });
+
+    const me = String(req.userId);
+    const io = req.app.get('io');
+    if (msg.conversationType === 'group' && msg.groupId) {
+      const GroupConversation = require('../models/GroupConversation');
+      const group = await GroupConversation.findById(msg.groupId);
+      if (!group || !group.members.some((m) => String(m.userId) === me)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const next = group.pinnedMessageIds.map(String).filter((id) => id !== String(msg._id));
+      group.pinnedMessageIds = next;
+      await group.save();
+      if (io) {
+        const { notifyUser } = require('../utils/realtime');
+        for (const m of group.members) {
+          notifyUser(io, m.userId, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+        }
+      }
+      return res.json({ ok: true, pinnedMessageIds: next });
+    }
+
+    if (String(msg.senderId) !== me && String(msg.receiverId) !== me) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const otherId = String(msg.senderId) === me ? String(msg.receiverId) : String(msg.senderId);
+    const ConversationState = require('../models/ConversationState');
+    const state = await ConversationState.findOne({ userId: me, otherUserId: otherId }).lean();
+    const next = (state?.pinnedMessageIds || []).map(String).filter((id) => id !== String(msg._id));
+    await Promise.all([
+      ConversationState.updateOne({ userId: me, otherUserId: otherId }, { $set: { pinnedMessageIds: next } }),
+      ConversationState.updateOne({ userId: otherId, otherUserId: me }, { $set: { pinnedMessageIds: next } }),
+    ]);
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      notifyUser(io, me, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+      notifyUser(io, otherId, 'chat:pinned', { roomId: msg.roomId, pinnedMessageIds: next });
+    }
+    res.json({ ok: true, pinnedMessageIds: next });
+  } catch (err) {
+    console.error('chat/unpin error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/disappearing/:otherUserId  { ttlSec }
+// ─────────────────────────────────────────────
+const ALLOWED_DISAPPEARING_TTL = new Set([0, 86400, 604800, 7776000]);
+router.post('/disappearing/:otherUserId', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { otherUserId } = req.params;
+    const ttlSec = Number(req.body?.ttlSec);
+    if (!isValidObjectId(otherUserId) || otherUserId === String(req.userId)) {
+      return res.status(400).json({ error: 'Invalid otherUserId' });
+    }
+    if (!ALLOWED_DISAPPEARING_TTL.has(ttlSec)) {
+      return res.status(400).json({ error: 'ttlSec must be 0, 86400, 604800, or 7776000' });
+    }
+    const ConversationState = require('../models/ConversationState');
+    const room = roomId(req.userId, otherUserId);
+    await Promise.all([
+      ConversationState.updateOne(
+        { userId: req.userId, otherUserId },
+        { $set: { disappearingTtlSec: ttlSec, roomId: room } },
+        { upsert: true },
+      ),
+      ConversationState.updateOne(
+        { userId: otherUserId, otherUserId: req.userId },
+        { $set: { disappearingTtlSec: ttlSec, roomId: room } },
+        { upsert: true },
+      ),
+    ]);
+    const io = req.app.get('io');
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      notifyUser(io, req.userId, 'chat:disappearing', { roomId: room, ttlSec });
+      notifyUser(io, otherUserId, 'chat:disappearing', { roomId: room, ttlSec });
+    }
+    res.json({ ok: true, ttlSec });
+  } catch (err) {
+    console.error('chat/disappearing error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// GET /api/chat/meta/:otherUserId — pinned IDs & disappearing timer
+// ─────────────────────────────────────────────
+router.get('/meta/:otherUserId', auth, async (req, res) => {
+  try {
+    const { otherUserId } = req.params;
+    if (!isValidObjectId(otherUserId)) return res.status(400).json({ error: 'Invalid otherUserId' });
+    const ConversationState = require('../models/ConversationState');
+    const state = await ConversationState.findOne({
+      userId: req.userId,
+      otherUserId,
+    })
+      .select('pinnedMessageIds disappearingTtlSec muted archived')
+      .lean();
+    res.json({
+      pinnedMessageIds: (state?.pinnedMessageIds || []).map(String),
+      disappearingTtlSec: state?.disappearingTtlSec || 0,
+      muted: !!state?.muted,
+      archived: !!state?.archived,
+      pinned: !!state?.pinned,
+    });
+  } catch (err) {
+    console.error('chat/meta error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/pin-conversation/:otherUserId  { pinned: boolean }
+// Pins or unpins a 1:1 conversation in caller's own chat list (max 5)
+// ─────────────────────────────────────────────
+router.post('/pin-conversation/:otherUserId', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const { otherUserId } = req.params;
+    if (!isValidObjectId(otherUserId) || otherUserId === String(req.userId)) {
+      return res.status(400).json({ error: 'Invalid otherUserId' });
+    }
+    const pinned = req.body?.pinned === true;
+    const ConversationState = require('../models/ConversationState');
+    const room = roomId(req.userId, otherUserId);
+
+    if (pinned) {
+      const existingCount = await ConversationState.countDocuments({
+        userId: req.userId,
+        pinned: true,
+        otherUserId: { $ne: otherUserId },
+      });
+      if (existingCount >= 5) {
+        return res.status(400).json({ error: 'You can pin up to 5 conversations', code: 'PIN_LIMIT' });
+      }
+    }
+
+    const pinnedAt = pinned ? new Date() : null;
+    await ConversationState.updateOne(
+      { userId: req.userId, otherUserId },
+      { $set: { pinned, pinnedAt, roomId: room } },
+      { upsert: true },
+    );
+
+    const io = req.app?.get?.('io');
+    if (io) {
+      const { notifyUser } = require('../utils/realtime');
+      notifyUser(io, req.userId, 'chat:conversation-pinned', {
+        otherUserId: String(otherUserId),
+        roomId: room,
+        pinned,
+        pinnedAt: pinnedAt ? pinnedAt.toISOString() : null,
+      });
+    }
+    res.json({ ok: true, pinned, pinnedAt });
+  } catch (err) {
+    console.error('chat/pin-conversation error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// POST /api/chat/forward
+// Forwards a message to a 1:1 user OR a group (strictly validated)
+// ─────────────────────────────────────────────
+router.post('/forward', auth, chatMutationLimiter, async (req, res) => {
+  try {
+    const {
+      targetUserId,
+      targetGroupId,
+      text = '',
+      type = 'text',
+      mediaUrl = null,
+      isEncrypted = false,
+      encryptionVersion = 0,
+      senderDeviceId = null,
+      encryptedPayloads = [],
+      senderKeyEnvelope = null,
+      encryptedMedia = false,
+      fileName = null,
+      fileSize = null,
+      mimeType = null,
+      durationSec = null,
+    } = req.body || {};
+
+    const safeType = ['text', 'image', 'video', 'audio', 'document'].includes(type)
+      ? type
+      : 'text';
+    const persistentMediaUrl = mediaUrl ? normalizeMessageMediaUrl(mediaUrl) : null;
+    const io = req.app.get('io');
+    const User = require('../models/User');
+    const { notifyUser, actorPayload } = require('../utils/realtime');
+    const actor = io ? await actorPayload(User, req.userId).catch(() => null) : null;
+
+    if (targetGroupId) {
+      if (!isValidObjectId(String(targetGroupId))) {
+        return res.status(400).json({ error: 'Invalid targetGroupId' });
+      }
+      const GroupConversation = require('../models/GroupConversation');
+      const group = await GroupConversation.findById(targetGroupId);
+      if (!group || !group.members.some((m) => String(m.userId) === String(req.userId))) {
+        return res.status(403).json({ error: 'Not a member of target group' });
+      }
+      const room = `group:${group._id}`;
+      const expiresAt =
+        group.disappearingTtlSec > 0
+          ? new Date(Date.now() + group.disappearingTtlSec * 1000)
+          : null;
+      const msg = await Message.create({
+        roomId: room,
+        conversationType: 'group',
+        groupId: group._id,
+        senderId: req.userId,
+        receiverId: null,
+        text: isEncrypted ? '' : String(text || '').slice(0, 4000),
+        type: safeType,
+        mediaUrl: persistentMediaUrl,
+        encryptedMedia: !!encryptedMedia,
+        fileName: fileName ? String(fileName).slice(0, 200) : null,
+        fileSize: fileSize != null ? Math.max(0, Number(fileSize) || 0) : null,
+        mimeType: mimeType ? String(mimeType).slice(0, 120) : null,
+        durationSec: durationSec != null ? Math.max(0, Number(durationSec) || 0) : null,
+        isEncrypted: !!isEncrypted,
+        encryptionVersion: isEncrypted ? Number(encryptionVersion) || 1 : 0,
+        senderDeviceId: senderDeviceId || req.deviceId || null,
+        senderKeyEnvelope: isEncrypted && senderKeyEnvelope ? senderKeyEnvelope : undefined,
+        delivered: false,
+        deliveredAt: null,
+        read: false,
+        forwarded: true,
+        expiresAt,
+      });
+      if (persistentMediaUrl) void markMediaPrivate(persistentMediaUrl);
+      group.lastMessageAt = new Date();
+      await group.save();
+
+      const payload = {
+        _id: String(msg._id),
+        roomId: room,
+        conversationType: 'group',
+        groupId: String(group._id),
+        senderId: String(req.userId),
+        senderName: actor?.fromName || 'User',
+        senderPhoto: actor?.fromPhoto || '',
+        text: msg.text,
+        type: msg.type,
+        mediaUrl: signMediaUrl(msg.mediaUrl),
+        encryptedMedia: !!msg.encryptedMedia,
+        fileName: msg.fileName,
+        fileSize: msg.fileSize,
+        mimeType: msg.mimeType,
+        durationSec: msg.durationSec,
+        isEncrypted: !!msg.isEncrypted,
+        encryptionVersion: msg.encryptionVersion,
+        senderKeyEnvelope: msg.senderKeyEnvelope,
+        forwarded: true,
+        expiresAt: msg.expiresAt,
+        reactions: [],
+        delivered: false,
+        createdAt: msg.createdAt.toISOString(),
+      };
+      if (io) {
+        for (const m of group.members) {
+          notifyUser(io, m.userId, 'group:message', payload);
+        }
+      }
+      return res.status(201).json({ ok: true, message: payload });
+    }
+
+    const peerId = String(targetUserId || '').trim();
+    if (!isValidObjectId(peerId) || peerId === String(req.userId)) {
+      return res.status(400).json({ error: 'Valid targetUserId or targetGroupId is required' });
+    }
+    const block = await getBlockState(req.userId, peerId);
+    if (block.iBlocked) {
+      return res.status(403).json({ error: 'Unblock this person to forward messages', code: 'BLOCKED' });
+    }
+    const undelivered = !!block.theyBlocked;
+    const room = roomId(req.userId, peerId);
+    const validEnvelopes =
+      isEncrypted && Array.isArray(encryptedPayloads)
+        ? encryptedPayloads.filter((p) => {
+            const rid = String(p?.recipientUserId || '').trim();
+            return (
+              (rid === String(req.userId) || rid === peerId) &&
+              typeof p?.ciphertext === 'string' &&
+              p.ciphertext.length > 0 &&
+              typeof p?.nonce === 'string' &&
+              p.nonce.length > 0
+            );
+          })
+        : [];
+    if (!isEncrypted && !text && !persistentMediaUrl) {
+      return res.status(400).json({ error: 'Message content is required' });
+    }
+
+    const ConversationState = require('../models/ConversationState');
+    const convState = await ConversationState.findOne({
+      userId: req.userId,
+      otherUserId: peerId,
+    })
+      .select('disappearingTtlSec')
+      .lean();
+    const expiresAt =
+      convState?.disappearingTtlSec > 0
+        ? new Date(Date.now() + convState.disappearingTtlSec * 1000)
+        : null;
+
+    const msg = await Message.create({
+      roomId: room,
+      conversationType: 'direct',
+      senderId: req.userId,
+      receiverId: peerId,
+      text: isEncrypted ? '' : String(text || '').slice(0, 4000),
+      type: safeType,
+      mediaUrl: persistentMediaUrl,
+      encryptedMedia: !!encryptedMedia,
+      fileName: fileName ? String(fileName).slice(0, 200) : null,
+      fileSize: fileSize != null ? Math.max(0, Number(fileSize) || 0) : null,
+      mimeType: mimeType ? String(mimeType).slice(0, 120) : null,
+      durationSec: durationSec != null ? Math.max(0, Number(durationSec) || 0) : null,
+      isEncrypted: !!isEncrypted,
+      encryptionVersion: isEncrypted ? Number(encryptionVersion) || 1 : 0,
+      senderDeviceId: senderDeviceId || req.deviceId || null,
+      encryptedPayloads: isEncrypted ? validEnvelopes : [],
+      undelivered,
+      delivered: false,
+      deliveredAt: null,
+      read: false,
+      forwarded: true,
+      expiresAt,
+    });
+    if (persistentMediaUrl) void markMediaPrivate(persistentMediaUrl);
+
+    const basePayload = {
+      _id: String(msg._id),
+      roomId: room,
+      conversationType: 'direct',
+      senderId: String(req.userId),
+      receiverId: peerId,
+      text: msg.text,
+      type: msg.type,
+      mediaUrl: signMediaUrl(msg.mediaUrl),
+      encryptedMedia: !!msg.encryptedMedia,
+      fileName: msg.fileName,
+      fileSize: msg.fileSize,
+      mimeType: msg.mimeType,
+      durationSec: msg.durationSec,
+      isEncrypted: !!msg.isEncrypted,
+      encryptionVersion: msg.encryptionVersion,
+      senderDeviceId: msg.senderDeviceId,
+      encryptedPayloads: msg.encryptedPayloads || [],
+      forwarded: true,
+      expiresAt: msg.expiresAt,
+      reactions: [],
+      delivered: false,
+      read: false,
+      undelivered,
+      createdAt: msg.createdAt.toISOString(),
+      fromName: actor?.fromName || 'Someone',
+      fromPhoto: actor?.fromPhoto || '',
+      fromGender: actor?.fromGender || '',
+    };
+    if (io) {
+      const senderScoped = msg.isEncrypted
+        ? {
+            ...basePayload,
+            encryptedPayloads: basePayload.encryptedPayloads.filter(
+              (p) => String(p.recipientUserId) === String(req.userId),
+            ),
+          }
+        : basePayload;
+      notifyUser(io, req.userId, 'chat:message', senderScoped);
+      if (!undelivered) {
+        const receiverScoped = msg.isEncrypted
+          ? {
+              ...basePayload,
+              encryptedPayloads: basePayload.encryptedPayloads.filter(
+                (p) => String(p.recipientUserId) === peerId,
+              ),
+            }
+          : basePayload;
+        notifyUser(io, peerId, 'chat:message', receiverScoped);
+      }
+    }
+    res.status(201).json({ ok: true, message: shapeViewOnceForViewer(basePayload, req.userId) });
+  } catch (err) {
+    console.error('chat/forward error:', err);
     res.status(500).json({ error: 'Server error' });
   }
 });

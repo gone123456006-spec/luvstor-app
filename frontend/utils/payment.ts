@@ -186,3 +186,170 @@ export async function fetchTokenPacks(
     tokenPack10PurchaseCount: Number(data?.tokenPack10PurchaseCount) || 0,
   };
 }
+
+export type PaymentReceipt = {
+  id: string;
+  invoiceNumber: string;
+  type: 'subscription' | 'discover_premium' | 'token_pack' | 'chat_pass';
+  title: string;
+  planId?: string | null;
+  periodId?: string | null;
+  packId?: string | null;
+  tokensCredited?: number;
+  durationDays?: number;
+  amountInr: number;
+  amountPaise: number;
+  currency: string;
+  gstRatePercent: number;
+  taxableAmountInr: number;
+  cgstInr: number;
+  sgstInr: number;
+  gstTotalInr: number;
+  sacCode: string;
+  sellerName: string;
+  sellerGstin: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  paymentMethod: string;
+  status: 'paid' | 'refunded' | 'failed';
+  customerEmail: string;
+  customerName: string;
+  paidAt: string | null;
+};
+
+/** Fetch authenticated user's verified payment & GST-ready receipt history. */
+export async function fetchPaymentHistory(
+  token: string,
+): Promise<PaymentReceipt[]> {
+  const data = await apiRequest('/api/payment/history', token);
+  return Array.isArray(data?.transactions) ? data.transactions : [];
+}
+
+/** Recover a paid ₹10 24h Chat Pass order if checkout closed before verify. */
+export async function recoverDailyChatPassOrder(
+  authToken: string,
+  orderId: string,
+): Promise<{
+  success: boolean;
+  hasDailyChatPass?: boolean;
+  dailyChatPassExpiresAt?: string;
+  error?: string;
+  orderId?: string;
+}> {
+  try {
+    const verified = await apiRequest('/api/payment/chat-pass/recover', authToken, {
+      method: 'POST',
+      body: JSON.stringify({ orderId }),
+    });
+    if (verified?.success && verified?.verified) {
+      return {
+        success: true,
+        hasDailyChatPass: true,
+        dailyChatPassExpiresAt: verified.dailyChatPassExpiresAt,
+        orderId,
+      };
+    }
+    return { success: false, error: 'Recovery failed', orderId };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error?.message || 'Could not recover chat pass payment',
+      orderId,
+    };
+  }
+}
+
+/** Purchase the ₹10 24-Hour Unlimited Chat Pass via Razorpay. */
+export async function initiateDailyChatPassPurchase(
+  authToken: string,
+  userName: string,
+  userEmail: string,
+): Promise<{
+  success: boolean;
+  hasDailyChatPass?: boolean;
+  dailyChatPassExpiresAt?: string;
+  error?: string;
+  orderId?: string;
+}> {
+  let orderId: string | undefined;
+  try {
+    if (!isRazorpayAvailable || !RazorpayCheckout) {
+      return {
+        success: false,
+        error: 'Payments need the Luvstor APK (Razorpay is not in Expo Go).',
+      };
+    }
+
+    const order = await apiRequest('/api/payment/chat-pass/create-order', authToken, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (!order?.success || !order?.orderId) {
+      return {
+        success: false,
+        error: order?.error || 'Failed to create payment order',
+      };
+    }
+    orderId = String(order.orderId);
+
+    const payment: RazorpayPaymentResponse = await RazorpayCheckout.open({
+      description: '24-Hour Unlimited Chat Pass',
+      currency: order.currency || 'INR',
+      key: order.keyId,
+      amount: order.amount,
+      name: 'Luvstor',
+      order_id: order.orderId,
+      prefill: {
+        name: userName || 'User',
+        email: userEmail || '',
+      },
+      theme: { color: '#6750A4' },
+      retry: { enabled: true, max_count: 2 },
+      ...razorpayCheckoutMethods(),
+    });
+
+    try {
+      const verified = await apiRequest('/api/payment/chat-pass/verify', authToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          razorpay_order_id: payment.razorpay_order_id,
+          razorpay_payment_id: payment.razorpay_payment_id,
+          razorpay_signature: payment.razorpay_signature,
+        }),
+      });
+      if (verified?.success && verified?.verified) {
+        return {
+          success: true,
+          hasDailyChatPass: true,
+          dailyChatPassExpiresAt: verified.dailyChatPassExpiresAt,
+          orderId,
+        };
+      }
+      return { success: false, error: 'Verification failed', orderId };
+    } catch (verifyErr: any) {
+      const recovered = await recoverDailyChatPassOrder(authToken, orderId);
+      if (recovered.success) return recovered;
+      return {
+        success: false,
+        error: verifyErr?.message || 'Verification failed',
+        orderId,
+      };
+    }
+  } catch (error: any) {
+    if (
+      error?.code === 0 ||
+      /cancel/i.test(String(error?.description || error?.message || ''))
+    ) {
+      return { success: false, error: 'Payment cancelled', orderId };
+    }
+    if (orderId) {
+      const recovered = await recoverDailyChatPassOrder(authToken, orderId);
+      if (recovered.success) return recovered;
+    }
+    return {
+      success: false,
+      error: error?.description || error?.message || 'Payment failed',
+      orderId,
+    };
+  }
+}

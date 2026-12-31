@@ -61,14 +61,17 @@ function summarizeOrders(orders, days) {
     if (o.kind === 'tokens') addTo(byPack, o.packId || 'unknown', o.amount);
   }
   const payers = new Set(orders.map((o) => o.userId).filter(Boolean)).size;
+  const roundedKind = roundRows(byKind);
   return {
     total: round2(total),
     orders: orders.length,
     payers,
     averageOrder: orders.length ? round2(total / orders.length) : 0,
-    subscriptions: roundRows(byKind).subscription || { amount: 0, count: 0 },
-    tokens: roundRows(byKind).tokens || { amount: 0, count: 0 },
-    other: roundRows(byKind).other || { amount: 0, count: 0 },
+    subscriptions: roundedKind.subscription || { amount: 0, count: 0 },
+    tokens: roundedKind.tokens || { amount: 0, count: 0 },
+    discoverPremium: roundedKind.discover_premium || { amount: 0, count: 0 },
+    chatPass: roundedKind.chat_pass || { amount: 0, count: 0 },
+    other: roundedKind.other || { amount: 0, count: 0 },
     byPlan: roundRows(byPlan),
     byPack: roundRows(byPack),
     series: buildSeries(orders, days),

@@ -99,21 +99,12 @@ export default function TabLayout() {
     }
   }, [user, router]);
 
-  // New users must finish Create profile, then the one-time Enable Location
-  // screen, before Discover / home tabs
+  // New users must finish Create profile before Discover / home tabs.
+  // Location & notifications use native OS dialogs on app open (no custom /enable-location gate).
   useEffect(() => {
     let cancelled = false;
     const passProfileGate = async () => {
-      const token = await getAuthToken();
-      const needsLocation =
-        !!token && !!user?.id && (await needsLocationSetup(token, user.id));
-      if (cancelled) return;
-      if (needsLocation) {
-        setProfileGate('need-location');
-        router.replace('/enable-location');
-        return;
-      }
-      setProfileGate('ok');
+      if (!cancelled) setProfileGate('ok');
     };
     (async () => {
       if (!user?.email) {

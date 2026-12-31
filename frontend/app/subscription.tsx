@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React from "react";
 import {
     ActivityIndicator,
@@ -25,6 +25,12 @@ import Svg, {
     Stop,
     LinearGradient as SvgLinearGradient,
 } from "react-native-svg";
+import PaymentTrustStrip from "../components/PaymentTrustStrip";
+import { SmoothBottomSheet } from "../components/SmoothPopup";
+import {
+    fetchPaymentHistory,
+    type PaymentReceipt,
+} from "../utils/payment";
 import {
     getAuthToken,
     getCurrentAuthUser,
@@ -377,10 +383,61 @@ const FEATURE_ICONS: Record<
   tokenBonus: "pricetag-outline",
   dailySpin: "sync-outline",
   discoverBoost: "compass-outline",
+  discoverExtra: "people-outline",
+  dailyLikes: "heart-outline",
   topSpotDaily: "star-outline",
   calls: "mic-outline",
   badge: "shield-checkmark-outline",
 };
+
+const CONTEXTUAL_REASONS: Record<
+  string,
+  { title: string; subtitle: string; icon: React.ComponentProps<typeof Ionicons>["name"] }
+> = {
+  likes_limit: {
+    title: "Daily limit reached — go unlimited",
+    subtitle:
+      "Gold, Platinum & Black unlock unlimited daily likes plus all 50 extra Discover profiles.",
+    icon: "heart",
+  },
+  profile_views: {
+    title: "See who viewed your profile",
+    subtitle:
+      "Gold, Platinum & Black reveal every profile visitor plus unlimited likes.",
+    icon: "eye",
+  },
+  discover_extra: {
+    title: "50 extra Discover profiles included",
+    subtitle:
+      "Gold, Platinum & Black include Discover Plus free — no extra ₹49/week needed.",
+    icon: "people",
+  },
+  unlimited_chat: {
+    title: "Unlock unlimited chat",
+    subtitle:
+      "Platinum & Black remove chat timers and token costs completely.",
+    icon: "chatbubbles",
+  },
+  explore_prefs: {
+    title: "Unlock Explore filters",
+    subtitle:
+      "Gold, Platinum & Black include gender & verified-only filters in Explore.",
+    icon: "options",
+  },
+};
+
+function formatReceiptDate(iso: string | null) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
 
 function getPlanCardTheme(id: SubscriptionPlanId): PlanCardTheme | null {
   if (
@@ -823,6 +880,15 @@ function MetalSlideShine({
 
 export default function SubscriptionScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ reason?: string; focus?: string }>();
+  const reasonKey = String(
+    Array.isArray(params.reason) ? params.reason[0] : params.reason || "",
+  ).trim();
+  const focusParam = String(
+    Array.isArray(params.focus) ? params.focus[0] : params.focus || "",
+  ).trim();
+  const contextualBanner = CONTEXTUAL_REASONS[reasonKey] || null;
+
   const [loading, setLoading] = React.useState(true);
   const [buying, setBuying] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<SubscriptionStatus | null>(null);
@@ -836,7 +902,12 @@ export default function SubscriptionScreen() {
     React.useState<SubscriptionPlanId>("free");
   const [userName, setUserName] = React.useState("");
   const [userEmail, setUserEmail] = React.useState("");
+  const [billingHistory, setBillingHistory] = React.useState<PaymentReceipt[]>([]);
+  const [selectedReceipt, setSelectedReceipt] =
+    React.useState<PaymentReceipt | null>(null);
   const scrollX = React.useRef(new Animated.Value(0)).current;
+  const planScrollRef = React.useRef<any>(null);
+  const didAutoFocusRef = React.useRef(false);
   const shineBurst = React.useRef(new Animated.Value(0)).current;
   const shineBurstRef = React.useRef<() => void>(() => {});
 
@@ -890,12 +961,16 @@ export default function SubscriptionScreen() {
       let lastErr: string | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const [plansRes, sub] = await Promise.all([
+          const [plansRes, sub, history] = await Promise.all([
             fetchSubscriptionPlans(),
             token ? fetchSubscriptionStatus(token) : Promise.resolve(null),
+            token
+              ? fetchPaymentHistory(token).catch(() => [] as PaymentReceipt[])
+              : Promise.resolve([] as PaymentReceipt[]),
           ]);
           planData = plansRes;
           if (sub) setStatus(sub);
+          setBillingHistory(history);
           lastErr = null;
           break;
         } catch (e: any) {
@@ -928,6 +1003,46 @@ export default function SubscriptionScreen() {
     React.useCallback(() => {
       load();
     }, [load]),
+  );
+
+  React.useEffect(() => {
+    if (loading || !plans.length || didAutoFocusRef.current) return;
+    const targetPlan = focusParam || (reasonKey ? "gold" : "");
+    if (!targetPlan) return;
+    const idx = PLAN_ORDER.indexOf(targetPlan as SubscriptionPlanId);
+    if (idx <= 0) return;
+    didAutoFocusRef.current = true;
+    const t = setTimeout(() => {
+      planScrollRef.current?.scrollTo?.({
+        x: idx * (CARD_WIDTH + CARD_GAP),
+        animated: true,
+      });
+      setFocusedPlanId(targetPlan as SubscriptionPlanId);
+    }, 220);
+    return () => clearTimeout(t);
+  }, [loading, plans.length, focusParam, reasonKey]);
+
+  const openSupportForOrder = React.useCallback(
+    (opts: {
+      orderId?: string;
+      paymentId?: string;
+      item?: string;
+      amount?: number | string;
+    }) => {
+      setSelectedReceipt(null);
+      setTimeout(() => {
+        const qs = new URLSearchParams({
+          tab: "ticket",
+          category: "Billing",
+          ...(opts.orderId ? { orderId: opts.orderId } : {}),
+          ...(opts.paymentId ? { paymentId: opts.paymentId } : {}),
+          ...(opts.item ? { item: opts.item } : {}),
+          ...(opts.amount != null ? { amount: String(opts.amount) } : {}),
+        }).toString();
+        router.push(`/help-support?${qs}` as any);
+      }, 180);
+    },
+    [router],
   );
 
   async function handleSubscribe(planId: SubscriptionPlanId) {
@@ -965,12 +1080,30 @@ export default function SubscriptionScreen() {
 
       if (!result.success) {
         if (result.error !== "Payment cancelled") {
-          Alert.alert("Subscription failed", result.error || "Try again");
+          if (result.orderId) {
+            Alert.alert("Subscription failed", result.error || "Try again", [
+              { text: "Close", style: "cancel" },
+              {
+                text: "Get Help",
+                onPress: () =>
+                  openSupportForOrder({
+                    orderId: result.orderId,
+                    item: `${plan.name} — ${activePeriod?.label ?? selectedPeriod}`,
+                    amount: price,
+                  }),
+              },
+            ]);
+          } else {
+            Alert.alert("Subscription failed", result.error || "Try again");
+          }
         }
         return;
       }
 
       if (result.subscription) setStatus(result.subscription);
+      fetchPaymentHistory(token)
+        .then((rows) => setBillingHistory(rows))
+        .catch(() => {});
       const credited = result.subscription?.tokensCredited ?? 0;
       const periodLabel = activePeriod?.label.toLowerCase() ?? "plan";
       Alert.alert(
@@ -1007,6 +1140,24 @@ export default function SubscriptionScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scroll}
         >
+          {contextualBanner ? (
+            <View style={styles.contextBanner}>
+              <View style={styles.contextIconWrap}>
+                <Ionicons
+                  name={contextualBanner.icon}
+                  size={18}
+                  color="#F5D76E"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.contextTitle}>{contextualBanner.title}</Text>
+                <Text style={styles.contextSub}>
+                  {contextualBanner.subtitle}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           {showCurrentPlan ? (
             <View style={styles.currentCard}>
               <View style={styles.currentTop}>
@@ -1086,6 +1237,7 @@ export default function SubscriptionScreen() {
             </Text>
           </View>
           <Animated.ScrollView
+            ref={planScrollRef}
             horizontal
             showsHorizontalScrollIndicator={false}
             decelerationRate="fast"
@@ -1341,11 +1493,95 @@ export default function SubscriptionScreen() {
             })}
           </Animated.ScrollView>
 
-          <View style={styles.trustRow}>
-            <View style={styles.trustIconWrap}>
-              <Ionicons name="shield-checkmark" size={14} color="#A8B0B8" />
-            </View>
-            <Text style={styles.trustText}>Secure payments • 100% safe</Text>
+          <PaymentTrustStrip variant="dark" style={{ marginTop: 16, marginHorizontal: 16 }} />
+
+          <View style={styles.billingSection}>
+            <Text style={styles.billingSectionTitle}>
+              Billing History &amp; GST Receipts
+            </Text>
+            {billingHistory.length === 0 ? (
+              <View style={styles.billingEmptyCard}>
+                <Ionicons name="receipt-outline" size={22} color="#8E969E" />
+                <Text style={styles.billingEmptyText}>
+                  No payments yet. Your GST-ready receipts will appear here
+                  after your first purchase.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.billingListCard}>
+                {billingHistory.map((tx, idx) => (
+                  <View
+                    key={tx.id || tx.razorpayPaymentId || tx.razorpayOrderId}
+                    style={[
+                      styles.billingRow,
+                      idx > 0 && styles.billingRowBorder,
+                    ]}
+                  >
+                    <View style={styles.billingRowTop}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.billingItemTitle} numberOfLines={1}>
+                          {tx.title}
+                        </Text>
+                        <Text style={styles.billingMeta}>
+                          {formatReceiptDate(tx.paidAt)}
+                          {tx.invoiceNumber ? ` · ${tx.invoiceNumber}` : ""}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={styles.billingAmount}>
+                          ₹{Number(tx.amountInr).toFixed(2)}
+                        </Text>
+                        <View style={styles.paidPill}>
+                          <Text style={styles.paidPillText}>
+                            {String(tx.status || "paid").toUpperCase()}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    {tx.razorpayOrderId ? (
+                      <Text style={styles.billingOrderId} numberOfLines={1}>
+                        Order: {tx.razorpayOrderId}
+                      </Text>
+                    ) : null}
+                    <View style={styles.billingActions}>
+                      <TouchableOpacity
+                        style={styles.receiptBtn}
+                        activeOpacity={0.8}
+                        onPress={() => setSelectedReceipt(tx)}
+                      >
+                        <Ionicons
+                          name="document-text-outline"
+                          size={14}
+                          color="#F1F1F1"
+                        />
+                        <Text style={styles.receiptBtnText}>GST Receipt</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.helpOrderBtn}
+                        activeOpacity={0.8}
+                        onPress={() =>
+                          openSupportForOrder({
+                            orderId: tx.razorpayOrderId,
+                            paymentId: tx.razorpayPaymentId,
+                            item: tx.title,
+                            amount: tx.amountInr,
+                          })
+                        }
+                      >
+                        <Ionicons
+                          name="help-circle-outline"
+                          size={14}
+                          color="#8AB4F8"
+                        />
+                        <Text style={styles.helpOrderBtnText}>
+                          Payment Issue? Get Help
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
 
           <TouchableOpacity
@@ -1360,10 +1596,143 @@ export default function SubscriptionScreen() {
 
           <Text style={styles.footnote}>
             * Black unlimited spins: fair-use cap of 500 spin tokens per day.
-            Voice & video calls are available with friends only on all plans.
+            Voice &amp; video calls are available with friends only on all plans.
+            Gold, Platinum &amp; Black include unlimited daily likes and all 50
+            extra Discover profiles.
           </Text>
         </ScrollView>
       )}
+
+      <SmoothBottomSheet
+        visible={!!selectedReceipt}
+        onClose={() => setSelectedReceipt(null)}
+      >
+        {selectedReceipt ? (
+          <View style={styles.receiptSheet}>
+            <View style={styles.receiptHandle} />
+            <View style={styles.receiptHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.receiptSheetTitle}>Tax Invoice / Receipt</Text>
+                <Text style={styles.receiptSheetSub}>
+                  {selectedReceipt.sellerName}
+                  {selectedReceipt.sellerGstin
+                    ? ` · GSTIN ${selectedReceipt.sellerGstin}`
+                    : ""}
+                </Text>
+              </View>
+              <View style={styles.paidPill}>
+                <Text style={styles.paidPillText}>
+                  {String(selectedReceipt.status || "paid").toUpperCase()}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.receiptCard}>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Invoice No.</Text>
+                <Text style={styles.receiptV}>
+                  {selectedReceipt.invoiceNumber || "—"}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Date</Text>
+                <Text style={styles.receiptV}>
+                  {formatReceiptDate(selectedReceipt.paidAt)}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>SAC Code</Text>
+                <Text style={styles.receiptV}>
+                  {selectedReceipt.sacCode || "998439"}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Item</Text>
+                <Text style={styles.receiptV} numberOfLines={2}>
+                  {selectedReceipt.title}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Order ID</Text>
+                <Text style={styles.receiptVMono} numberOfLines={1}>
+                  {selectedReceipt.razorpayOrderId || "—"}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Payment ID</Text>
+                <Text style={styles.receiptVMono} numberOfLines={1}>
+                  {selectedReceipt.razorpayPaymentId || "—"}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Method</Text>
+                <Text style={styles.receiptV}>
+                  {selectedReceipt.paymentMethod || "UPI / Card (Razorpay)"}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.receiptCard}>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>Taxable Value</Text>
+                <Text style={styles.receiptV}>
+                  ₹{Number(selectedReceipt.taxableAmountInr).toFixed(2)}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>
+                  CGST ({Number(selectedReceipt.gstRatePercent) / 2}%)
+                </Text>
+                <Text style={styles.receiptV}>
+                  ₹{Number(selectedReceipt.cgstInr).toFixed(2)}
+                </Text>
+              </View>
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptK}>
+                  SGST ({Number(selectedReceipt.gstRatePercent) / 2}%)
+                </Text>
+                <Text style={styles.receiptV}>
+                  ₹{Number(selectedReceipt.sgstInr).toFixed(2)}
+                </Text>
+              </View>
+              <View style={styles.receiptDivider} />
+              <View style={styles.receiptKv}>
+                <Text style={styles.receiptTotalLabel}>
+                  Total Paid (incl. {selectedReceipt.gstRatePercent}% GST)
+                </Text>
+                <Text style={styles.receiptTotalValue}>
+                  ₹{Number(selectedReceipt.amountInr).toFixed(2)}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.receiptHelpCta}
+              activeOpacity={0.85}
+              onPress={() =>
+                openSupportForOrder({
+                  orderId: selectedReceipt.razorpayOrderId,
+                  paymentId: selectedReceipt.razorpayPaymentId,
+                  item: selectedReceipt.title,
+                  amount: selectedReceipt.amountInr,
+                })
+              }
+            >
+              <Ionicons name="help-circle-outline" size={18} color="#111111" />
+              <Text style={styles.receiptHelpCtaText}>
+                Payment Issue? Get Help
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.receiptCloseBtn}
+              activeOpacity={0.7}
+              onPress={() => setSelectedReceipt(null)}
+            >
+              <Text style={styles.receiptCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+      </SmoothBottomSheet>
     </SafeAreaView>
   );
 }
@@ -1777,5 +2146,259 @@ const styles = StyleSheet.create({
     color: "#8AB4F8",
     textAlign: "center",
     textDecorationLine: "underline",
+  },
+  contextBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 4,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: "rgba(245,215,110,0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(245,215,110,0.32)",
+  },
+  contextIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(245,215,110,0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  contextTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: "#F5D76E",
+  },
+  contextSub: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: "#D8D8D8",
+    marginTop: 2,
+  },
+  billingSection: {
+    marginTop: 24,
+    marginHorizontal: 16,
+  },
+  billingSectionTitle: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: PAGE.secondary,
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+    marginBottom: 10,
+    paddingHorizontal: 4,
+  },
+  billingEmptyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: PAGE.surface,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: PAGE.border,
+  },
+  billingEmptyText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: PAGE.secondary,
+  },
+  billingListCard: {
+    backgroundColor: PAGE.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PAGE.border,
+    overflow: "hidden",
+  },
+  billingRow: {
+    padding: 14,
+  },
+  billingRowBorder: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: PAGE.border,
+  },
+  billingRowTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  billingItemTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: PAGE.text,
+  },
+  billingMeta: {
+    fontSize: 12,
+    color: PAGE.secondary,
+    marginTop: 2,
+  },
+  billingAmount: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: PAGE.text,
+  },
+  paidPill: {
+    marginTop: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "rgba(129,201,149,0.16)",
+  },
+  paidPillText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#81C995",
+    letterSpacing: 0.5,
+  },
+  billingOrderId: {
+    fontSize: 11.5,
+    color: "#8E969E",
+    marginTop: 6,
+  },
+  billingActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 10,
+  },
+  receiptBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: PAGE.surfaceAlt,
+  },
+  receiptBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: PAGE.text,
+  },
+  helpOrderBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+  },
+  helpOrderBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#8AB4F8",
+  },
+  receiptSheet: {
+    backgroundColor: "#1A1A1A",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
+    width: "100%",
+    maxWidth: 540,
+    alignSelf: "center",
+  },
+  receiptHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#444",
+    alignSelf: "center",
+    marginBottom: 14,
+  },
+  receiptHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    marginBottom: 14,
+  },
+  receiptSheetTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  receiptSheetSub: {
+    fontSize: 12,
+    color: PAGE.secondary,
+    marginTop: 2,
+  },
+  receiptCard: {
+    backgroundColor: PAGE.surface,
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: PAGE.border,
+    marginBottom: 12,
+    gap: 8,
+  },
+  receiptKv: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  receiptK: {
+    fontSize: 12.5,
+    color: PAGE.secondary,
+  },
+  receiptV: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: PAGE.text,
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  receiptVMono: {
+    fontSize: 11.5,
+    fontWeight: "500",
+    color: "#D0D7DE",
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  receiptDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: PAGE.border,
+    marginVertical: 4,
+  },
+  receiptTotalLabel: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  receiptTotalValue: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#81C995",
+  },
+  receiptHelpCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    paddingVertical: 13,
+    marginTop: 4,
+  },
+  receiptHelpCtaText: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: "#111111",
+  },
+  receiptCloseBtn: {
+    alignItems: "center",
+    paddingVertical: 12,
+    marginTop: 4,
+  },
+  receiptCloseText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: PAGE.secondary,
   },
 });
