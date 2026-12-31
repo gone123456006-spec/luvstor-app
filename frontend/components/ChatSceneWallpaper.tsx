@@ -97,7 +97,7 @@ function SceneWallpaperBase({ scene, dark }: { scene: ChatScene; dark: boolean }
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: scene.color }]}>
       <Image
-        source={scene.source}
+        source={scene.source as any}
         style={StyleSheet.absoluteFill}
         contentFit="cover"
         cachePolicy="memory-disk"

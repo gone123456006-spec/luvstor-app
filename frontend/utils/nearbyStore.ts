@@ -101,7 +101,7 @@ let lastForegroundAt = 0;
 let lastPrefs: NearbyPrefs | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateBound = false;
-let appState: AppStateStatus = AppState.currentState;
+let appState: AppStateStatus = (AppState.currentState ?? 'active') as AppStateStatus;
 let backgroundAt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 

@@ -6,7 +6,7 @@ import {
 } from './remoteServerConfig';
 
 /** Where production profile / post / cover files are hosted */
-export const PRODUCTION_MEDIA_BASE = 'https://luvstor-api.onrender.com';
+export const PRODUCTION_MEDIA_BASE = 'https://luvstor-api2.onrender.com';
 
 /**
  * Optional CDN / production origin for app media when the API host

@@ -26,7 +26,7 @@ const os = require("os");
 const root = path.join(__dirname, "..");
 const androidDir = path.join(root, "android");
 const distDir = path.join(root, "dist");
-const PRODUCTION_API = "https://luvstor-api.onrender.com";
+const PRODUCTION_API = "https://luvstor-api2.onrender.com";
 
 const gradleHome =
   process.env.GRADLE_USER_HOME ||
@@ -61,10 +61,45 @@ function loadEnvFile(filePath) {
   }
 }
 
+function assertNoLeakedPublicSecrets() {
+  const ALLOWED_PUBLIC_KEYS = new Set([
+    "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID",
+    "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID",
+    "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
+  ]);
+  const SECRET_KEY_RE =
+    /(SECRET|PASSWORD|PASS|PRIVATE_KEY|SERVICE_ACCOUNT|MONGODB_URI|JWT_SECRET|API_KEY|RAZORPAY_KEY_SECRET|BREVO)/i;
+  const SECRET_VAL_RE =
+    /(mongodb(\+srv)?:\/\/|-----BEGIN [A-Z ]*PRIVATE KEY-----|xkeysib-|xsmtpsib-)/i;
+
+  const offenders = [];
+  for (const [key, val] of Object.entries(process.env)) {
+    if (!key.startsWith("EXPO_PUBLIC_")) continue;
+    if (ALLOWED_PUBLIC_KEYS.has(key)) continue;
+    if (SECRET_KEY_RE.test(key)) {
+      offenders.push(key);
+      continue;
+    }
+    if (typeof val === "string" && val && SECRET_VAL_RE.test(val)) {
+      offenders.push(key);
+    }
+  }
+  if (offenders.length > 0) {
+    console.error(
+      `❌ Refusing to build APK: secret-like env var(s) prefixed with EXPO_PUBLIC_: ${offenders.join(", ")}`,
+    );
+    console.error(
+      "   Remove them from frontend/.env / .env.production and keep backend secrets strictly in backend/.env.",
+    );
+    process.exit(1);
+  }
+}
+
 function applyProductionEnv() {
   // Prefer committed production defaults, then local .env for Firebase keys etc.
   loadEnvFile(path.join(root, ".env.production"));
   loadEnvFile(path.join(root, ".env"));
+  assertNoLeakedPublicSecrets();
 
   if (!process.env.EXPO_PUBLIC_API_URL) {
     process.env.EXPO_PUBLIC_API_URL = PRODUCTION_API;
@@ -86,6 +121,11 @@ function applyProductionEnv() {
     );
   }
   console.log(`✔ Media base:          ${process.env.EXPO_PUBLIC_MEDIA_BASE_URL}`);
+  if (process.env.EXPO_PUBLIC_FALLBACK_API_URLS) {
+    console.log(
+      `✔ Fallback API URLs:   ${process.env.EXPO_PUBLIC_FALLBACK_API_URLS}`,
+    );
+  }
   if (process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL) {
     console.log(
       `✔ Remote server config: ${process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL}`,
@@ -110,6 +150,8 @@ function run(cmd, cmdArgs, opts = {}) {
       EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
       EXPO_PUBLIC_SHARE_BASE_URL: process.env.EXPO_PUBLIC_SHARE_BASE_URL,
       EXPO_PUBLIC_MEDIA_BASE_URL: process.env.EXPO_PUBLIC_MEDIA_BASE_URL,
+      EXPO_PUBLIC_FALLBACK_API_URLS:
+        process.env.EXPO_PUBLIC_FALLBACK_API_URLS || "",
       EXPO_PUBLIC_REMOTE_CONFIG_URL:
         process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL || "",
       ...(opts.env || {}),

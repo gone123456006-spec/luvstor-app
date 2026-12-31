@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Request permanent deletion of your Luvstor account and personal data.">
+  <title>Delete Account &amp; Data | Luvstor</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #202124;
+      background: #f5f6f7;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+
+    header {
+      background: #fff;
+      border-bottom: 1px solid #dadce0;
+      padding: 20px max(22px, calc((100% - 820px) / 2));
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    header a.brand {
+      color: #202124;
+      font-size: 19px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    nav { display: flex; gap: 14px; font-size: 14px; }
+    nav a { color: #174ea6; text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+
+    main {
+      max-width: 820px;
+      margin: 34px auto;
+      padding: 0 22px 54px;
+    }
+
+    h1 { margin: 0 0 8px; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; }
+    .updated { color: #5f6368; font-size: 14px; margin: 0 0 28px; }
+    section { margin: 26px 0; }
+    h2 { font-size: 20px; margin: 0 0 10px; }
+    p, li { font-size: 15.5px; line-height: 1.65; }
+    ul, ol { padding-left: 22px; }
+    a { color: #174ea6; }
+
+    .card {
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 10px;
+      padding: 20px;
+    }
+
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin: 14px 0 6px;
+    }
+
+    input, textarea {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid #c6c9cc;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 15px;
+      background: #fff;
+      color: #202124;
+    }
+
+    textarea { min-height: 92px; resize: vertical; }
+
+    button {
+      margin-top: 16px;
+      background: #111111;
+      color: #ffffff;
+      border: none;
+      border-radius: 999px;
+      padding: 12px 24px;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    #status {
+      margin-top: 14px;
+      font-size: 14.5px;
+      line-height: 1.5;
+      padding: 12px 14px;
+      border-radius: 8px;
+      display: none;
+    }
+
+    #status.ok {
+      display: block;
+      background: #e6f4ea;
+      color: #137333;
+      border: 1px solid #ceead6;
+    }
+
+    #status.err {
+      display: block;
+      background: #fce8e6;
+      color: #c5221f;
+      border: 1px solid #fad2cf;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <a class="brand" href="/">Luvstor</a>
+    <nav>
+      <a href="/privacy-policy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/child-safety">Child Safety</a>
+      <a href="/delete-account">Delete Account</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Delete Your Luvstor Account &amp; Data</h1>
+    <p class="updated">App: <strong>Luvstor</strong> · Last updated: December 31, 2026</p>
+
+    <section class="card">
+      <h2>Option 1: Delete instantly inside the Luvstor app</h2>
+      <ol>
+        <li>Open the <strong>Luvstor</strong> app and sign in.</li>
+        <li>Go to <strong>Profile → Settings → Account → Delete Account</strong>.</li>
+        <li>Confirm deletion. Your profile is immediately hidden and permanently purged after the grace period (up to 30 days).</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>Option 2: Request deletion online (without the app)</h2>
+      <p>If you no longer have the app installed, submit your account email below. Our team will verify and permanently
+        delete your account and associated personal data within <strong>30 days</strong>.</p>
+
+      <form id="delete-form" novalidate>
+        <label for="email">Account Email *</label>
+        <input id="email" name="email" type="email" required maxlength="254" placeholder="you@example.com" autocomplete="email">
+
+        <label for="publicId">Luvstor Public ID (optional)</label>
+        <input id="publicId" name="publicId" type="text" maxlength="32" placeholder="e.g. ABCD1234">
+
+        <label for="reason">Additional details (optional)</label>
+        <textarea id="reason" name="reason" maxlength="1000" placeholder="Optional note about your request"></textarea>
+
+        <button id="submit-btn" type="submit">Submit deletion request</button>
+        <div id="status" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>What data is deleted</h2>
+      <ul>
+        <li>Account credentials, email association, and login sessions.</li>
+        <li>Profile details (name, age, bio, interests, location coordinates) and uploaded photos.</li>
+        <li>Likes, friend connections, matches, notifications, push notification tokens, and E2EE device keys.</li>
+        <li>Conversation history and attachments associated with your account.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>What data may be retained temporarily</h2>
+      <ul>
+        <li>Payment/GST invoices and transaction records strictly as required by tax and accounting laws.</li>
+        <li>Limited safety, fraud-prevention, or child-safety enforcement records required by applicable law.</li>
+      </ul>
+      <p>For urgent help, email <a href="mailto:support@luvstor.com">support@luvstor.com</a>.</p>
+    </section>
+  </main>
+
+  <script src="/delete-account.js" defer></script>
+</body>
+
+</html>

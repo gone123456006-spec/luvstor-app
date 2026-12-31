@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Alert, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { Alert, Platform, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { sharePublicProfile } from "../../components/CopyablePublicId";
 import {
@@ -11,6 +11,7 @@ import {
   SettingsHeader,
   settingsLayout,
   SettingsRow,
+  SettingsSwitch,
 } from "../../components/SettingsGroupedUI";
 import ThemePickerDialog, {
   THEME_LABELS,
@@ -19,6 +20,7 @@ import EncryptedBackupModal from "../../components/EncryptedBackupModal";
 import { getDisplayName } from "../../components/WhatsAppAvatar";
 import { useAccessibility } from "../../contexts/AccessibilityContext";
 import { useResponsive } from "../../hooks/useResponsive";
+import { refreshAppFeatures, useAppFeatures } from "../../utils/featureFlags";
 import { NAV_ICON } from "../../utils/platformIcons";
 import { getCachedProfile, preloadProfile } from "../../utils/profileCache";
 import { statusBarStyle, tc, themedStyles } from "../../utils/theme";
@@ -30,10 +32,12 @@ export default function SettingsScreen() {
   const [name, setName] = useState("");
   const [themeOpen, setThemeOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
-  const { prefs } = useAccessibility();
+  const { prefs, setPref } = useAccessibility();
+  const { instaFeedUnlocked } = useAppFeatures();
 
   useFocusEffect(
     useCallback(() => {
+      void refreshAppFeatures(true);
       const cached = getCachedProfile();
       if (cached?.profile) {
         setPublicId(String(cached.profile.publicId || ""));
@@ -128,25 +132,62 @@ export default function SettingsScreen() {
               onPress={() => setThemeOpen(true)}
               showChevron
             />
+            {Platform.OS === "android" ? (
+              <>
+                <SettingsDivider inset="icon" />
+                <SettingsRow
+                  icon="phone-portrait-outline"
+                  iconBg={brandBg}
+                  label="Navigation button space"
+                  subtitle="Add extra space above Android navigation buttons"
+                  onPress={() =>
+                    setPref("androidNavBarSpace", !prefs.androidNavBarSpace)
+                  }
+                  right={
+                    <SettingsSwitch
+                      value={prefs.androidNavBarSpace}
+                      onValueChange={(v) => setPref("androidNavBarSpace", v)}
+                      accessibilityLabel="Navigation button space"
+                    />
+                  }
+                />
+              </>
+            ) : null}
             <SettingsDivider inset="icon" />
             <SettingsRow
               icon="albums"
               iconBg="#FF2D55"
               label="Insta Feed mode"
               subtitle="Full-screen Instagram-style cards in Discover"
-              onPress={() =>
-                Alert.alert("Coming Soon", "Insta Feed mode is coming soon!")
+              onPress={() => {
+                if (instaFeedUnlocked) {
+                  setPref("instaFeedMode", !prefs.instaFeedMode);
+                } else {
+                  Alert.alert("Coming Soon", "Insta Feed mode is coming soon!");
+                }
+              }}
+              accessibilityLabel={
+                instaFeedUnlocked
+                  ? "Insta Feed mode"
+                  : "Insta Feed mode, coming soon"
               }
-              accessibilityLabel="Insta Feed mode, coming soon"
               right={
-                <View style={styles.soonPill}>
-                  <Ionicons
-                    name="lock-closed"
-                    size={12}
-                    color={tc("#6E6E73", "fg")}
+                instaFeedUnlocked ? (
+                  <SettingsSwitch
+                    value={prefs.instaFeedMode}
+                    onValueChange={(v) => setPref("instaFeedMode", v)}
+                    accessibilityLabel="Insta Feed mode"
                   />
-                  <Text style={styles.soonPillText}>Soon</Text>
-                </View>
+                ) : (
+                  <View style={styles.soonPill}>
+                    <Ionicons
+                      name="lock-closed"
+                      size={12}
+                      color={tc("#6E6E73", "fg")}
+                    />
+                    <Text style={styles.soonPillText}>Soon</Text>
+                  </View>
+                )
               }
             />
             <SettingsDivider inset="icon" />

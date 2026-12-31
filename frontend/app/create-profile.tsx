@@ -38,7 +38,6 @@ import {
 } from "../utils/auth";
 import { useAuth } from "../contexts/AuthContext";
 import FooterTransparentFade from "../components/FooterTransparentFade";
-import { needsLocationSetup } from "../utils/locationSetup";
 import {
     followGenderChange,
     oppositeShowMe,
@@ -305,18 +304,6 @@ export default function CreateProfileScreen() {
   const leaveSetupDone = React.useCallback(async () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
-    try {
-      const [token, authUser] = await Promise.all([
-        getAuthToken(),
-        getCurrentAuthUser(),
-      ]);
-      if (token && authUser?.id && (await needsLocationSetup(token, authUser.id))) {
-        router.replace("/enable-location");
-        return;
-      }
-    } catch {
-      /* fall through to home; the tabs gate re-checks location */
-    }
     router.replace("/(tabs)");
   }, [router]);
 
@@ -707,7 +694,7 @@ export default function CreateProfileScreen() {
   if (setupDone) {
     return (
       <View style={s.doneContainer}>
-        <StatusBar barStyle={statusBarStyle()} backgroundColor={C.bg} />
+        <StatusBar barStyle={statusBarStyle()} />
         <View style={s.doneIconOuter}>
           <View style={s.doneIconInner}>
             <Ionicons name="checkmark" size={56} color="#FFFFFF" />
@@ -737,7 +724,7 @@ export default function CreateProfileScreen() {
   return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <View style={s.container}>
-        <StatusBar barStyle={statusBarStyle()} backgroundColor={C.white} />
+        <StatusBar barStyle={statusBarStyle()} />
 
         <SafeAreaView edges={["top"]} style={s.header}>
           <View style={s.headerRow}>

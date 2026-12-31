@@ -206,6 +206,17 @@ function buildOnlineFromLiveLists(
   );
 }
 
+function isGenericPlaceholderPreview(text?: string): boolean {
+  const t = String(text || "").trim();
+  return (
+    !t ||
+    t === "Message" ||
+    t === "New message" ||
+    t === "🔒 Encrypted message" ||
+    t === "New encrypted message"
+  );
+}
+
 function archivedApiToItem(c: any, myId: string): ConversationItem | null {
   const fromApi = apiConversationToItem(c, myId);
   if (fromApi) {
@@ -256,8 +267,12 @@ function archivedApiToItem(c: any, myId: string): ConversationItem | null {
         : msg?.text ||
           (msg?.type === "image"
             ? "📷 Photo"
-            : msg?.type === "audio"
-              ? "🎵 Voice"
+            : msg?.type === "video"
+              ? "🎥 Video"
+              : msg?.type === "document"
+                ? "📄 Document"
+                : msg?.type === "audio"
+                  ? "🎤 Voice message"
               : "Archived chat"),
     lastMessageAt: new Date(
       msg?.createdAt || c.archivedAt || Date.now(),
@@ -344,21 +359,23 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
         ? msg.text || "📞 Voice call"
         : msg.isEncrypted && !msg.text
           ? msg.type === "image"
-            ? "🔒 Photo"
+            ? "📷 Photo"
             : msg.type === "video"
-              ? "🔒 Video"
-              : msg.type === "document"
-                ? "🔒 Document"
-                : "🔒 Encrypted message"
+              ? "🎥 Video"
+              : msg.type === "audio"
+                ? "🎤 Voice message"
+                : msg.type === "document"
+                  ? "📄 Document"
+                  : "Message"
           : msg.text ||
             (msg.type === "image"
               ? "📷 Photo"
               : msg.type === "video"
-                ? "🎬 Video"
+                ? "🎥 Video"
                 : msg.type === "document"
                   ? "📄 Document"
                   : msg.type === "audio"
-                    ? "🎵 Voice"
+                    ? "🎤 Voice message"
                     : "Message"),
     lastMessageAt: Number.isFinite(new Date(msg.createdAt).getTime())
       ? new Date(msg.createdAt).getTime()
@@ -1136,17 +1153,48 @@ export default function ChatScreen() {
         if (loadId !== loadGenRef.current) return;
         const myId = String(authUser?.id || "");
 
+        const prevDecryptedByKey = new Map<string, string>();
+        for (const r of [
+          ...prev.conversations,
+          ...prev.friendRows,
+          ...prev.requestRows,
+          ...(prev.archiveRows || []),
+        ]) {
+          if (r.lastMessage && !isGenericPlaceholderPreview(r.lastMessage)) {
+            prevDecryptedByKey.set(`${r.otherId}:${r.lastMessageAt}`, r.lastMessage);
+          }
+        }
+        const restoreCachedPreview = (row: ConversationItem): ConversationItem => {
+          if (!isGenericPlaceholderPreview(row.lastMessage)) return row;
+          const cached = prevDecryptedByKey.get(`${row.otherId}:${row.lastMessageAt}`);
+          return cached ? { ...row, lastMessage: cached } : row;
+        };
+
         const items: ConversationItem[] =
           data !== null
             ? (data
                 .map((c: any) => apiConversationToItem(c, myId))
-                .filter(Boolean) as ConversationItem[])
+                .filter(Boolean) as ConversationItem[]
+              ).map(restoreCachedPreview)
             : [...prev.conversations];
 
+        const archivedData =
+          archivedRes.status === "fulfilled" && Array.isArray(archivedRes.value)
+            ? archivedRes.value
+            : null;
+        const nextArchivedFromApi =
+          archivedData !== null
+            ? (archivedData
+                .map((c: any) => archivedApiToItem(c, myId))
+                .filter(Boolean) as ConversationItem[]
+              ).map(restoreCachedPreview)
+            : null;
+
         // Batch-decrypt E2EE chat-list lastMessage previews after interactions settle
-        // so the list never re-renders once per row (fallback stays 🔒 Encrypted message)
-        if (data !== null && myId) {
-          const encryptedRows = data.filter((raw) => {
+        // so the list shows real WhatsApp-style previews across all filter tabs & cache
+        if ((data !== null || archivedData !== null) && myId) {
+          const allRawRows = [...(data || []), ...(archivedData || [])];
+          const encryptedRows = allRawRows.filter((raw) => {
             const msg = raw?.lastMessage;
             return (
               msg?.isEncrypted &&
@@ -1161,10 +1209,10 @@ export default function ChatScreen() {
                 for (const raw of encryptedRows) {
                   if (loadId !== loadGenRef.current) return;
                   const msg = raw.lastMessage;
-                  const targetOtherId =
-                    String(msg.senderId) === myId
-                      ? String(msg.receiverId)
-                      : String(msg.senderId);
+                  const fromMe = String(msg.senderId) === myId;
+                  const targetOtherId = fromMe
+                    ? String(msg.receiverId)
+                    : String(msg.senderId);
                   const dec = await decryptPayloadText(myId, {
                     _id: String(msg._id || ""),
                     senderId: String(msg.senderId || ""),
@@ -1174,17 +1222,29 @@ export default function ChatScreen() {
                     isEncrypted: true,
                     encryptedPayloads: msg.encryptedPayloads,
                   });
+                  let previewText = "";
                   if (dec?.text) {
+                    previewText = fromMe ? `You: ${dec.text}` : dec.text;
+                  } else if (msg.type === "image") {
+                    previewText = "📷 Photo";
+                  } else if (msg.type === "video") {
+                    previewText = "🎥 Video";
+                  } else if (msg.type === "audio") {
+                    previewText = "🎤 Voice message";
+                  } else if (msg.type === "document") {
+                    previewText = "📄 Document";
+                  }
+                  if (previewText) {
                     updates.set(targetOtherId, {
                       at: new Date(msg.createdAt).getTime(),
-                      text: dec.text,
+                      text: previewText,
                     });
                   }
                 }
                 if (!updates.size || loadId !== loadGenRef.current) return;
-                setConversations((cur) => {
+                const applyUpdates = (rows: ConversationItem[]) => {
                   let changed = false;
-                  const next = cur.map((row) => {
+                  const next = rows.map((row) => {
                     const u = updates.get(row.otherId);
                     if (u && row.lastMessageAt === u.at && row.lastMessage !== u.text) {
                       changed = true;
@@ -1192,23 +1252,32 @@ export default function ChatScreen() {
                     }
                     return row;
                   });
-                  return changed ? next : cur;
+                  return changed ? next : rows;
+                };
+                const snap = getChatListCache(sessionVersion);
+                const nextConv = applyUpdates(snap.conversations);
+                const nextFr = applyUpdates(snap.friendRows);
+                const nextReq = applyUpdates(snap.requestRows);
+                const nextOn = applyUpdates(snap.onlineRows);
+                const nextArc = applyUpdates(snap.archiveRows || []);
+                setConversations(applyUpdates);
+                setFriendRows(applyUpdates);
+                setRequestRows(applyUpdates);
+                setOnlineRows(applyUpdates);
+                setArchiveRows(applyUpdates);
+                setChatListCache({
+                  conversations: nextConv,
+                  friendRows: nextFr,
+                  requestRows: nextReq,
+                  onlineRows: nextOn,
+                  archiveRows: nextArc,
+                  sessionVersion,
+                  loaded: true,
                 });
               })();
             });
           }
         }
-
-        const archivedData =
-          archivedRes.status === "fulfilled" && Array.isArray(archivedRes.value)
-            ? archivedRes.value
-            : null;
-        const nextArchivedFromApi =
-          archivedData !== null
-            ? (archivedData
-                .map((c: any) => archivedApiToItem(c, myId))
-                .filter(Boolean) as ConversationItem[])
-            : null;
 
         // Merge request-only / friend / outgoing likes into All
         const byId = new Map(items.map((item) => [item.otherId, item]));
@@ -3160,7 +3229,6 @@ export default function ChatScreen() {
                         <Text style={{ fontSize: 16, fontWeight: "700", color: tc("#111", "fg") }} numberOfLines={1}>
                           {g.name}
                         </Text>
-                        <Ionicons name="lock-closed" size={12} color="#1F8A4C" />
                       </View>
                       {g.lastMessageAt ? (
                         <Text style={{ fontSize: 12, color: tc("#777", "fg") }}>
@@ -3170,9 +3238,10 @@ export default function ChatScreen() {
                     </View>
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
                       <Text style={{ fontSize: 14, color: tc("#666", "fg"), flex: 1 }} numberOfLines={1}>
-                        {g.lastMessage?.isEncrypted
-                          ? "🔒 Encrypted message"
-                          : g.lastMessage?.text || `${g.members.length} members`}
+                        {g.lastMessage?.text ||
+                          (g.lastMessage?.isEncrypted
+                            ? "New message"
+                            : `${g.members.length} members`)}
                       </Text>
                       {!!g.unreadCount && g.unreadCount > 0 ? (
                         <View style={{ backgroundColor: btnBg(), borderRadius: 999, minWidth: 20, height: 20, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", marginLeft: 8 }}>

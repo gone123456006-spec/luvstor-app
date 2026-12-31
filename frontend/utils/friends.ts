@@ -269,6 +269,7 @@ export type ReportReason =
   | 'inappropriate'
   | 'fake_profile'
   | 'underage'
+  | 'child_safety'
   | 'other';
 
 /**

@@ -1,9 +1,8 @@
 {
-  "apiUrl": "https://your-backend.up.railway.app",
-  "mediaUrl": "https://your-backend.up.railway.app",
-  "shareUrl": "https://your-backend.up.railway.app",
-  "fallbackUrls": [
-    "https://luvstor-api.onrender.com"
-  ],
+  "active": "account1",
+  "servers": {
+    "account1": "https://luvstor-api.onrender.com",
+    "account2": "https://luvstor-api-2.onrender.com"
+  },
   "version": 1
 }

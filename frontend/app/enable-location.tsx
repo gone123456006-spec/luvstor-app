@@ -5,15 +5,19 @@ import {
   ActivityIndicator,
   BackHandler,
   LayoutAnimation,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { useAuth } from "../contexts/AuthContext";
+import { useStableBottomInset } from "../hooks/useStableBottomInset";
 import { getAuthToken } from "../utils/auth";
+import { getChatComposerBottomInset } from "../utils/navigation";
 import {
   markLocationSetupSkipped,
   requestLocationAccess,
@@ -32,7 +36,18 @@ const C = {
 
 export default function EnableLocationScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const stableBottom = useStableBottomInset();
+  const { prefs } = useAccessibility();
   const { user } = useAuth();
+  const footerBottomPad =
+    Platform.OS === "android"
+      ? 18 +
+        getChatComposerBottomInset(
+          Math.max(stableBottom, insets.bottom),
+          prefs.androidNavBarSpace,
+        )
+      : 16;
   const { access, setAccess } = useLocationAccess();
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState(false);
@@ -107,8 +122,11 @@ export default function EnableLocationScreen() {
   }
 
   return (
-    <SafeAreaView style={s.root} edges={["top", "bottom"]}>
-      <StatusBar barStyle="light-content" backgroundColor={C.bg} />
+    <SafeAreaView
+      style={s.root}
+      edges={Platform.OS === "android" ? ["top"] : ["top", "bottom"]}
+    >
+      <StatusBar barStyle="light-content" />
       <View style={s.content}>
         <View style={s.iconOuter}>
           <View style={s.iconInner}>
@@ -125,7 +143,7 @@ export default function EnableLocationScreen() {
         {hint ? <Text style={s.hint}>{hint}</Text> : null}
       </View>
 
-      <View style={s.footer}>
+      <View style={[s.footer, { paddingBottom: footerBottomPad }]}>
         <TouchableOpacity
           style={[s.button, busy && s.buttonBusy]}
           onPress={onContinue}
@@ -185,6 +203,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 28,
+    paddingBottom: 24,
   },
   iconOuter: {
     width: 150,

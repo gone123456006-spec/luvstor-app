@@ -286,7 +286,7 @@ export default function LoginScreen() {
     <>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
         <Animated.View style={[s.root, { backgroundColor: heroBg }]}>
-          <StatusBar barStyle="light-content" backgroundColor={hero.color} />
+          <StatusBar barStyle="light-content" />
 
           <KeyboardAwareScrollView
             style={s.flex}

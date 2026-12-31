@@ -116,7 +116,11 @@ import {
   mergePeerProfile,
   rememberPeerProfile,
 } from "../../utils/peerProfile";
-import { getSheetBottomPadding } from "../../utils/navigation";
+import {
+  getChatComposerBottomInset,
+  getSheetBottomPadding,
+} from "../../utils/navigation";
+import { useStableBottomInset } from "../../hooks/useStableBottomInset";
 import { runWhenIdle } from "../../utils/idle";
 import { getAuthToken, getCurrentAuthUser } from "../../utils/auth";
 import { askReviewAfterChat, noteMessageSent } from "../../utils/inAppReview";
@@ -2085,7 +2089,7 @@ export default function MessageScreen() {
     string | null
   >(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<any>(null);
   const keyboardWasOpenRef = useRef(false);
   const chatTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const isNearBottomRef = useRef(true);
@@ -2119,7 +2123,12 @@ export default function MessageScreen() {
     return () => sub.remove();
   }, [selectionMode]);
 
-  const bottomInsetSv = useSharedValue(insets.bottom);
+  const stableBottom = useStableBottomInset();
+  const closedComposerBottom = getChatComposerBottomInset(
+    Math.max(stableBottom, insets.bottom),
+    a11yPrefs.androidNavBarSpace,
+  );
+  const bottomInsetSv = useSharedValue(closedComposerBottom);
   const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const [composerInnerHeight, setComposerInnerHeight] = useState(
     () => pillSize + 10,
@@ -2127,7 +2136,7 @@ export default function MessageScreen() {
   const composerHeight = Math.max(
     48,
     composerInnerHeight +
-      (isKeyboardVisible ? CHAT_KEYBOARD_GAP : Math.max(insets.bottom, 4)) -
+      (isKeyboardVisible ? CHAT_KEYBOARD_GAP : closedComposerBottom) -
       4,
   );
   const composerPillSurface = isDarkTheme
@@ -2145,8 +2154,8 @@ export default function MessageScreen() {
   );
 
   useEffect(() => {
-    bottomInsetSv.value = insets.bottom;
-  }, [bottomInsetSv, insets.bottom]);
+    bottomInsetSv.value = closedComposerBottom;
+  }, [bottomInsetSv, closedComposerBottom]);
 
   // Closed: home-indicator safe area (min 4px breathing room). Open: 4px gap above keyboard.
   const safeSpacerStyle = useAnimatedStyle(() => ({
@@ -4276,7 +4285,17 @@ export default function MessageScreen() {
                       return { ...raw, text: pt };
                     }
                   }
-                  return { ...raw, text: "🔒 Encrypted message" };
+                  const fallbackText =
+                    raw.type === "image"
+                      ? "📷 Photo"
+                      : raw.type === "video"
+                        ? "🎥 Video"
+                        : raw.type === "audio"
+                          ? "🎤 Voice message"
+                          : raw.type === "document"
+                            ? "📄 Document"
+                            : "Waiting for this message";
+                  return { ...raw, text: fallbackText };
                 }
                 return raw;
               }),
@@ -4410,7 +4429,17 @@ export default function MessageScreen() {
                       return { ...raw, text: pt };
                     }
                   }
-                  return { ...raw, text: "🔒 Encrypted message" };
+                  const fallbackText =
+                    raw.type === "image"
+                      ? "📷 Photo"
+                      : raw.type === "video"
+                        ? "🎥 Video"
+                        : raw.type === "audio"
+                          ? "🎤 Voice message"
+                          : raw.type === "document"
+                            ? "📄 Document"
+                            : "Waiting for this message";
+                  return { ...raw, text: fallbackText };
                 }
                 return raw;
               }),
@@ -7076,7 +7105,9 @@ export default function MessageScreen() {
         transparent
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={() => !sendingPhoto && setPendingPhoto(null)}
+        onRequestClose={() => {
+          if (!sendingPhoto) setPendingPhoto(null);
+        }}
       >
         <View style={styles.pendingPhotoOverlay}>
           <View
@@ -7691,6 +7722,7 @@ export default function MessageScreen() {
                       },
                       { key: "fake_profile", label: "Fake profile" },
                       { key: "underage", label: "Underage user" },
+                      { key: "child_safety", label: "Child safety / CSAE" },
                       { key: "other", label: "Other" },
                     ] as { key: ReportReason; label: string }[]
                   ).map((item, index) => (

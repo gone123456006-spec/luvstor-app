@@ -172,3 +172,87 @@ test('buildCacheBustedConfigUrl appends _t bucket cleanly with and without exist
   assert.equal(parsed.searchParams.get('token'), 'abc');
   assert.equal(parsed.searchParams.get('_t'), '4');
 });
+
+test('parses multi-account Render slot format with active=account1 and populates fallbackUrls', async () => {
+  const { parseRemoteServerConfig } = await loadParser();
+  const parsed = parseRemoteServerConfig({
+    active: 'account1',
+    servers: {
+      account1: 'https://luvstor-api.onrender.com/',
+      account2: 'https://luvstor-api-2.onrender.com/health',
+      bad: 'http://insecure.example.com',
+    },
+    version: 1,
+  });
+
+  assert.equal(parsed.activeSlot, 'account1');
+  assert.equal(parsed.apiUrl, 'https://luvstor-api.onrender.com');
+  assert.equal(parsed.mediaUrl, 'https://luvstor-api.onrender.com');
+  assert.equal(parsed.shareUrl, 'https://luvstor-api.onrender.com');
+  assert.deepEqual(parsed.fallbackUrls, ['https://luvstor-api-2.onrender.com']);
+  assert.deepEqual(parsed.servers, {
+    account1: 'https://luvstor-api.onrender.com',
+    account2: 'https://luvstor-api-2.onrender.com',
+  });
+  assert.equal(parsed.version, 1);
+});
+
+test('switching active to account2 swaps primary and fallback cleanly', async () => {
+  const { parseRemoteServerConfig } = await loadParser();
+  const parsed = parseRemoteServerConfig({
+    active: 'account2',
+    servers: {
+      account1: 'https://luvstor-api.onrender.com',
+      account2: 'https://luvstor-api-2.onrender.com',
+    },
+  });
+
+  assert.equal(parsed.activeSlot, 'account2');
+  assert.equal(parsed.apiUrl, 'https://luvstor-api-2.onrender.com');
+  assert.deepEqual(parsed.fallbackUrls, ['https://luvstor-api.onrender.com']);
+});
+
+test('invalid active slot falls back to explicit apiUrl or first valid server entry', async () => {
+  const { parseRemoteServerConfig } = await loadParser();
+
+  const withExplicit = parseRemoteServerConfig({
+    active: 'missing',
+    apiUrl: 'https://luvstor-api-2.onrender.com',
+    servers: {
+      account1: 'https://luvstor-api.onrender.com',
+      account2: 'https://luvstor-api-2.onrender.com',
+    },
+  });
+  assert.equal(withExplicit.activeSlot, 'account2');
+  assert.equal(withExplicit.apiUrl, 'https://luvstor-api-2.onrender.com');
+  assert.deepEqual(withExplicit.fallbackUrls, ['https://luvstor-api.onrender.com']);
+
+  const withoutExplicit = parseRemoteServerConfig({
+    active: 'nonexistent',
+    servers: {
+      account1: 'https://luvstor-api.onrender.com',
+      account2: 'https://luvstor-api-2.onrender.com',
+    },
+  });
+  assert.equal(withoutExplicit.activeSlot, 'account1');
+  assert.equal(withoutExplicit.apiUrl, 'https://luvstor-api.onrender.com');
+  assert.deepEqual(withoutExplicit.fallbackUrls, ['https://luvstor-api-2.onrender.com']);
+});
+
+test('parseFallbackUrlsEnv parses comma/whitespace HTTPS list, excludes active, deduplicates, and caps to 5', async () => {
+  const { parseFallbackUrlsEnv } = await loadParser();
+  const list = parseFallbackUrlsEnv(
+    'https://luvstor-api.onrender.com/, https://fb1.onrender.com/x http://bad.com https://localhost:5001 https://fb1.onrender.com,https://fb2.onrender.com https://fb3.onrender.com https://fb4.onrender.com https://fb5.onrender.com https://fb6.onrender.com',
+    'https://luvstor-api.onrender.com',
+  );
+
+  assert.deepEqual(list, [
+    'https://fb1.onrender.com',
+    'https://fb2.onrender.com',
+    'https://fb3.onrender.com',
+    'https://fb4.onrender.com',
+    'https://fb5.onrender.com',
+  ]);
+  assert.deepEqual(parseFallbackUrlsEnv(''), []);
+  assert.deepEqual(parseFallbackUrlsEnv(undefined), []);
+});

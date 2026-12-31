@@ -1051,6 +1051,7 @@ router.post('/report', auth, async (req, res) => {
       'inappropriate',
       'fake_profile',
       'underage',
+      'child_safety',
       'other',
     ];
 

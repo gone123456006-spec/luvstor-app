@@ -29,8 +29,8 @@ const DAILY_CHAT_PASS_PRICE_INR = 10;
 const DAILY_CHAT_PASS_PRICE_PAISE = DAILY_CHAT_PASS_PRICE_INR * 100;
 const DAILY_CHAT_PASS_HOURS = 24;
 const DAILY_CHAT_PASS_MS = DAILY_CHAT_PASS_HOURS * 60 * 60 * 1000;
-/** Disabled: no free welcome tokens on login/profile completion. */
-const WELCOME_PROFILE_TOKENS = 0;
+/** One-time 10-token welcome bonus granted to brand-new users on signup/login. */
+const WELCOME_PROFILE_TOKENS = 10;
 /** One-time tokens when photo verification is approved (once ever). */
 const PHOTO_VERIFICATION_TOKENS = 30;
 /** Disabled: no free tokens for uploading post/gallery photos. */

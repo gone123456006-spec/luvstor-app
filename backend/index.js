@@ -62,6 +62,7 @@ mountHeartbeatRoutes(app);
 app.get('/child-safety', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'child-safety.html'));
 });
+app.use(require('./routes/publicLegal'));
 
 const io = new Server(server, {
   cors: {
@@ -180,6 +181,7 @@ if (process.env.RENDER && !isUploadsAuthoritative()) {
 // ── Routes ─────────────────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/config', require('./routes/config'));
 app.use('/api/chat', chatRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/media', require('./routes/media'));

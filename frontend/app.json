@@ -7,11 +7,6 @@
     "icon": "./assets/images/app-icon.png",
     "scheme": "luvstor",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "image": "./assets/images/spashscreen.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#1A0136"
-    },
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/images/app-icon.png",
@@ -65,6 +60,21 @@
           "autoVerify": false,
           "category": ["BROWSABLE", "DEFAULT"],
           "data": [
+            {
+              "scheme": "https",
+              "host": "luvstor-api2.onrender.com",
+              "pathPrefix": "/u"
+            },
+            {
+              "scheme": "https",
+              "host": "luvstor-api2.onrender.com",
+              "pathPrefix": "/r"
+            },
+            {
+              "scheme": "https",
+              "host": "luvstor-api2.onrender.com",
+              "pathPrefix": "/go"
+            },
             {
               "scheme": "https",
               "host": "luvstor-api.onrender.com",

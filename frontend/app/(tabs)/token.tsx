@@ -703,7 +703,7 @@ function PlanCompareCarousel({
   onPress: () => void;
   onCardHeight?: (height: number) => void;
 }) {
-  const scrollRef = React.useRef<ScrollView>(null);
+  const scrollRef = React.useRef<any>(null);
   const indexRef = React.useRef(0);
   const lastDragAt = React.useRef(0);
   const [index, setIndex] = React.useState(0);
@@ -851,7 +851,7 @@ function PlanCompareCarousel({
 export default function TokenScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const scrollRef = React.useRef<ScrollView>(null);
+  const scrollRef = React.useRef<any>(null);
   const tokenSectionY = React.useRef(0);
   const initialSnapshot = React.useMemo(() => getCachedTokenBalance(), []);
 

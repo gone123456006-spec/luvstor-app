@@ -55,6 +55,7 @@ const REPORT_REASONS: { key: ReportReason; label: string }[] = [
   { key: "inappropriate", label: "Inappropriate content" },
   { key: "fake_profile", label: "Fake profile" },
   { key: "underage", label: "Underage user" },
+  { key: "child_safety", label: "Child safety / CSAE" },
   { key: "other", label: "Other" },
 ];
 

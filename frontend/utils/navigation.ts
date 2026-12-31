@@ -4,6 +4,7 @@
  */
 import { Platform } from 'react-native';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
+import { a11yState } from './a11yState';
 import { DEVICE_UI } from './deviceUi';
 
 export const SCREEN_BG = '#F2F2F7';
@@ -29,19 +30,51 @@ const BOOT_BOTTOM_INSET = initialWindowMetrics?.insets?.bottom ?? 0;
  * gesture ≈16–24dp, 0 when the nav bar sits outside the app), with a small
  * floor so labels never touch the screen edge.
  */
-export function getTabBarBottomInset(safeBottom: number): number {
-  return Math.max(safeBottom, Platform.OS === 'android' ? 10 : 8);
+export function getTabBarBottomInset(
+  safeBottom: number,
+  extraAndroidNavSpace: boolean = a11yState.androidNavBarSpace,
+): number {
+  if (Platform.OS === 'android') {
+    return extraAndroidNavSpace
+      ? Math.max(safeBottom + 22, 54)
+      : Math.max(safeBottom + 10, 20);
+  }
+  return Math.max(safeBottom, 10);
 }
 
 /** Full tab bar height for style.height */
-export function getTabBarHeight(safeBottom: number): number {
-  return TAB_BAR_CONTENT_HEIGHT + getTabBarBottomInset(safeBottom);
+export function getTabBarHeight(
+  safeBottom: number,
+  extraAndroidNavSpace: boolean = a11yState.androidNavBarSpace,
+): number {
+  return TAB_BAR_CONTENT_HEIGHT + getTabBarBottomInset(safeBottom, extraAndroidNavSpace);
 }
 
 /** Bottom padding for tab screens so content is not hidden under the tab bar */
-export function getTabBarClearance(safeBottom: number): number {
-  const dynamic = getTabBarHeight(safeBottom) + TAB_BAR_CONTENT_GAP;
+export function getTabBarClearance(
+  safeBottom: number,
+  extraAndroidNavSpace: boolean = a11yState.androidNavBarSpace,
+): number {
+  const dynamic = getTabBarHeight(safeBottom, extraAndroidNavSpace) + TAB_BAR_CONTENT_GAP;
   return Math.max(dynamic, TAB_BAR_CLEARANCE_FLOOR);
+}
+
+/**
+ * Bottom clearance below the chat message composer when the keyboard is closed.
+ * Android-only: lifts the sender input comfortably above gesture/3-button
+ * navigation bars across all OEMs, and honors the Android-only
+ * `Navigation button space` toggle in Settings. iOS stays untouched.
+ */
+export function getChatComposerBottomInset(
+  safeBottom: number,
+  extraAndroidNavSpace: boolean = a11yState.androidNavBarSpace,
+): number {
+  if (Platform.OS === 'android') {
+    return extraAndroidNavSpace
+      ? Math.max(safeBottom + 22, 54)
+      : Math.max(safeBottom + 10, 20);
+  }
+  return Math.max(safeBottom, 4);
 }
 
 /**
@@ -49,9 +82,15 @@ export function getTabBarClearance(safeBottom: number): number {
  * the Android 3-button nav (≈48dp) or iOS home indicator.
  * Floors low/zero insets (common inside translucent Modals).
  */
-export function getSheetBottomPadding(safeBottom: number): number {
-  const floor = Platform.OS === 'android' ? 48 : 20;
-  return Math.max(safeBottom, BOOT_BOTTOM_INSET, floor) + 12;
+export function getSheetBottomPadding(
+  safeBottom: number,
+  extraAndroidNavSpace: boolean = a11yState.androidNavBarSpace,
+): number {
+  if (Platform.OS === 'android') {
+    const base = Math.max(safeBottom, BOOT_BOTTOM_INSET, 48);
+    return base + (extraAndroidNavSpace ? 28 : 18);
+  }
+  return Math.max(safeBottom, BOOT_BOTTOM_INSET, 20) + 12;
 }
 
 /** Primary push navigation (chat, settings, profile sub-screens) */

@@ -6,4 +6,5 @@
 export const a11yState = {
   haptics: true,
   boldAll: false,
+  androidNavBarSpace: false,
 };

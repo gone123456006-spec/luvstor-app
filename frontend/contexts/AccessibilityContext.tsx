@@ -77,6 +77,8 @@ export type A11yPrefs = {
   bubbleCustom: string;
   /** Full-screen Instagram-style cards in Discover */
   instaFeedMode: boolean;
+  /** Android-only: extra bottom clearance above system navigation buttons */
+  androidNavBarSpace: boolean;
 };
 
 export const CHAT_TEXT_SIZES: Record<
@@ -153,6 +155,7 @@ const DEFAULTS: A11yPrefs = {
   wallpaperCustom: "#D7E8F5",
   bubbleCustom: "#8E24AA",
   instaFeedMode: false,
+  androidNavBarSpace: false,
 };
 
 const STORAGE_KEY = "luvstor:a11y:v1";
@@ -199,6 +202,7 @@ themeState.dark = resolveDark(DEFAULTS.themeMode);
 function syncModuleState(p: A11yPrefs) {
   a11yState.haptics = p.haptics;
   a11yState.boldAll = p.boldAll;
+  a11yState.androidNavBarSpace = p.androidNavBarSpace;
   themeState.dark = resolveDark(p.themeMode);
 }
 
@@ -289,6 +293,7 @@ export function AccessibilityProvider({ children }: { children: React.ReactNode 
       wallpaperDark: cur.wallpaperDark,
       wallpaperCustom: cur.wallpaperCustom,
       bubbleCustom: cur.bubbleCustom,
+      androidNavBarSpace: cur.androidNavBarSpace,
     };
     prefsRef.current = next;
     syncModuleState(next);
