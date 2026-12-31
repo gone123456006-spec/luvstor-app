@@ -1,4 +1,9 @@
 import { getApiBase } from './api';
+import {
+  getRemoteApiUrl,
+  getRemoteFallbackUrls,
+  getRemoteMediaUrl,
+} from './remoteServerConfig';
 
 /** Where production profile / post / cover files are hosted */
 export const PRODUCTION_MEDIA_BASE = 'https://luvstor-api.onrender.com';
@@ -6,8 +11,11 @@ export const PRODUCTION_MEDIA_BASE = 'https://luvstor-api.onrender.com';
 /**
  * Optional CDN / production origin for app media when the API host
  * differs from where files actually live.
+ * Dynamic remote server config takes priority over baked `.env.production`.
  */
 function getMediaBase(): string {
+  const remoteMedia = getRemoteMediaUrl() || getRemoteApiUrl();
+  if (remoteMedia) return remoteMedia;
   const fromEnv = process.env.EXPO_PUBLIC_MEDIA_BASE_URL?.trim().replace(/\/$/, '');
   if (fromEnv) return fromEnv;
   return getApiBase();
@@ -182,6 +190,13 @@ export function mediaUrlCandidates(url?: string | null): string[] {
   const durable = durableMediaPathFromUrl(trimmed);
   if (durable) {
     const path = `${durable}${mediaSignatureQuery(trimmed)}`;
+    const remoteMedia = getRemoteMediaUrl();
+    if (remoteMedia) push(`${remoteMedia}${path}`);
+    const remoteApi = getRemoteApiUrl();
+    if (remoteApi) push(`${remoteApi}${path}`);
+    for (const fb of getRemoteFallbackUrls()) {
+      push(`${fb}${path}`);
+    }
     push(`${PRODUCTION_MEDIA_BASE}${path}`);
     try {
       const api = getApiBase();

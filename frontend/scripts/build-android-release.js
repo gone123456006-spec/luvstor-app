@@ -86,6 +86,15 @@ function applyProductionEnv() {
     );
   }
   console.log(`✔ Media base:          ${process.env.EXPO_PUBLIC_MEDIA_BASE_URL}`);
+  if (process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL) {
+    console.log(
+      `✔ Remote server config: ${process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL}`,
+    );
+  } else {
+    console.log(
+      "ℹ Remote server config: not set (set EXPO_PUBLIC_REMOTE_CONFIG_URL in .env.production to switch servers without APK rebuilds)",
+    );
+  }
 }
 
 function run(cmd, cmdArgs, opts = {}) {
@@ -101,6 +110,8 @@ function run(cmd, cmdArgs, opts = {}) {
       EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
       EXPO_PUBLIC_SHARE_BASE_URL: process.env.EXPO_PUBLIC_SHARE_BASE_URL,
       EXPO_PUBLIC_MEDIA_BASE_URL: process.env.EXPO_PUBLIC_MEDIA_BASE_URL,
+      EXPO_PUBLIC_REMOTE_CONFIG_URL:
+        process.env.EXPO_PUBLIC_REMOTE_CONFIG_URL || "",
       ...(opts.env || {}),
     },
   });

@@ -24,7 +24,7 @@ import {
   SettingsSwitch,
 } from "../components/SettingsGroupedUI";
 import { useResponsive } from "../hooks/useResponsive";
-import { PRODUCTION_API_URL } from "../utils/api";
+import { getApiBase } from "../utils/api";
 import { statusBarStyle, tc, themedStyles } from "../utils/theme";
 
 const SAFETY_RULES = [
@@ -202,7 +202,7 @@ export default function SafetyCenterScreen() {
                     />
                   }
                   onPress={() =>
-                    void Linking.openURL(`${PRODUCTION_API_URL}/child-safety`)
+                    void Linking.openURL(`${getApiBase()}/child-safety`)
                   }
                 />
               </SettingsCard>
