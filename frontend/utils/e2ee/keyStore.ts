@@ -95,25 +95,34 @@ export async function unsealJsonFromStorage<T>(raw: string | null): Promise<T | 
 }
 
 export async function loadDeviceIdentityRecord<T>(userId: string): Promise<T | null> {
-  const k = `luvstor_e2ee_id_${sanitizeKey(userId)}`;
+  const id = sanitizeKey(userId);
+  const k = `luvstor_e2ee_id_${id}`;
+  // Read the full AES-GCM wrapped AsyncStorage copy first so replenished OPKs
+  // (which exceed SecureStore's 1.8KB threshold) are never shadowed by a stale snapshot.
+  const encCopy = await AsyncStorage.getItem(`e2ee_id_enc:${id}`).catch(() => null);
+  const unsealed = await unsealJsonFromStorage<T>(encCopy);
+  if (unsealed !== null) return unsealed;
   try {
     const raw = await SecureStore.getItemAsync(k, SECURE_OPTS);
     if (raw) return JSON.parse(raw) as T;
   } catch {
-    /* SecureStore item may exceed 2KB on older Android — read encrypted copy */
+    /* ignore SecureStore read error */
   }
-  const fallback = await AsyncStorage.getItem(`e2ee_id_enc:${sanitizeKey(userId)}`).catch(() => null);
-  return unsealJsonFromStorage<T>(fallback);
+  return null;
 }
 
 export async function saveDeviceIdentityRecord(userId: string, record: unknown): Promise<void> {
   const id = sanitizeKey(userId);
+  const k = `luvstor_e2ee_id_${id}`;
   const sealed = await sealJsonForStorage(record);
   await AsyncStorage.setItem(`e2ee_id_enc:${id}`, sealed);
   try {
     const raw = JSON.stringify(record);
     if (raw.length < 1800) {
-      await SecureStore.setItemAsync(`luvstor_e2ee_id_${id}`, raw, SECURE_OPTS);
+      await SecureStore.setItemAsync(k, raw, SECURE_OPTS);
+    } else {
+      // Remove any smaller legacy snapshot so SecureStore never holds stale OPKs.
+      await SecureStore.deleteItemAsync(k, SECURE_OPTS);
     }
   } catch {
     /* encrypted AsyncStorage copy holds full prekey set */

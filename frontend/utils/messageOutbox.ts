@@ -7,6 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type OutboxItem = {
+  userId?: string;
   clientMsgId: string;
   conversationType: 'direct' | 'group';
   targetId: string;
@@ -67,13 +68,21 @@ export async function removeOutboxMessage(clientMsgId: string): Promise<void> {
   if (filtered.length !== list.length) await persist(filtered);
 }
 
-export async function getOutboxForTarget(targetId: string): Promise<OutboxItem[]> {
+export async function getOutboxForTarget(
+  targetId: string,
+  userId?: string,
+): Promise<OutboxItem[]> {
   const list = await load();
-  return list.filter((x) => x.targetId === targetId);
+  return list.filter(
+    (x) =>
+      x.targetId === targetId &&
+      (!userId || !x.userId || x.userId === userId),
+  );
 }
 
 export async function flushOutbox(
   sender: (item: OutboxItem) => Promise<{ ok: boolean; error?: string }>,
+  opts?: { userId?: string },
 ): Promise<{ sent: number; failed: number }> {
   if (flushing) return { sent: 0, failed: 0 };
   flushing = true;
@@ -83,8 +92,22 @@ export async function flushOutbox(
     const list = [...(await load())];
     const now = Date.now();
     const keep: OutboxItem[] = [];
+    const activeUserId = opts?.userId ? String(opts.userId) : '';
 
     for (const item of list) {
+      // Never flush another account's queued messages on the current session
+      if (activeUserId && item.userId && item.userId !== activeUserId) {
+        keep.push(item);
+        continue;
+      }
+      if (
+        activeUserId &&
+        !item.userId &&
+        item.payload?.senderId &&
+        String(item.payload.senderId) !== activeUserId
+      ) {
+        continue;
+      }
       if (item.status === 'failed' || item.nextRetryAt > now) {
         keep.push(item);
         continue;
@@ -123,6 +146,21 @@ export async function flushOutbox(
     flushing = false;
   }
   return { sent, failed };
+}
+
+export function resetOutboxMemoryCache(): void {
+  cache = null;
+}
+
+export async function clearOutboxForUser(userId?: string | null): Promise<void> {
+  if (!userId) {
+    await clearOutbox();
+    return;
+  }
+  const uid = String(userId);
+  const list = await load();
+  const remaining = list.filter((x) => x.userId && x.userId !== uid);
+  await persist(remaining);
 }
 
 export async function clearOutbox(): Promise<void> {

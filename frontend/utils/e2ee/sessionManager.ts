@@ -67,12 +67,18 @@ export type EncryptedWireEnvelope = {
   };
 };
 
-let activeUserId: string | null = null;
-let cachedIdentity: DeviceIdentityBundle | null = null;
-let identityPromise: Promise<DeviceIdentityBundle> | null = null;
+const identityCacheByUser = new Map<string, DeviceIdentityBundle>();
+const identityPromiseByUser = new Map<string, Promise<DeviceIdentityBundle>>();
+const readyPromiseByUser = new Map<string, Promise<boolean>>();
 let cachedDeviceId: string | null = null;
-let readyPromise: Promise<boolean> | null = null;
 const sessionLocks = new Map<string, Promise<unknown>>();
+
+export function resetE2EEMemoryCache(): void {
+  identityCacheByUser.clear();
+  identityPromiseByUser.clear();
+  readyPromiseByUser.clear();
+  cachedDeviceId = null;
+}
 
 function withSessionLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
   const prev = sessionLocks.get(lockKey) ?? Promise.resolve();
@@ -87,23 +93,23 @@ function withSessionLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
 }
 
 async function getOrCreateIdentity(userId: string): Promise<DeviceIdentityBundle> {
-  if (activeUserId === userId && cachedIdentity) return cachedIdentity;
-  if (identityPromise && activeUserId === userId) return identityPromise;
-  activeUserId = userId;
-  identityPromise = (async () => {
+  const existing = identityCacheByUser.get(userId);
+  if (existing) return existing;
+  const inflight = identityPromiseByUser.get(userId);
+  if (inflight) return inflight;
+  const promise = (async () => {
     let id = await loadDeviceIdentityRecord<DeviceIdentityBundle>(userId);
     if (!id?.identityDh?.priv || !id?.identitySign?.priv || !id?.signedPreKey?.priv) {
       id = generateIdentityAndPreKeys(20);
       await saveDeviceIdentityRecord(userId, id);
     }
-    if (activeUserId === userId) {
-      cachedIdentity = id;
-    }
+    identityCacheByUser.set(userId, id);
     return id;
   })().finally(() => {
-    identityPromise = null;
+    identityPromiseByUser.delete(userId);
   });
-  return identityPromise;
+  identityPromiseByUser.set(userId, promise);
+  return promise;
 }
 
 type ValidX3dhHeader = NonNullable<EncryptedWireEnvelope['x3dh']>;
@@ -154,8 +160,9 @@ export async function ensureE2EEReady(
   opts?: { force?: boolean },
 ): Promise<boolean> {
   if (!userId || !token) return false;
-  if (readyPromise && activeUserId === userId && !opts?.force) return readyPromise;
-  readyPromise = (async () => {
+  const inflight = readyPromiseByUser.get(userId);
+  if (inflight && !opts?.force) return inflight;
+  const promise = (async () => {
     try {
       const identity = await getOrCreateIdentity(userId);
       const deviceId = await getCurrentDeviceId(token);
@@ -191,10 +198,11 @@ export async function ensureE2EEReady(
     } catch {
       return false;
     } finally {
-      readyPromise = null;
+      readyPromiseByUser.delete(userId);
     }
   })();
-  return readyPromise;
+  readyPromiseByUser.set(userId, promise);
+  return promise;
 }
 
 async function fetchPeerBundles(userId: string, token: string): Promise<PublicPreKeyBundle[]> {
@@ -282,6 +290,7 @@ export async function encryptDirectMessage(
   peerUserId: string,
   plaintextJson: string,
   token: string,
+  opts?: { clientMsgId?: string },
 ): Promise<{
   isEncrypted: true;
   encryptionVersion: number;
@@ -289,6 +298,11 @@ export async function encryptDirectMessage(
   encryptedPayloads: EncryptedWireEnvelope[];
 } | null> {
   try {
+    if (opts?.clientMsgId) {
+      await saveEncryptedSession(myUserId, `ptc:${opts.clientMsgId}`, {
+        plaintext: plaintextJson,
+      }).catch(() => {});
+    }
     const myIdentity = await getOrCreateIdentity(myUserId);
     const myDeviceId = await getCurrentDeviceId(token);
     const roomId = canonicalRoomId(myUserId, peerUserId);
@@ -310,9 +324,27 @@ export async function encryptDirectMessage(
       envelopes.push(env);
     }
 
-    // Self-copy encrypted to sender's own active device(s) so history survives refresh
+    // Self-copy encrypted to sender's own active device(s) so history survives refresh.
+    // Always synthesize a local bundle for the current device if the server lacks it yet.
     const selfBundles = await fetchPeerBundles(myUserId, token).catch(() => []);
-    for (const selfB of selfBundles) {
+    const selfTargets: PublicPreKeyBundle[] = [...selfBundles];
+    if (!selfTargets.some((b) => b.deviceId === myDeviceId)) {
+      selfTargets.push({
+        userId: myUserId,
+        deviceId: myDeviceId,
+        registrationId: myIdentity.registrationId,
+        identityKeyPub: myIdentity.identityDh.pub,
+        identitySignPub: myIdentity.identitySign.pub,
+        signedPreKey: {
+          keyId: myIdentity.signedPreKey.keyId,
+          publicKey: myIdentity.signedPreKey.pub,
+          signature: myIdentity.signedPreKey.signature,
+        },
+        oneTimePreKey: null,
+      });
+      void ensureE2EEReady(myUserId, token);
+    }
+    for (const selfB of selfTargets) {
       try {
         const selfEnv = await encryptForDevice({
           myUserId,
@@ -353,14 +385,44 @@ export async function decryptDirectMessage(
     receiverId?: string;
     roomId?: string;
     senderDeviceId?: string | null;
+    clientMsgId?: string | null;
+    editedAt?: string | null;
     isEncrypted?: boolean;
     encryptedPayloads?: EncryptedWireEnvelope[];
   },
 ): Promise<string | null> {
-  if (!msg?.isEncrypted || !Array.isArray(msg.encryptedPayloads) || !msg.encryptedPayloads.length) {
+  if (!msg?.isEncrypted) return null;
+  const myUidStr = String(myUserId || '').trim();
+  const ptCacheKey = msg._id
+    ? msg.editedAt
+      ? `pt:${msg._id}:e:${msg.editedAt}`
+      : `pt:${msg._id}`
+    : null;
+
+  // Check cached decrypted plaintext first (even if encryptedPayloads is empty on legacy self rows)
+  if (ptCacheKey) {
+    const cachedPt = await loadEncryptedSession<{ plaintext: string }>(myUidStr, ptCacheKey);
+    if (cachedPt?.plaintext != null) return cachedPt.plaintext;
+  }
+  if (!msg.editedAt && msg.clientMsgId) {
+    const cachedByClient = await loadEncryptedSession<{ plaintext: string }>(
+      myUidStr,
+      `ptc:${msg.clientMsgId}`,
+    );
+    if (cachedByClient?.plaintext != null) {
+      if (msg._id) {
+        await saveEncryptedSession(myUidStr, `pt:${msg._id}`, {
+          plaintext: cachedByClient.plaintext,
+        }).catch(() => {});
+      }
+      return cachedByClient.plaintext;
+    }
+  }
+
+  if (!Array.isArray(msg.encryptedPayloads) || !msg.encryptedPayloads.length) {
     return null;
   }
-  const myUidStr = String(myUserId || '').trim();
+
   const myDeviceId = await getCurrentDeviceId();
   const myIdentity = await getOrCreateIdentity(myUidStr);
   const senderId = String(msg.senderId || '').trim();
@@ -382,12 +444,6 @@ export async function decryptDirectMessage(
   const candidates = [...exactMatch, ...otherMatches];
   if (!candidates.length) return null;
 
-  // Check cached decrypted plaintext for this message ID (history re-reads must never re-consume ratchet keys)
-  if (msg._id) {
-    const cachedPt = await loadEncryptedSession<{ plaintext: string }>(myUidStr, `pt:${msg._id}`);
-    if (cachedPt?.plaintext != null) return cachedPt.plaintext;
-  }
-
   const isSelfCopy = senderId === myUidStr;
 
   for (const target of candidates) {
@@ -398,9 +454,23 @@ export async function decryptDirectMessage(
     );
     const decryptedText = await withSessionLock(`${myUidStr}:${sKey}`, async () => {
       // Re-check cached plaintext INSIDE the lock so concurrent callers never double-ratchet
-      if (msg._id) {
-        const cachedPt = await loadEncryptedSession<{ plaintext: string }>(myUidStr, `pt:${msg._id}`);
+      if (ptCacheKey) {
+        const cachedPt = await loadEncryptedSession<{ plaintext: string }>(myUidStr, ptCacheKey);
         if (cachedPt?.plaintext != null) return cachedPt.plaintext;
+      }
+      if (!msg.editedAt && msg.clientMsgId) {
+        const cachedByClient = await loadEncryptedSession<{ plaintext: string }>(
+          myUidStr,
+          `ptc:${msg.clientMsgId}`,
+        );
+        if (cachedByClient?.plaintext != null) {
+          if (msg._id) {
+            await saveEncryptedSession(myUidStr, `pt:${msg._id}`, {
+              plaintext: cachedByClient.plaintext,
+            }).catch(() => {});
+          }
+          return cachedByClient.plaintext;
+        }
       }
 
       const validX3dh = hasValidX3dh(target.x3dh) ? target.x3dh : undefined;
@@ -481,8 +551,8 @@ export async function decryptDirectMessage(
         try {
           decrypted = decryptWithAad(state);
         } catch {
-          // If message carries a new X3DH init ephemeral key, recover seamlessly
-          if (validX3dh && validX3dh.ephemeralKeyPub !== state.initX3dhEphemeralPub) {
+          // Recover seamlessly if message carries a valid X3DH init header (state/OPKs only mutate on GCM success)
+          if (validX3dh) {
             decrypted = await tryFreshX3dh();
           }
         }
@@ -492,8 +562,11 @@ export async function decryptDirectMessage(
 
       if (!decrypted) return null;
       await saveEncryptedSession(myUidStr, sKey, decrypted.nextState);
-      if (msg._id) {
-        await saveEncryptedSession(myUidStr, `pt:${msg._id}`, { plaintext: decrypted.plaintext });
+      if (ptCacheKey) {
+        await saveEncryptedSession(myUidStr, ptCacheKey, { plaintext: decrypted.plaintext });
+        if (msg.editedAt && msg._id) {
+          await saveEncryptedSession(myUidStr, `pt:${msg._id}`, { plaintext: decrypted.plaintext });
+        }
       }
       return decrypted.plaintext;
     });
@@ -511,6 +584,26 @@ export async function cacheSentPlaintext(
 ): Promise<void> {
   if (!myUserId || !messageId) return;
   await saveEncryptedSession(myUserId, `pt:${messageId}`, { plaintext }).catch(() => {});
+}
+
+/** Pre-cache outgoing plaintext keyed by clientMsgId before server ack / socket echo arrives. */
+export async function cacheSentPlaintextByClientMsgId(
+  myUserId: string,
+  clientMsgId: string,
+  plaintext: string,
+): Promise<void> {
+  if (!myUserId || !clientMsgId) return;
+  await saveEncryptedSession(myUserId, `ptc:${clientMsgId}`, { plaintext }).catch(() => {});
+}
+
+/** Cache outgoing group plaintext locally so sender sees own group messages after reload. */
+export async function cacheSentGroupPlaintext(
+  myUserId: string,
+  messageId: string,
+  plaintext: string,
+): Promise<void> {
+  if (!myUserId || !messageId) return;
+  await saveEncryptedSession(myUserId, `gpt:${messageId}`, { plaintext }).catch(() => {});
 }
 
 // ── Group Sender Keys ────────────────────────────────────────────────────
@@ -537,6 +630,12 @@ export async function ensureAndEncryptGroupMessage(
       sk = createGroupSenderKey();
       await saveEncryptedSession(myUserId, myKeySlot, sk);
       const dist = exportSenderKeyDistribution(sk);
+      // Store own inbound sender key copy so sender can always decrypt own group messages
+      await saveEncryptedSession(
+        myUserId,
+        `sk_in:${groupId}:${myUserId}:${sk.senderKeyId}`,
+        importSenderKeyDistribution(dist),
+      );
       const distJson = JSON.stringify({ groupId, version: senderKeyVersion, ...dist });
       const roomId = `group:${groupId}`;
       const envelopes: (EncryptedWireEnvelope & { senderKeyId: string })[] = [];
@@ -677,6 +776,8 @@ export async function decryptPayloadText(
     receiverId?: string;
     roomId?: string;
     senderDeviceId?: string | null;
+    clientMsgId?: string | null;
+    editedAt?: string | null;
     isEncrypted?: boolean;
     encryptedPayloads?: EncryptedWireEnvelope[];
   },
@@ -732,10 +833,9 @@ export async function resetPeerRatchetSession(
 
 export async function clearE2EESessionsOnLogout(userId: string): Promise<void> {
   if (!userId) return;
-  if (activeUserId === userId) {
-    cachedIdentity = null;
-    activeUserId = null;
-  }
+  identityCacheByUser.delete(userId);
+  identityPromiseByUser.delete(userId);
+  readyPromiseByUser.delete(userId);
   cachedDeviceId = null;
   await clearUserE2EEStorage(userId);
 }

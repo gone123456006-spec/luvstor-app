@@ -38,6 +38,7 @@ export type GroupSummary = {
     text: string;
     type: string;
     isEncrypted?: boolean;
+    senderKeyEnvelope?: Record<string, any>;
     createdAt: string;
   } | null;
 };

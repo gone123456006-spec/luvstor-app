@@ -25,7 +25,7 @@ import SearchModeOverlay, {
   type SearchBarRect,
 } from "../../components/SearchModeOverlay";
 import CreateGroupModal from "../../components/CreateGroupModal";
-import { fetchMyGroups, type GroupSummary } from "../../utils/chatFeatures";
+import { fetchMyGroups, fetchPendingSenderKeys, type GroupSummary } from "../../utils/chatFeatures";
 import DiscoverPremiumModal from "../../components/DiscoverPremiumModal";
 import UserProfileModal from "../../components/UserProfileModal";
 import WhatsAppAvatar, {
@@ -59,7 +59,13 @@ import {
     type ConversationItem,
 } from "../../utils/chatListCache";
 import { pinConversation } from "../../utils/chatFeatures";
-import { decryptPayloadText } from "../../utils/e2ee/sessionManager";
+import { isGenericChatPreviewPlaceholder } from "../../utils/chatListPreviewPatch";
+import { canonicalRoomId } from "../../utils/chatIsolation";
+import {
+  decryptGroupMessage,
+  decryptPayloadText,
+  ingestSenderKeyEnvelope,
+} from "../../utils/e2ee/sessionManager";
 import {
     isIncomingRequestRow,
     patchListsForFriendAction,
@@ -92,6 +98,7 @@ import {
 } from "../../utils/recentSearches";
 import {
     clearThreadCache,
+    getThreadFromMemory,
     preloadRecentThreads,
     setThreadCacheAccount,
     warmThreadsFromDisk,
@@ -207,14 +214,7 @@ function buildOnlineFromLiveLists(
 }
 
 function isGenericPlaceholderPreview(text?: string): boolean {
-  const t = String(text || "").trim();
-  return (
-    !t ||
-    t === "Message" ||
-    t === "New message" ||
-    t === "🔒 Encrypted message" ||
-    t === "New encrypted message"
-  );
+  return isGenericChatPreviewPlaceholder(text);
 }
 
 function archivedApiToItem(c: any, myId: string): ConversationItem | null {
@@ -387,9 +387,12 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
                 ? "🎤 Voice message"
                 : msg.type === "document"
                   ? "📄 Document"
-                  : "Message"
-          : msg.text ||
-            (msg.type === "image"
+                  : "Tap to chat"
+          : msg.text
+            ? String(msg.senderId) === myId && !/^you:\s*/i.test(String(msg.text))
+              ? `You: ${msg.text}`
+              : msg.text
+            : msg.type === "image"
               ? "📷 Photo"
               : msg.type === "video"
                 ? "🎥 Video"
@@ -397,7 +400,7 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
                   ? "📄 Document"
                   : msg.type === "audio"
                     ? "🎤 Voice message"
-                    : "Message"),
+                    : "Tap to chat",
     lastMessageAt: Number.isFinite(new Date(msg.createdAt).getTime())
       ? new Date(msg.createdAt).getTime()
       : Date.now(),
@@ -716,12 +719,68 @@ export default function ChatScreen() {
     try {
       const token = await getAuthToken();
       if (!token) return;
+      const authUser = await getCurrentAuthUser();
+      const myId = String(authUser?.id || user?.id || "");
       const list = await fetchMyGroups(token);
       setGroups(list);
+      if (!myId || !list.length) return;
+      const encryptedGroups = list.filter(
+        (g) =>
+          g.lastMessage?.isEncrypted &&
+          g.lastMessage?.senderKeyEnvelope &&
+          !g.lastMessage.text,
+      );
+      if (!encryptedGroups.length) return;
+      runWhenIdle(() => {
+        void (async () => {
+          const updates = new Map<string, string>();
+          for (const g of encryptedGroups) {
+            let pt = await decryptGroupMessage(myId, g._id, g.lastMessage as any).catch(
+              () => null,
+            );
+            if (!pt) {
+              const pending = await fetchPendingSenderKeys(token, g._id).catch(() => []);
+              for (const env of pending) {
+                await ingestSenderKeyEnvelope(myId, env);
+              }
+              pt = await decryptGroupMessage(myId, g._id, g.lastMessage as any).catch(
+                () => null,
+              );
+            }
+            if (pt) {
+              let display = pt;
+              try {
+                const parsed = JSON.parse(pt);
+                if (parsed && typeof parsed === "object" && "text" in parsed) {
+                  display = String(parsed.text || "");
+                }
+              } catch {
+                /* plain string */
+              }
+              if (display) {
+                updates.set(
+                  g._id,
+                  String(g.lastMessage?.senderId || "") === myId
+                    ? `You: ${display}`
+                    : display,
+                );
+              }
+            }
+          }
+          if (!updates.size) return;
+          setGroups((prev) =>
+            prev.map((g) => {
+              const text = updates.get(g._id);
+              if (!text || !g.lastMessage) return g;
+              return { ...g, lastMessage: { ...g.lastMessage, text } };
+            }),
+          );
+        })();
+      });
     } catch {
       /* non-fatal */
     }
-  }, []);
+  }, [user?.id]);
   React.useEffect(() => {
     void loadGroups();
   }, [loadGroups, chatListTick]);
@@ -981,8 +1040,18 @@ export default function ChatScreen() {
           const nextDelivered = sameMsg
             ? !!(local.lastMessageDelivered || row.lastMessageDelivered || nextRead)
             : !!(row.lastMessageDelivered || nextRead);
+          const preserveLocalPreview =
+            isGenericPlaceholderPreview(row.lastMessage) &&
+            !!local.lastMessage &&
+            !isGenericPlaceholderPreview(local.lastMessage);
           map.set(row.otherId, {
             ...row,
+            lastMessage: preserveLocalPreview ? local.lastMessage : row.lastMessage,
+            lastMessageFromMe: preserveLocalPreview
+              ? sameMsg
+                ? local.lastMessageFromMe
+                : local.lastMessageFromMe ?? row.lastMessageFromMe
+              : row.lastMessageFromMe,
             lastMessageDelivered: nextDelivered,
             lastMessageRead: nextRead,
             name: peer.name || row.name,
@@ -1062,7 +1131,34 @@ export default function ChatScreen() {
             const photo = row.privacyHidden
               ? ""
               : resolvePhotoUrl(row.photo || "");
-            const next = { ...row, photo };
+            let lastMessage = row.lastMessage;
+            if (isGenericPlaceholderPreview(lastMessage)) {
+              const myUid = String(user?.id || "");
+              const memMsgs =
+                myUid && row.otherId
+                  ? getThreadFromMemory(
+                      row.otherId,
+                      canonicalRoomId(myUid, row.otherId),
+                      email,
+                    )
+                  : undefined;
+              const latestReal = memMsgs
+                ? [...memMsgs]
+                    .reverse()
+                    .find(
+                      (m) =>
+                        !m.isDeleted &&
+                        m.text &&
+                        !isGenericPlaceholderPreview(m.text),
+                    )
+                : undefined;
+              lastMessage = latestReal
+                ? latestReal.sender === "me"
+                  ? `You: ${latestReal.text}`
+                  : latestReal.text
+                : "Tap to chat";
+            }
+            const next = { ...row, photo, lastMessage };
             if (
               !row.privacyHidden &&
               isUsableName(row.name) &&
@@ -1228,21 +1324,79 @@ export default function ChatScreen() {
         if (loadId !== loadGenRef.current) return;
         const myId = String(authUser?.id || "");
 
+        const freshSnap = listSnapshotRef.current;
+        const freshCache = getChatListCache(sessionVersion);
         const prevDecryptedByKey = new Map<string, string>();
+        const prevDecryptedByPeer = new Map<string, { at: number; text: string }>();
         for (const r of [
-          ...prev.conversations,
-          ...prev.friendRows,
-          ...prev.requestRows,
-          ...(prev.archiveRows || []),
+          ...freshSnap.conversations,
+          ...freshSnap.friendRows,
+          ...freshSnap.requestRows,
+          ...(freshSnap.archiveRows || []),
+          ...(freshCache.conversations || []),
+          ...(freshCache.friendRows || []),
+          ...(freshCache.requestRows || []),
+          ...(freshCache.archiveRows || []),
         ]) {
           if (r.lastMessage && !isGenericPlaceholderPreview(r.lastMessage)) {
-            prevDecryptedByKey.set(`${r.otherId}:${r.lastMessageAt}`, r.lastMessage);
+            if (r.lastMessageId) {
+              prevDecryptedByKey.set(`id:${r.lastMessageId}`, r.lastMessage);
+            }
+            prevDecryptedByKey.set(`at:${r.otherId}:${r.lastMessageAt}`, r.lastMessage);
+            const prevPeer = prevDecryptedByPeer.get(r.otherId);
+            if (!prevPeer || (r.lastMessageAt || 0) >= prevPeer.at) {
+              prevDecryptedByPeer.set(r.otherId, {
+                at: r.lastMessageAt || 0,
+                text: r.lastMessage,
+              });
+            }
           }
         }
         const restoreCachedPreview = (row: ConversationItem): ConversationItem => {
           if (!isGenericPlaceholderPreview(row.lastMessage)) return row;
-          const cached = prevDecryptedByKey.get(`${row.otherId}:${row.lastMessageAt}`);
-          return cached ? { ...row, lastMessage: cached } : row;
+          const byId = row.lastMessageId
+            ? prevDecryptedByKey.get(`id:${row.lastMessageId}`)
+            : undefined;
+          if (byId) return { ...row, lastMessage: byId };
+          const byAt = prevDecryptedByKey.get(`at:${row.otherId}:${row.lastMessageAt}`);
+          if (byAt) return { ...row, lastMessage: byAt };
+          if (myId && row.otherId) {
+            const memMsgs = getThreadFromMemory(
+              row.otherId,
+              canonicalRoomId(myId, row.otherId),
+              user?.email,
+            );
+            if (memMsgs?.length) {
+              const matched = row.lastMessageId
+                ? memMsgs.find(
+                    (m) =>
+                      m._id === row.lastMessageId &&
+                      !m.isDeleted &&
+                      m.text &&
+                      !isGenericPlaceholderPreview(m.text),
+                  )
+                : undefined;
+              const best =
+                matched ||
+                [...memMsgs]
+                  .reverse()
+                  .find(
+                    (m) =>
+                      !m.isDeleted &&
+                      m.text &&
+                      !isGenericPlaceholderPreview(m.text),
+                  );
+              if (best) {
+                return {
+                  ...row,
+                  lastMessage:
+                    best.sender === "me" ? `You: ${best.text}` : best.text,
+                };
+              }
+            }
+          }
+          const byPeer = prevDecryptedByPeer.get(row.otherId);
+          return byPeer ? { ...row, lastMessage: byPeer.text } : row;
         };
 
         const items: ConversationItem[] =
@@ -1269,18 +1423,12 @@ export default function ChatScreen() {
         // so the list shows real WhatsApp-style previews across all filter tabs & cache
         if ((data !== null || archivedData !== null) && myId) {
           const allRawRows = [...(data || []), ...(archivedData || [])];
-          const encryptedRows = allRawRows.filter((raw) => {
-            const msg = raw?.lastMessage;
-            return (
-              msg?.isEncrypted &&
-              Array.isArray(msg.encryptedPayloads) &&
-              msg.encryptedPayloads.length > 0
-            );
-          });
+          const encryptedRows = allRawRows.filter((raw) => !!raw?.lastMessage?.isEncrypted);
           if (encryptedRows.length > 0) {
             runWhenIdle(() => {
               void (async () => {
                 const updates = new Map<string, { at: number; text: string }>();
+                const fallbackHistoryRows: { raw: any; targetOtherId: string; at: number }[] = [];
                 for (const raw of encryptedRows) {
                   if (loadId !== loadGenRef.current) return;
                   const msg = raw.lastMessage;
@@ -1288,14 +1436,19 @@ export default function ChatScreen() {
                   const targetOtherId = fromMe
                     ? String(msg.receiverId)
                     : String(msg.senderId);
+                  const msgAt = new Date(msg.createdAt).getTime();
                   const dec = await decryptPayloadText(myId, {
                     _id: String(msg._id || ""),
                     senderId: String(msg.senderId || ""),
                     receiverId: String(msg.receiverId || ""),
                     roomId: raw?._id ? String(raw._id) : undefined,
                     senderDeviceId: msg.senderDeviceId || null,
+                    clientMsgId: msg.clientMsgId ? String(msg.clientMsgId) : null,
+                    editedAt: msg.editedAt || null,
                     isEncrypted: true,
-                    encryptedPayloads: msg.encryptedPayloads,
+                    encryptedPayloads: Array.isArray(msg.encryptedPayloads)
+                      ? msg.encryptedPayloads
+                      : [],
                   });
                   let previewText = "";
                   if (dec?.text) {
@@ -1311,9 +1464,74 @@ export default function ChatScreen() {
                   }
                   if (previewText) {
                     updates.set(targetOtherId, {
-                      at: new Date(msg.createdAt).getTime(),
+                      at: msgAt,
                       text: previewText,
                     });
+                  } else {
+                    fallbackHistoryRows.push({ raw, targetOtherId, at: msgAt });
+                  }
+                }
+                // For pre-fix undecryptable lastMessage rows still showing a placeholder,
+                // inspect the last 8 messages (no markRead) to recover the latest readable preview.
+                if (fallbackHistoryRows.length > 0 && token) {
+                  const snapNow = getChatListCache(sessionVersion);
+                  const placeholderTargets = fallbackHistoryRows
+                    .filter(({ targetOtherId }) => {
+                      const existingRow =
+                        snapNow.conversations.find((r) => r.otherId === targetOtherId) ||
+                        (snapNow.archiveRows || []).find((r) => r.otherId === targetOtherId);
+                      return !existingRow || isGenericPlaceholderPreview(existingRow.lastMessage);
+                    })
+                    .slice(0, 8);
+                  for (const { raw, targetOtherId, at } of placeholderTargets) {
+                    if (loadId !== loadGenRef.current) return;
+                    try {
+                      const hist: any[] = await apiRequest(
+                        `/api/chat/history/${targetOtherId}?limit=8`,
+                        token,
+                      );
+                      if (!Array.isArray(hist) || !hist.length) continue;
+                      for (let i = hist.length - 1; i >= 0; i -= 1) {
+                        const hm = hist[i];
+                        if (!hm || hm.isDeleted) continue;
+                        const hFromMe = String(hm.senderId) === myId;
+                        let candidate = "";
+                        if (hm.isEncrypted) {
+                          const hDec = await decryptPayloadText(myId, {
+                            _id: String(hm._id || ""),
+                            senderId: String(hm.senderId || ""),
+                            receiverId: String(hm.receiverId || ""),
+                            roomId: raw?._id ? String(raw._id) : canonicalRoomId(myId, targetOtherId),
+                            senderDeviceId: hm.senderDeviceId || null,
+                            clientMsgId: hm.clientMsgId ? String(hm.clientMsgId) : null,
+                            editedAt: hm.editedAt || null,
+                            isEncrypted: true,
+                            encryptedPayloads: Array.isArray(hm.encryptedPayloads)
+                              ? hm.encryptedPayloads
+                              : [],
+                          });
+                          if (hDec?.text && !isGenericPlaceholderPreview(hDec.text)) {
+                            candidate = hFromMe ? `You: ${hDec.text}` : hDec.text;
+                          } else if (hm.type === "image") {
+                            candidate = "📷 Photo";
+                          } else if (hm.type === "video") {
+                            candidate = "🎥 Video";
+                          } else if (hm.type === "audio") {
+                            candidate = "🎤 Voice message";
+                          } else if (hm.type === "document") {
+                            candidate = "📄 Document";
+                          }
+                        } else if (hm.text && !isGenericPlaceholderPreview(hm.text)) {
+                          candidate = hFromMe ? `You: ${hm.text}` : String(hm.text);
+                        }
+                        if (candidate) {
+                          updates.set(targetOtherId, { at, text: candidate });
+                          break;
+                        }
+                      }
+                    } catch {
+                      /* non-fatal */
+                    }
                   }
                 }
                 if (!updates.size || loadId !== loadGenRef.current) return;
@@ -1321,7 +1539,11 @@ export default function ChatScreen() {
                   let changed = false;
                   const next = rows.map((row) => {
                     const u = updates.get(row.otherId);
-                    if (u && row.lastMessageAt === u.at && row.lastMessage !== u.text) {
+                    if (
+                      u &&
+                      (row.lastMessageAt === u.at || isGenericPlaceholderPreview(row.lastMessage)) &&
+                      row.lastMessage !== u.text
+                    ) {
                       changed = true;
                       return { ...row, lastMessage: u.text };
                     }
@@ -3320,10 +3542,7 @@ export default function ChatScreen() {
                     </View>
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
                       <Text style={{ fontSize: 14, color: tc("#666", "fg"), flex: 1 }} numberOfLines={1}>
-                        {g.lastMessage?.text ||
-                          (g.lastMessage?.isEncrypted
-                            ? "New message"
-                            : `${g.members.length} members`)}
+                        {g.lastMessage?.text || `${g.members.length} members`}
                       </Text>
                       {!!g.unreadCount && g.unreadCount > 0 ? (
                         <View style={{ backgroundColor: btnBg(), borderRadius: 999, minWidth: 20, height: 20, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", marginLeft: 8 }}>

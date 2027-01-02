@@ -360,6 +360,10 @@ async function clearAllInMemoryUserCaches(): Promise<void> {
     clearPeerProfileMemory();
     const { clearProfileCache } = await import('./profileCache');
     clearProfileCache();
+    const { resetE2EEMemoryCache } = await import('./e2ee/sessionManager');
+    resetE2EEMemoryCache();
+    const { resetOutboxMemoryCache } = await import('./messageOutbox');
+    resetOutboxMemoryCache();
   } catch {
     /* ignore */
   }
@@ -499,11 +503,13 @@ export async function routeAfterSignIn(
 /** Logout: notify server (clears device lock) + clear all local session data */
 export async function logout(): Promise<void> {
   let currentEmail: string | null = null;
+  let currentUserId: string | null = null;
   try {
     const rawUser = await AsyncStorage.getItem(AUTH_USER_KEY);
     if (rawUser) {
-      const parsed = JSON.parse(rawUser) as Partial<AuthUser>;
+      const parsed = JSON.parse(rawUser) as Partial<AuthUser> & { _id?: string };
       currentEmail = parsed?.email ? normalizeEmail(parsed.email) : null;
+      currentUserId = parsed?.id || parsed?._id ? String(parsed.id || parsed._id) : null;
     }
   } catch {
     /* ignore */
@@ -534,6 +540,12 @@ export async function logout(): Promise<void> {
     }
     await clearAuthToken();
     await AsyncStorage.multiRemove([AUTH_USER_KEY, ACTIVE_ACCOUNT_EMAIL_KEY]);
+    try {
+      const { clearOutboxForUser } = await import('./messageOutbox');
+      await clearOutboxForUser(currentUserId);
+    } catch {
+      /* ignore */
+    }
     await purgeAccountChatDiskCaches(currentEmail);
     await clearLegacyGlobalStorage();
   }

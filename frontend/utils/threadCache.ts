@@ -102,6 +102,21 @@ export function setThreadCacheAccount(email: string | null | undefined) {
   }
 }
 
+export function isCorruptedPlaceholderBubble(
+  m: Pick<CachedChatMsg, 'type' | 'text' | 'isEncrypted' | 'isDeleted'>,
+): boolean {
+  if (m.isDeleted) return false;
+  if (m.type && m.type !== 'text') return false;
+  const t = String(m.text || '').trim();
+  if (m.isEncrypted && !t) return true;
+  return (
+    t === 'Message unavailable' ||
+    t === 'New message' ||
+    t === 'Waiting for this message' ||
+    t === '🔒 Encrypted message'
+  );
+}
+
 export function getThreadFromMemory(
   chatId: string,
   expectedRoomId?: string,
@@ -111,11 +126,11 @@ export function getThreadFromMemory(
   if (!key) return undefined;
   const rows = memory.get(key);
   if (!rows?.length) return undefined;
-  if (expectedRoomId) {
-    const filtered = rows.filter((m) => m.roomId === expectedRoomId);
-    return filtered.length ? filtered : undefined;
-  }
-  return rows;
+  const scoped = expectedRoomId
+    ? rows.filter((m) => m.roomId === expectedRoomId)
+    : rows;
+  const clean = scoped.filter((m) => !isCorruptedPlaceholderBubble(m));
+  return clean.length ? clean : undefined;
 }
 
 export function setThreadInMemory(
@@ -227,9 +242,10 @@ export async function hydrateThreadFromDisk(
       return null;
     }
     if (parsed.kind === 'mapped' && Array.isArray(parsed.messages)) {
-      const scoped = expectedRoom
+      const scoped = (expectedRoom
         ? parsed.messages.filter((m) => m.roomId === expectedRoom)
-        : parsed.messages;
+        : parsed.messages
+      ).filter((m) => !isCorruptedPlaceholderBubble(m));
       if (!scoped.length) {
         await AsyncStorage.removeItem(storageKey).catch(() => {});
         return null;
@@ -438,11 +454,14 @@ export function appendMessageToThreadCache(
   if (!acct || !id || !expectedRoomId) return;
   if (persistEmail && acct !== persistEmail) return;
   if (msg.roomId !== expectedRoomId) return;
+  if (isCorruptedPlaceholderBubble(msg)) return;
 
   const key = memKey(acct, id);
   if (!key) return;
 
-  const existing = (memory.get(key) || []).filter((m) => m.roomId === expectedRoomId);
+  const existing = (memory.get(key) || []).filter(
+    (m) => m.roomId === expectedRoomId && !isCorruptedPlaceholderBubble(m),
+  );
   if (existing.some((m) => m._id === msg._id)) return;
 
   let next: CachedChatMsg[];

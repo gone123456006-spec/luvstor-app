@@ -37,6 +37,7 @@ import {
 import { makeClientMsgId } from '../../utils/chatIsolation';
 import { resolveMessageOwnership } from '../../utils/chatOwnership';
 import {
+  cacheSentGroupPlaintext,
   decryptGroupMessage,
   ensureAndEncryptGroupMessage,
   ingestSenderKeyEnvelope,
@@ -95,8 +96,13 @@ export default function GroupChatScreen() {
   const [typingUser, setTypingUser] = useState<string | null>(null);
   const listRef = useRef<FlatList<GroupMsg> | null>(null);
 
+  const isGroupPlaceholder = (t?: string | null) => {
+    const s = String(t || '').trim();
+    return !s || s === 'Message unavailable' || s === 'New message' || s === 'Waiting for this message';
+  };
+
   const decryptAndMap = useCallback(
-    async (raw: any): Promise<GroupMsg> => {
+    async (raw: any): Promise<GroupMsg | null> => {
       const own = resolveMessageOwnership(raw, myUid);
       let text = String(raw.text || '');
       if (raw.isEncrypted && raw.senderKeyEnvelope) {
@@ -106,7 +112,26 @@ export default function GroupChatScreen() {
           isEncrypted: true,
           senderKeyEnvelope: raw.senderKeyEnvelope,
         }).catch(() => null);
-        text = pt ?? 'Message unavailable';
+        if (pt == null) {
+          if (!raw.type || raw.type === 'text') return null;
+          text =
+            raw.type === 'image'
+              ? '📷 Photo'
+              : raw.type === 'video'
+                ? '🎥 Video'
+                : raw.type === 'audio'
+                  ? '🎤 Voice message'
+                  : raw.type === 'document'
+                    ? '📄 Document'
+                    : '';
+        } else {
+          try {
+            const parsed = JSON.parse(pt);
+            text = parsed && typeof parsed === 'object' && 'text' in parsed ? String(parsed.text || '') : pt;
+          } catch {
+            text = pt;
+          }
+        }
       }
       return {
         _id: String(raw._id),
@@ -138,8 +163,21 @@ export default function GroupChatScreen() {
       for (const env of pendingKeys) {
         await ingestSenderKeyEnvelope(myUid, env);
       }
-      const mapped = await Promise.all(rawMsgs.map(decryptAndMap));
-      setMessages(mapped);
+      const mapped = (await Promise.all(rawMsgs.map(decryptAndMap))).filter(
+        (m): m is GroupMsg => m !== null,
+      );
+      setMessages((prev) => {
+        const prevById = new Map(prev.map((m) => [m._id, m]));
+        const nextById = new Map(mapped.map((m) => [m._id, m]));
+        for (const raw of rawMsgs) {
+          const rid = String(raw._id || '');
+          const existing = prevById.get(rid);
+          if (existing && !nextById.has(rid) && !isGroupPlaceholder(existing.text)) {
+            nextById.set(rid, existing);
+          }
+        }
+        return Array.from(nextById.values()).sort((a, b) => a.createdAt - b.createdAt);
+      });
     } catch (e: any) {
       Alert.alert('Group error', e?.message || 'Could not load group');
     } finally {
@@ -154,6 +192,14 @@ export default function GroupChatScreen() {
     }
   }, [loadAll, socket, groupId]);
 
+  const goBackSafe = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/chat' as any);
+    }
+  }, [router]);
+
   useEffect(() => {
     return subscribeChatEvent((event, payload) => {
       if (String(payload?.groupId || '') !== groupId && payload?.roomId !== `group:${groupId}`) {
@@ -161,12 +207,20 @@ export default function GroupChatScreen() {
       }
       if (event === 'group:message') {
         void decryptAndMap(payload).then((mapped) => {
+          if (!mapped) return;
           setMessages((prev) => {
             if (prev.some((m) => m._id === mapped._id)) return prev;
+            const prevClient = payload.clientMsgId
+              ? prev.find((m) => m._id === payload.clientMsgId)
+              : undefined;
             const filtered = payload.clientMsgId
               ? prev.filter((m) => m._id !== payload.clientMsgId)
               : prev;
-            return [...filtered, mapped];
+            const merged =
+              prevClient && !isGroupPlaceholder(prevClient.text) && isGroupPlaceholder(mapped.text)
+                ? { ...mapped, text: prevClient.text }
+                : mapped;
+            return [...filtered, merged];
           });
         });
       } else if (event === 'group:sender-key') {
@@ -179,16 +233,51 @@ export default function GroupChatScreen() {
             m._id === String(payload.messageId) ? { ...m, reactions: payload.reactions || [] } : m,
           ),
         );
+      } else if (event === 'chat:edited') {
+        const applyGroupEdit = (newText: string) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m._id === String(payload.messageId)
+                ? { ...m, text: newText, editedAt: payload.editedAt || new Date().toISOString() }
+                : m,
+            ),
+          );
+        };
+        if (payload.isEncrypted && payload.senderKeyEnvelope) {
+          void decryptGroupMessage(myUid, groupId, {
+            _id: `${payload.messageId}:e:${payload.editedAt || ''}`,
+            senderId: String(payload.senderId || ''),
+            isEncrypted: true,
+            senderKeyEnvelope: payload.senderKeyEnvelope,
+          })
+            .then((pt) => {
+              if (!pt) return;
+              let resolved = pt;
+              try {
+                const parsed = JSON.parse(pt);
+                if (parsed && typeof parsed === 'object' && 'text' in parsed) {
+                  resolved = String(parsed.text || '');
+                }
+              } catch {
+                /* plain string */
+              }
+              void cacheSentGroupPlaintext(myUid, String(payload.messageId), resolved);
+              applyGroupEdit(resolved);
+            })
+            .catch(() => {});
+        } else if (typeof payload.text === 'string' && payload.text) {
+          applyGroupEdit(payload.text);
+        }
       } else if (event === 'chat:pinned') {
         setGroup((g) => (g ? { ...g, pinnedMessageIds: payload.pinnedMessageIds || [] } : g));
       } else if (event === 'group:updated' || event === 'group:rekey-required') {
         void loadAll();
       } else if (event === 'group:removed') {
         Alert.alert('Removed', 'You are no longer in this group.');
-        router.back();
+        goBackSafe();
       }
     });
-  }, [subscribeChatEvent, groupId, myUid, decryptAndMap, loadAll, router]);
+  }, [subscribeChatEvent, groupId, myUid, decryptAndMap, loadAll, goBackSafe]);
 
   const onSend = async () => {
     const text = input.trim();
@@ -228,6 +317,9 @@ export default function GroupChatScreen() {
           }
         : { type: 'text', text, clientMsgId };
       const { message } = await sendGroupMessage(token, groupId, body);
+      if (message?._id) {
+        void cacheSentGroupPlaintext(myUid, String(message._id), text);
+      }
       setMessages((prev) =>
         prev.map((m) =>
           m._id === clientMsgId
@@ -285,7 +377,7 @@ export default function GroupChatScreen() {
     >
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} hitSlop={10}>
+        <TouchableOpacity onPress={goBackSafe} hitSlop={10}>
           <Ionicons name="chevron-back" size={26} color={tc('#111', 'fg')} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerCenter} onPress={() => setInfoOpen(true)}>

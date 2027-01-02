@@ -30,6 +30,22 @@ export type ChatPreviewPatch = {
   gender?: string;
 };
 
+export function isGenericChatPreviewPlaceholder(text?: string | null): boolean {
+  const raw = String(text || '').trim();
+  const t = raw.replace(/^you:\s*/i, '').trim().toLowerCase();
+  return (
+    !t ||
+    t === 'message' ||
+    t === 'new message' ||
+    t === 'new massage' ||
+    t === 'message unavailable' ||
+    t === 'waiting for this message' ||
+    t === '🔒 encrypted message' ||
+    t === 'new encrypted message' ||
+    t === 'tap to chat'
+  );
+}
+
 export function messagePreviewText(msg: {
   type?: string;
   text?: string;
@@ -94,7 +110,7 @@ export function applyChatListPreviewPatch(
   const otherId = String(patch.otherUserId);
   const at = patch.lastMessageAt ?? Date.now();
   const touchPreview = patch.lastMessage !== undefined;
-  const lastMessage = touchPreview
+  const rawLastMessage = touchPreview
     ? previewLabel({ ...patch, lastMessage: patch.lastMessage || '' })
     : undefined;
 
@@ -107,6 +123,21 @@ export function applyChatListPreviewPatch(
     snapshot.friendRows.find((r) => r.otherId === otherId) ||
     snapshot.requestRows.find((r) => r.otherId === otherId) ||
     archivedExisting;
+
+  const isIncomingPlaceholder =
+    rawLastMessage != null && isGenericChatPreviewPlaceholder(rawLastMessage);
+  const hasRealExisting =
+    !!existing?.lastMessage &&
+    !isGenericChatPreviewPlaceholder(existing.lastMessage);
+  const keepExistingPreview = isIncomingPlaceholder && hasRealExisting;
+  const lastMessage =
+    rawLastMessage == null
+      ? undefined
+      : keepExistingPreview
+        ? existing!.lastMessage
+        : !existing && isIncomingPlaceholder
+          ? 'Tap to chat'
+          : rawLastMessage;
 
   // Mark-read / profile-only patches must never invent a blank "User · Message" row.
   if (!existing && !(touchPreview && lastMessage)) {
@@ -139,19 +170,41 @@ export function applyChatListPreviewPatch(
     rememberPeerProfile(otherId, peer);
   }
 
+  const sameMsgId =
+    !!patch.lastMessageId &&
+    !!existing?.lastMessageId &&
+    patch.lastMessageId === existing.lastMessageId;
+
   const rowUpdate: Partial<ConversationItem> = {
     unread: unreadFor(existing?.unread ?? 0),
     ...(touchPreview && lastMessage != null
-      ? {
-          lastMessage,
-          lastMessageAt: at,
-          lastMessageFromMe: !!patch.fromMe,
-          ...(patch.lastMessageId ? { lastMessageId: patch.lastMessageId } : null),
-          lastMessageDelivered:
-            !!patch.delivered || !!patch.read,
-          lastMessageRead: !!patch.read,
-          lastMessageUndelivered: !!patch.undelivered,
-        }
+      ? keepExistingPreview
+        ? {
+            lastMessage: existing!.lastMessage,
+            ...(sameMsgId
+              ? {
+                  lastMessageFromMe:
+                    patch.fromMe !== undefined
+                      ? !!patch.fromMe
+                      : existing!.lastMessageFromMe,
+                  lastMessageDelivered:
+                    !!existing!.lastMessageDelivered ||
+                    !!patch.delivered ||
+                    !!patch.read,
+                  lastMessageRead: !!existing!.lastMessageRead || !!patch.read,
+                  lastMessageUndelivered: !!patch.undelivered,
+                }
+              : null),
+          }
+        : {
+            lastMessage,
+            lastMessageAt: at,
+            lastMessageFromMe: !!patch.fromMe,
+            ...(patch.lastMessageId ? { lastMessageId: patch.lastMessageId } : null),
+            lastMessageDelivered: !!patch.delivered || !!patch.read,
+            lastMessageRead: !!patch.read,
+            lastMessageUndelivered: !!patch.undelivered,
+          }
       : null),
     ...(isUsableName(peer.name) ? { name: peer.name! } : null),
     ...(isUsablePhoto(peer.photo)

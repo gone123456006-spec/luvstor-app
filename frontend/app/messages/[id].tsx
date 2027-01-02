@@ -166,6 +166,7 @@ import {
 import { resolveMessageOwnership } from "../../utils/chatOwnership";
 import {
   cacheSentPlaintext,
+  cacheSentPlaintextByClientMsgId,
   decryptDirectMessage,
   decryptPayloadText,
   encryptDirectMessage,
@@ -399,12 +400,59 @@ function firstFrameThread(
       belongsToConversation(m, myUid, chatId),
     );
     if (!scoped.length) return [];
-    const mapped = scoped.map((m) => mapMsg(m, String(myUid), expectedRoom));
-    setThreadInMemory(chatId, mapped as CachedChatMsg[], expectedRoom, email);
+    const usable = scoped.filter(
+      (m) => !(m.isEncrypted && (!m.type || m.type === "text") && !String(m.text || "").trim()),
+    );
+    if (!usable.length) return [];
+    const mapped = usable.map((m) => mapMsg(m, String(myUid), expectedRoom));
+    if (usable.length === scoped.length) {
+      setThreadInMemory(chatId, mapped as CachedChatMsg[], expectedRoom, email);
+    }
     return mapped;
   } catch {
     return [];
   }
+}
+
+async function resolveReplyQuoteText(
+  myUid: string,
+  peerId: string,
+  expectedRoom: string,
+  replyTo: any,
+  resolvedById: Map<string, string>,
+): Promise<string | null> {
+  if (!replyTo || typeof replyTo !== "object" || !replyTo._id || replyTo.isDeleted) {
+    return null;
+  }
+  const existingText = String(replyTo.text || "").trim();
+  if (existingText) return existingText;
+  const rid = String(replyTo._id);
+  const cached = resolvedById.get(rid);
+  if (cached) return cached;
+  if (replyTo.isEncrypted) {
+    const senderId = String(replyTo.senderId || "");
+    const receiverId = String(
+      replyTo.receiverId || (senderId === String(myUid) ? peerId : myUid),
+    );
+    const dec = await decryptPayloadText(String(myUid), {
+      _id: rid,
+      senderId,
+      receiverId,
+      roomId: expectedRoom,
+      senderDeviceId: replyTo.senderDeviceId || null,
+      clientMsgId: replyTo.clientMsgId ? String(replyTo.clientMsgId) : null,
+      editedAt: replyTo.editedAt || null,
+      isEncrypted: true,
+      encryptedPayloads: Array.isArray(replyTo.encryptedPayloads)
+        ? replyTo.encryptedPayloads
+        : [],
+    }).catch(() => null);
+    if (dec?.text) {
+      resolvedById.set(rid, dec.text);
+      return dec.text;
+    }
+  }
+  return null;
 }
 
 /** Server chat row → screen message (pure; also used for first-frame cache). */
@@ -3490,51 +3538,95 @@ export default function MessageScreen() {
       const mapped = older
         .filter((m) => belongsToConversation(m, authUser.id, targetPeerId))
         .map((m) => mapMsg(m, authUser.id, expectedRoom));
+      const rawOlderScoped = older.filter((m) =>
+        belongsToConversation(m, authUser.id, targetPeerId),
+      );
+      const olderMinAt = rawOlderScoped.reduce((min, m) => {
+        const t = m?.createdAt ? new Date(m.createdAt).getTime() : NaN;
+        return Number.isFinite(t) ? Math.min(min, t) : min;
+      }, before);
       // Decrypt encrypted historical page messages in small chunks so Android never drops frames
       const undeliveredIncomingIds: string[] = [];
+      const usableMapped: ChatMsg[] = [];
       let decryptedInChunk = 0;
-      for (let i = 0; i < older.length; i += 1) {
-        const raw = older[i];
+      for (let i = 0; i < rawOlderScoped.length; i += 1) {
+        const raw = rawOlderScoped[i];
         const m = mapped[i];
         if (!raw || !m) continue;
         if (m.sender === "other" && !raw.delivered && raw._id) {
           undeliveredIncomingIds.push(String(raw._id));
         }
-        if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+        if (raw.isEncrypted) {
           const dec = await decryptPayloadText(authUser.id, {
             _id: String(raw._id),
             senderId: String(raw.senderId || ""),
             receiverId: String(raw.receiverId || ""),
             roomId: expectedRoom,
             senderDeviceId: raw.senderDeviceId || null,
+            clientMsgId: raw.clientMsgId ? String(raw.clientMsgId) : null,
+            editedAt: raw.editedAt || null,
             isEncrypted: true,
-            encryptedPayloads: raw.encryptedPayloads,
+            encryptedPayloads: Array.isArray(raw.encryptedPayloads)
+              ? raw.encryptedPayloads
+              : [],
           });
           if (dec) {
             m.text = dec.text;
             if (dec.mediaDescriptor) {
               m.mediaDescriptor = dec.mediaDescriptor as EncryptedMediaDescriptor;
             }
+            usableMapped.push(m);
+          } else if (raw.type && raw.type !== "text") {
+            m.text =
+              raw.type === "image"
+                ? "📷 Photo"
+                : raw.type === "video"
+                  ? "🎥 Video"
+                  : raw.type === "audio"
+                    ? "🎤 Voice message"
+                    : raw.type === "document"
+                      ? "📄 Document"
+                      : "";
+            usableMapped.push(m);
+          } else if (raw.isDeleted) {
+            usableMapped.push(m);
           }
           decryptedInChunk += 1;
           if (decryptedInChunk >= 8) {
             decryptedInChunk = 0;
             await new Promise<void>((r) => setTimeout(r, 0));
           }
+        } else {
+          usableMapped.push(m);
         }
       }
       if (undeliveredIncomingIds.length) {
         void ackMessagesDelivered(token, undeliveredIncomingIds);
       }
+      const olderResolved = new Map<string, string>();
+      for (const cm of listDataRef.current) {
+        if (cm._id && cm.text) olderResolved.set(String(cm._id), cm.text);
+      }
+      for (const um of usableMapped) {
+        if (um._id && um.text) olderResolved.set(String(um._id), um.text);
+      }
+      for (let i = 0; i < usableMapped.length; i += 1) {
+        const um = usableMapped[i];
+        const rawMatch = rawOlderScoped.find((r) => String(r._id) === um._id);
+        const rtObj = rawMatch?.replyTo || um.replyTo;
+        if (rtObj && typeof rtObj === "object" && rtObj._id && !rtObj.isDeleted && !String(rtObj.text || "").trim()) {
+          const qt = await resolveReplyQuoteText(authUser.id, targetPeerId, expectedRoom, rtObj, olderResolved);
+          if (qt && um.replyTo) {
+            um.replyTo = { ...um.replyTo, text: qt };
+          }
+        }
+      }
       hasMoreOlderRef.current = older.length >= HISTORY_PAGE_SIZE;
-      if (!mapped.length) return;
-      oldestLoadedAtRef.current = mapped.reduce(
-        (min, m) => Math.min(min, m.createdAt || Infinity),
-        before,
-      );
+      oldestLoadedAtRef.current = olderMinAt;
+      if (!usableMapped.length) return;
       setMessages((prev) => {
         const byId = new Map(prev.map((m) => [m._id, m]));
-        for (const m of mapped) {
+        for (const m of usableMapped) {
           if (!byId.has(m._id)) byId.set(m._id, m);
         }
         return Array.from(byId.values()).sort(compareMessagesChronologically);
@@ -3683,6 +3775,21 @@ export default function MessageScreen() {
       setMessages((prev) => {
         if (prev.some((m) => m._id === incoming._id)) return prev;
 
+        let resolvedIncoming = incoming;
+        if (
+          resolvedIncoming.replyTo?._id &&
+          !resolvedIncoming.replyTo.isDeleted &&
+          !String(resolvedIncoming.replyTo.text || "").trim()
+        ) {
+          const parentMsg = prev.find((m) => m._id === resolvedIncoming.replyTo!._id);
+          if (parentMsg?.text) {
+            resolvedIncoming = {
+              ...resolvedIncoming,
+              replyTo: { ...resolvedIncoming.replyTo, text: parentMsg.text },
+            };
+          }
+        }
+
         let next: ChatMsg[];
         if (clientMsgId) {
           const idx = prev.findIndex((m) => m._id === clientMsgId);
@@ -3695,30 +3802,30 @@ export default function MessageScreen() {
             const preservedText =
               prevMsg.text &&
               !isPlaceholder(prevMsg.text) &&
-              (!incoming.text || isPlaceholder(incoming.text))
+              (!resolvedIncoming.text || isPlaceholder(resolvedIncoming.text))
                 ? prevMsg.text
-                : incoming.text;
-            if (preservedText !== incoming.text && myUid && incoming._id && incoming.isEncrypted) {
-              void cacheSentPlaintext(myUid, incoming._id, JSON.stringify({ text: preservedText }));
+                : resolvedIncoming.text;
+            if (preservedText !== resolvedIncoming.text && myUid && resolvedIncoming._id && resolvedIncoming.isEncrypted) {
+              void cacheSentPlaintext(myUid, resolvedIncoming._id, JSON.stringify({ text: preservedText }));
             }
             next = [...prev];
             next[idx] = {
-              ...incoming,
+              ...resolvedIncoming,
               text: preservedText,
-              localImageUri: prevMsg.localImageUri || incoming.localImageUri,
-              localVoiceUri: prevMsg.localVoiceUri || incoming.localVoiceUri,
-              mediaThumb: incoming.mediaThumb || prevMsg.mediaThumb,
-              viewOnce: !!(incoming.viewOnce || prevMsg.viewOnce),
+              localImageUri: prevMsg.localImageUri || resolvedIncoming.localImageUri,
+              localVoiceUri: prevMsg.localVoiceUri || resolvedIncoming.localVoiceUri,
+              mediaThumb: resolvedIncoming.mediaThumb || prevMsg.mediaThumb,
+              viewOnce: !!(resolvedIncoming.viewOnce || prevMsg.viewOnce),
               viewOnceOpened: !!(
-                incoming.viewOnceOpened || prevMsg.viewOnceOpened
+                resolvedIncoming.viewOnceOpened || prevMsg.viewOnceOpened
               ),
-              replyTo: incoming.replyTo || prevMsg.replyTo,
+              replyTo: resolvedIncoming.replyTo || prevMsg.replyTo,
             };
           } else {
-            next = [...prev, incoming];
+            next = [...prev, resolvedIncoming];
           }
         } else {
-          next = [...prev, incoming];
+          next = [...prev, resolvedIncoming];
         }
 
         const lastAt = prev.length ? prev[prev.length - 1].createdAt || 0 : 0;
@@ -3812,8 +3919,10 @@ export default function MessageScreen() {
           setMutationTick((t) => t + 1);
         };
         if (payload.isEncrypted && Array.isArray(payload.encryptedPayloads) && payload.encryptedPayloads.length) {
+          const editTs = payload.editedAt || new Date().toISOString();
           void decryptDirectMessage(myUid, {
-            _id: `${payload.messageId}:edit:${payload.editedAt || ""}`,
+            _id: String(payload.messageId),
+            editedAt: editTs,
             senderId: payload.senderId ? String(payload.senderId) : undefined,
             receiverId: payload.receiverId ? String(payload.receiverId) : undefined,
             senderDeviceId: payload.senderDeviceId ? String(payload.senderDeviceId) : null,
@@ -3989,10 +4098,16 @@ export default function MessageScreen() {
       };
       const token = await getAuthToken();
       const myUid = String(user?.id || "");
+      // Pre-cache outgoing plaintext by clientMsgId before ack / socket echo arrives
+      if (myUid && optId) {
+        void cacheSentPlaintextByClientMsgId(myUid, optId, JSON.stringify({ text }));
+      }
       // End-to-End Encrypt outgoing text using Signal X3DH + Double Ratchet
       const encrypted =
         token && myUid && targetPeerId
-          ? await encryptDirectMessage(myUid, targetPeerId, JSON.stringify({ text }), token)
+          ? await encryptDirectMessage(myUid, targetPeerId, JSON.stringify({ text }), token, {
+              clientMsgId: optId,
+            })
           : null;
       const wirePayload = encrypted
         ? {
@@ -4028,6 +4143,7 @@ export default function MessageScreen() {
             ),
           );
           void enqueueOutboxMessage({
+            userId: myUid,
             clientMsgId: optId,
             conversationType: "direct",
             targetId: targetPeerId,
@@ -4092,6 +4208,7 @@ export default function MessageScreen() {
           pendingOutboxRef.current.delete(optId);
         } else {
           void enqueueOutboxMessage({
+            userId: myUid,
             clientMsgId: optId,
             conversationType: "direct",
             targetId: targetPeerId,
@@ -4310,6 +4427,15 @@ export default function MessageScreen() {
             t === "Waiting for this message" ||
             t === "Message unavailable" ||
             t === "New message";
+          const localTextLookup = new Map<string, string>();
+          for (const cm of [
+            ...getCachedThread(chatId, authUser.id, accountEmail),
+            ...listDataRef.current,
+          ]) {
+            if (cm._id && cm.text && !isPlaceholderMsg(cm.text)) {
+              localTextLookup.set(String(cm._id), cm.text);
+            }
+          }
           const scoped = history
             .filter((m) => belongsToConversation(m, authUser.id, chatId))
             .slice()
@@ -4318,6 +4444,16 @@ export default function MessageScreen() {
               const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
               return ta - tb;
             });
+          const rawOldestAt = scoped.length
+            ? scoped.reduce((min, m) => {
+                const t = m?.createdAt ? new Date(m.createdAt).getTime() : NaN;
+                return Number.isFinite(t) ? Math.min(min, t) : min;
+              }, Infinity)
+            : null;
+          const rawNewestAt = scoped.reduce((max, m) => {
+            const t = m?.createdAt ? new Date(m.createdAt).getTime() : NaN;
+            return Number.isFinite(t) ? Math.max(max, t) : max;
+          }, 0);
           const undeliveredIncomingIds: string[] = [];
           const decryptedRaw: any[] = [];
           let encryptedCountInSlice = 0;
@@ -4332,15 +4468,19 @@ export default function MessageScreen() {
             ) {
               undeliveredIncomingIds.push(String(raw._id));
             }
-            if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+            if (raw.isEncrypted) {
               const pt = await decryptDirectMessage(authUser.id, {
                 _id: String(raw._id),
                 senderId: String(raw.senderId),
                 receiverId: String(raw.receiverId),
                 roomId: expectedRoom,
                 senderDeviceId: raw.senderDeviceId,
+                clientMsgId: raw.clientMsgId ? String(raw.clientMsgId) : null,
+                editedAt: raw.editedAt || null,
                 isEncrypted: true,
-                encryptedPayloads: raw.encryptedPayloads,
+                encryptedPayloads: Array.isArray(raw.encryptedPayloads)
+                  ? raw.encryptedPayloads
+                  : [],
               }).catch(() => null);
               if (pt) {
                 try {
@@ -4354,7 +4494,31 @@ export default function MessageScreen() {
                   decryptedRaw.push({ ...raw, text: pt });
                 }
               } else {
-                if (!sentResetForHistory && String(raw.senderId) !== String(authUser.id)) {
+                const preserved =
+                  localTextLookup.get(String(raw._id)) ||
+                  (raw.clientMsgId ? localTextLookup.get(String(raw.clientMsgId)) : undefined);
+                if (preserved) {
+                  void cacheSentPlaintext(
+                    authUser.id,
+                    String(raw._id),
+                    JSON.stringify({ text: preserved }),
+                  );
+                  decryptedRaw.push({ ...raw, text: preserved });
+                } else if (raw.type && raw.type !== "text") {
+                  const fallbackText =
+                    raw.type === "image"
+                      ? "📷 Photo"
+                      : raw.type === "video"
+                        ? "🎥 Video"
+                        : raw.type === "audio"
+                          ? "🎤 Voice message"
+                          : raw.type === "document"
+                            ? "📄 Document"
+                            : "";
+                  decryptedRaw.push({ ...raw, text: fallbackText });
+                } else if (raw.isDeleted) {
+                  decryptedRaw.push(raw);
+                } else if (!sentResetForHistory && String(raw.senderId) !== String(authUser.id)) {
                   sentResetForHistory = true;
                   try {
                     socketRef.current?.emit("e2ee:session-reset", {
@@ -4364,17 +4528,6 @@ export default function MessageScreen() {
                     /* ignore */
                   }
                 }
-                const fallbackText =
-                  raw.type === "image"
-                    ? "📷 Photo"
-                    : raw.type === "video"
-                      ? "🎥 Video"
-                      : raw.type === "audio"
-                        ? "🎤 Voice message"
-                        : raw.type === "document"
-                          ? "📄 Document"
-                          : "Message unavailable";
-                decryptedRaw.push({ ...raw, text: fallbackText });
               }
               encryptedCountInSlice += 1;
               if (encryptedCountInSlice >= 8 && i + 1 < scoped.length) {
@@ -4388,18 +4541,35 @@ export default function MessageScreen() {
           if (undeliveredIncomingIds.length) {
             void ackMessagesDelivered(token, undeliveredIncomingIds);
           }
+          const historyResolved = new Map<string, string>(localTextLookup);
+          for (const row of decryptedRaw) {
+            if (row._id && row.text && !isPlaceholderMsg(row.text)) {
+              historyResolved.set(String(row._id), String(row.text));
+            }
+          }
+          for (const row of decryptedRaw) {
+            if (
+              row.replyTo &&
+              typeof row.replyTo === "object" &&
+              row.replyTo._id &&
+              !row.replyTo.isDeleted &&
+              !String(row.replyTo.text || "").trim()
+            ) {
+              const qt = await resolveReplyQuoteText(
+                authUser.id,
+                chatId,
+                expectedRoom,
+                row.replyTo,
+                historyResolved,
+              );
+              if (qt) row.replyTo = { ...row.replyTo, text: qt };
+            }
+          }
           const mapped = decryptedRaw.map((m) => mapMsg(m, authUser.id, expectedRoom));
-          oldestLoadedAtRef.current = mapped.length
-            ? mapped.reduce(
-                (min, m) => Math.min(min, m.createdAt || Infinity),
-                Infinity,
-              )
-            : null;
+          oldestLoadedAtRef.current =
+            rawOldestAt !== null && Number.isFinite(rawOldestAt) ? rawOldestAt : null;
           hasMoreOlderRef.current = history.length >= HISTORY_PAGE_SIZE;
-          const newestServerAt = mapped.reduce(
-            (max, m) => Math.max(max, m.createdAt || 0),
-            0,
-          );
+          const newestServerAt = rawNewestAt;
           // Authoritative server truth: preserve existing decrypted text and monotonic blue ticks
           setMessages((prev) => {
             const prevById = new Map<string, ChatMsg>();
@@ -4504,6 +4674,15 @@ export default function MessageScreen() {
             t === "Waiting for this message" ||
             t === "Message unavailable" ||
             t === "New message";
+          const localPollLookup = new Map<string, string>();
+          for (const cm of [
+            ...getCachedThread(chatId, authUser.id, accountEmail),
+            ...listDataRef.current,
+          ]) {
+            if (cm._id && cm.text && !isPlaceholderPoll(cm.text)) {
+              localPollLookup.set(String(cm._id), cm.text);
+            }
+          }
           const pollAckIds: string[] = [];
           const sortedPoll = poll
             .filter((raw) => belongsToConversation(raw, authUser.id, chatId))
@@ -4513,6 +4692,10 @@ export default function MessageScreen() {
               const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
               return ta - tb;
             });
+          const rawPollMaxAt = sortedPoll.reduce((max, raw) => {
+            const t = raw?.createdAt ? new Date(raw.createdAt).getTime() : NaN;
+            return Number.isFinite(t) ? Math.max(max, t) : max;
+          }, messagesLatestAtRef.current || 0);
           const decryptedPoll: any[] = [];
           let sentResetForPoll = false;
           for (const raw of sortedPoll) {
@@ -4524,15 +4707,19 @@ export default function MessageScreen() {
             ) {
               pollAckIds.push(String(raw._id));
             }
-            if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+            if (raw.isEncrypted) {
               const pt = await decryptDirectMessage(authUser.id, {
                 _id: String(raw._id),
                 senderId: String(raw.senderId),
                 receiverId: String(raw.receiverId),
                 roomId: expectedRoom,
                 senderDeviceId: raw.senderDeviceId,
+                clientMsgId: raw.clientMsgId ? String(raw.clientMsgId) : null,
+                editedAt: raw.editedAt || null,
                 isEncrypted: true,
-                encryptedPayloads: raw.encryptedPayloads,
+                encryptedPayloads: Array.isArray(raw.encryptedPayloads)
+                  ? raw.encryptedPayloads
+                  : [],
               }).catch(() => null);
               if (pt) {
                 try {
@@ -4546,7 +4733,31 @@ export default function MessageScreen() {
                   decryptedPoll.push({ ...raw, text: pt });
                 }
               } else {
-                if (!sentResetForPoll && String(raw.senderId) !== String(authUser.id)) {
+                const preserved =
+                  localPollLookup.get(String(raw._id)) ||
+                  (raw.clientMsgId ? localPollLookup.get(String(raw.clientMsgId)) : undefined);
+                if (preserved) {
+                  void cacheSentPlaintext(
+                    authUser.id,
+                    String(raw._id),
+                    JSON.stringify({ text: preserved }),
+                  );
+                  decryptedPoll.push({ ...raw, text: preserved });
+                } else if (raw.type && raw.type !== "text") {
+                  const fallbackText =
+                    raw.type === "image"
+                      ? "📷 Photo"
+                      : raw.type === "video"
+                        ? "🎥 Video"
+                        : raw.type === "audio"
+                          ? "🎤 Voice message"
+                          : raw.type === "document"
+                            ? "📄 Document"
+                            : "";
+                  decryptedPoll.push({ ...raw, text: fallbackText });
+                } else if (raw.isDeleted) {
+                  decryptedPoll.push(raw);
+                } else if (!sentResetForPoll && String(raw.senderId) !== String(authUser.id)) {
                   sentResetForPoll = true;
                   try {
                     socketRef.current?.emit("e2ee:session-reset", {
@@ -4556,23 +4767,38 @@ export default function MessageScreen() {
                     /* ignore */
                   }
                 }
-                const fallbackText =
-                  raw.type === "image"
-                    ? "📷 Photo"
-                    : raw.type === "video"
-                      ? "🎥 Video"
-                      : raw.type === "audio"
-                        ? "🎤 Voice message"
-                        : raw.type === "document"
-                          ? "📄 Document"
-                          : "Message unavailable";
-                decryptedPoll.push({ ...raw, text: fallbackText });
               }
             } else {
               decryptedPoll.push(raw);
             }
           }
           if (pollAckIds.length) void ackMessagesDelivered(token, pollAckIds);
+          const pollResolved = new Map<string, string>(localPollLookup);
+          for (const row of decryptedPoll) {
+            if (row._id && row.text && !isPlaceholderPoll(row.text)) {
+              pollResolved.set(String(row._id), String(row.text));
+            }
+          }
+          for (const row of decryptedPoll) {
+            if (
+              row.replyTo &&
+              typeof row.replyTo === "object" &&
+              row.replyTo._id &&
+              !row.replyTo.isDeleted &&
+              !String(row.replyTo.text || "").trim()
+            ) {
+              const qt = await resolveReplyQuoteText(
+                authUser.id,
+                chatId,
+                expectedRoom,
+                row.replyTo,
+                pollResolved,
+              );
+              if (qt) row.replyTo = { ...row.replyTo, text: qt };
+            }
+          }
+          messagesLatestAtRef.current = Math.max(messagesLatestAtRef.current || 0, rawPollMaxAt);
+          if (!decryptedPoll.length) return;
           setMessages((prev) => {
             const byId = new Map(prev.map((m) => [m._id, m]));
             let changed = false;
@@ -5554,6 +5780,7 @@ export default function MessageScreen() {
             targetPeerId,
             JSON.stringify({ text: "", mediaDescriptor: encUpload.descriptor }),
             authToken,
+            { clientMsgId: optId },
           );
           if (encMsg) {
             uploadedUrl = encUpload.url;
@@ -5724,6 +5951,7 @@ export default function MessageScreen() {
         targetPeerId,
         JSON.stringify({ text: "", mediaDescriptor: encUpload.descriptor }),
         authToken,
+        { clientMsgId: optId },
       );
       setMessages((prev) =>
         prev.map((m) =>
@@ -6654,9 +6882,19 @@ export default function MessageScreen() {
                     const text = editDraft.trim();
                     if (!target || !text) return;
                     setEditingMsg(null);
+                    const myUid = String(user?.id || "");
+                    const editedAt = new Date().toISOString();
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m._id === target._id ? { ...m, text, editedAt } : m,
+                      ),
+                    );
+                    if (myUid && target._id) {
+                      void cacheSentPlaintext(myUid, target._id, JSON.stringify({ text }));
+                    }
                     void getAuthToken().then(async (tk) => {
                       if (!tk) return;
-                      const enc = await encryptDirectMessage(String(user?.id || ""), peerId, JSON.stringify({ text }), tk);
+                      const enc = await encryptDirectMessage(myUid, peerId, JSON.stringify({ text }), tk);
                       await editChatMessage(
                         tk,
                         target._id,

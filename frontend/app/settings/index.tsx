@@ -23,6 +23,7 @@ import { useResponsive } from "../../hooks/useResponsive";
 import { refreshAppFeatures, useAppFeatures } from "../../utils/featureFlags";
 import { NAV_ICON } from "../../utils/platformIcons";
 import { getCachedProfile, preloadProfile } from "../../utils/profileCache";
+import { openPlayStoreToRate } from "../../utils/rateApp";
 import { statusBarStyle, tc, themedStyles } from "../../utils/theme";
 
 export default function SettingsScreen() {
@@ -243,6 +244,15 @@ export default function SettingsScreen() {
               label="Blocked"
               subtitle="People you've blocked"
               onPress={() => router.push("/blocked" as any)}
+              showChevron
+            />
+            <SettingsDivider inset="icon" />
+            <SettingsRow
+              icon="star"
+              iconBg="#FF9500"
+              label="Rate us"
+              subtitle="Rate Luvstor on Google Play"
+              onPress={() => void openPlayStoreToRate()}
               showChevron
             />
           </SettingsCard>

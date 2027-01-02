@@ -6,7 +6,12 @@ import { Alert, Linking, Platform } from "react-native";
 export const PLAY_STORE_PACKAGE = "com.luvstor.app";
 
 function playPackageId() {
-  return Application.applicationId || PLAY_STORE_PACKAGE;
+  const appId = String(Application.applicationId || "").trim();
+  // Never redirect to Expo Go's Play Store listing during local testing
+  if (!appId || appId.toLowerCase().includes("host.exp.")) {
+    return PLAY_STORE_PACKAGE;
+  }
+  return appId;
 }
 
 export function playStoreWebUrl(pkg = playPackageId()) {

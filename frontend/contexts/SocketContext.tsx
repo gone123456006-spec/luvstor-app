@@ -701,7 +701,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           } catch (e: any) {
             return { ok: false, error: e?.message || 'Send failed' };
           }
-        }).catch(() => {});
+        }, { userId: authUserId }).catch(() => {});
         // Server reachable again → retry a failed / stale Nearby load now
         refreshNearbyOnReconnect();
         // Chat events emitted while we were disconnected were lost — resync the list
@@ -756,18 +756,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           pathnameRef.current === `/messages/${fromId}` ||
           pathnameRef.current?.includes(`/messages/${fromId}`);
 
-        // Archived: message may not be in main lists — patch archive unread here
+        // Archived chats: chat:message handles decrypted preview + single unread increment
         if (isArchivedInChatCache(sessionVersion, fromId)) {
-          bumpChatPreview({
-            otherUserId: fromId,
-            lastMessage: preview,
-            lastMessageAt: Date.now(),
-            incrementUnread: !onThatChat,
-            fromMe: false,
-            name: payload.fromName,
-            photo: payload.fromPhoto,
-            gender: payload.fromGender,
-          });
           return;
         }
 
@@ -1009,20 +999,89 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           }
         };
 
-        if (msg?.isEncrypted && Array.isArray(msg?.encryptedPayloads) && msg.encryptedPayloads.length) {
+        const handleUndecryptableText = () => {
+          if (!fromMe) notifyPeerSessionReset(senderId);
+          const onThatChat =
+            activeChatPeerRef.current === otherId ||
+            pathnameRef.current === `/messages/${otherId}` ||
+            pathnameRef.current?.includes(`/messages/${otherId}`);
+          const archived = isArchivedInChatCache(sessionVersion, otherId);
+          const createdMs = Number.isFinite(new Date(msg?.createdAt).getTime())
+            ? new Date(msg.createdAt).getTime()
+            : Date.now();
+          const currentCache = getChatListCache(sessionVersion);
+          const existingRow =
+            currentCache.conversations.find((r) => r.otherId === otherId) ||
+            currentCache.friendRows.find((r) => r.otherId === otherId) ||
+            currentCache.requestRows.find((r) => r.otherId === otherId) ||
+            (currentCache.archiveRows || []).find((r) => r.otherId === otherId);
+          const hasRealExisting =
+            !!existingRow?.lastMessage &&
+            existingRow.lastMessage !== 'Message' &&
+            existingRow.lastMessage !== 'New message' &&
+            existingRow.lastMessage !== 'Tap to chat' &&
+            existingRow.lastMessage !== 'Message unavailable' &&
+            !/^you:\s*(message|new message|tap to chat|message unavailable)$/i.test(
+              existingRow.lastMessage.trim(),
+            );
+          const peerProfile = fromMe
+            ? {}
+            : {
+                name: msg?.fromName || msg?.senderName,
+                photo: msg?.fromPhoto || msg?.senderPhoto,
+                gender: msg?.fromGender || msg?.senderGender,
+              };
+          const patched = bumpChatPreview({
+            otherUserId: otherId,
+            ...(hasRealExisting ? {} : { lastMessage: 'Tap to chat' }),
+            lastMessageAt: createdMs,
+            lastMessageId: String(msg?._id || ''),
+            delivered: !msg?.undelivered && (msg?.delivered === true || msg?.read === true),
+            read: !!msg?.read && !msg?.undelivered,
+            undelivered: !!msg?.undelivered,
+            incrementUnread: !fromMe && !onThatChat,
+            resetUnread: fromMe || onThatChat,
+            fromMe,
+            ...peerProfile,
+          });
+          if (patched && patched.conversations.length > 0) {
+            const derivedUnread = patched.conversations.reduce(
+              (sum, r) => sum + Math.max(0, Number(r.unread) || 0),
+              0,
+            );
+            prevUnreadRef.current = derivedUnread;
+            setUnreadCount(derivedUnread);
+          } else if (!archived && !fromMe && receiverId === myId && !onThatChat) {
+            setUnreadCount((n) => {
+              const next = n + 1;
+              prevUnreadRef.current = next;
+              return next;
+            });
+          }
+        };
+
+        const isMediaType =
+          msg?.type === 'image' ||
+          msg?.type === 'video' ||
+          msg?.type === 'audio' ||
+          msg?.type === 'document';
+
+        if (msg?.isEncrypted) {
           void decryptDirectMessage(myId, {
             _id: msg._id,
             senderId,
             receiverId,
             roomId: expectedRoom,
             senderDeviceId: msg.senderDeviceId,
+            clientMsgId: msg.clientMsgId ? String(msg.clientMsgId) : null,
+            editedAt: msg.editedAt || null,
             isEncrypted: true,
-            encryptedPayloads: msg.encryptedPayloads,
+            encryptedPayloads: Array.isArray(msg?.encryptedPayloads) ? msg.encryptedPayloads : [],
           })
             .then((pt) => {
-              let displayText = pt ?? '';
-              let extra: Record<string, any> = {};
-              if (pt) {
+              if (pt != null) {
+                let displayText = pt;
+                let extra: Record<string, any> = {};
                 try {
                   const parsed = JSON.parse(pt);
                   if (parsed && typeof parsed === 'object' && ('text' in parsed || 'mediaKey' in parsed || 'mediaDescriptor' in parsed)) {
@@ -1032,26 +1091,27 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
                 } catch {
                   /* plain decrypted string */
                 }
-              } else {
-                if (!fromMe) notifyPeerSessionReset(senderId);
-                displayText = messagePreviewText({
-                  type: msg?.type,
-                  viewOnce: msg?.viewOnce,
-                  text: 'New message',
-                });
+                handleDecrypted(displayText, { ...msg, ...extra });
+                return;
               }
-              handleDecrypted(displayText, { ...msg, ...extra });
+              if (isMediaType) {
+                handleDecrypted(
+                  messagePreviewText({ type: msg?.type, viewOnce: msg?.viewOnce }),
+                  msg,
+                );
+                return;
+              }
+              handleUndecryptableText();
             })
             .catch(() => {
-              if (!fromMe) notifyPeerSessionReset(senderId);
-              handleDecrypted(
-                messagePreviewText({
-                  type: msg?.type,
-                  viewOnce: msg?.viewOnce,
-                  text: 'New message',
-                }),
-                msg,
-              );
+              if (isMediaType) {
+                handleDecrypted(
+                  messagePreviewText({ type: msg?.type, viewOnce: msg?.viewOnce }),
+                  msg,
+                );
+                return;
+              }
+              handleUndecryptableText();
             });
         } else {
           handleDecrypted(msg.text || '', msg);
