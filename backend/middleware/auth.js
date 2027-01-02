@@ -55,6 +55,16 @@ module.exports = async function authMiddleware(req, res, next) {
     });
   }
 
+  // Authenticated responses (and X-Auth-Token renewal headers) must never be
+  // cached or replayed across accounts by iOS NSURLCache / shared proxies.
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  if (typeof res.vary === 'function') {
+    res.vary('Authorization');
+  } else {
+    res.setHeader('Vary', 'Authorization');
+  }
+
   // Tokens expire after 30 days; active users would silently lose every
   // request at day 30. Hand back a fresh one — the app stores it.
   const renewed = renewedTokenFor(decoded);

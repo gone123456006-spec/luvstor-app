@@ -124,6 +124,11 @@ router.get("/me", auth, async (req, res) => {
       coverPhoto: media.coverPhoto || "",
       photos: media.photos,
       height: user.height,
+      religion: user.religion || "",
+      maritalStatus: user.maritalStatus || "",
+      languages: user.languages || [],
+      education: user.education || "",
+      profession: user.profession || "",
       distance: user.distance,
       location: user.location,
       // Accounts that saved GPS before this flag existed count as done
@@ -191,6 +196,11 @@ router.put("/me", auth, async (req, res) => {
       "coverPhoto",
       "photos",
       "height",
+      "religion",
+      "maritalStatus",
+      "languages",
+      "education",
+      "profession",
       "distance",
     ];
     const updates = {};
@@ -369,6 +379,34 @@ router.put("/me", auth, async (req, res) => {
 
     if (updates.relationshipGoal !== undefined) {
       updates.relationshipGoal = String(updates.relationshipGoal || "").trim();
+    }
+
+    if (updates.religion !== undefined) {
+      updates.religion = String(updates.religion || "").trim().slice(0, 60);
+    }
+
+    if (updates.maritalStatus !== undefined) {
+      updates.maritalStatus = String(updates.maritalStatus || "")
+        .trim()
+        .slice(0, 60);
+    }
+
+    if (updates.languages !== undefined) {
+      if (!Array.isArray(updates.languages)) {
+        return res.status(400).json({ error: "languages must be an array" });
+      }
+      updates.languages = updates.languages
+        .filter((l) => typeof l === "string" && l.trim())
+        .map((l) => String(l).trim().slice(0, 40))
+        .slice(0, 12);
+    }
+
+    if (updates.education !== undefined) {
+      updates.education = String(updates.education || "").trim().slice(0, 80);
+    }
+
+    if (updates.profession !== undefined) {
+      updates.profession = String(updates.profession || "").trim().slice(0, 80);
     }
 
     // Explore match preferences (independent from Discover showMe)

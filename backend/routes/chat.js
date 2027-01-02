@@ -503,8 +503,9 @@ router.get('/history/:otherUserId', auth, async (req, res) => {
               roomId: room,
               senderId: otherObjId,
               receiverId: myObjId,
-              read: false,
+              read: { $ne: true },
               undelivered: { $ne: true },
+              isDeleted: { $ne: true },
               deletedFor: { $nin: [myObjId] },
             })
               .select('_id senderId')
@@ -1170,8 +1171,9 @@ router.get('/poll/:otherUserId', auth, async (req, res) => {
               roomId: room,
               senderId: otherObjId,
               receiverId: myObjId,
-              read: false,
+              read: { $ne: true },
               undelivered: { $ne: true },
+              isDeleted: { $ne: true },
               deletedFor: { $nin: [myObjId] },
             })
               .select('_id senderId')

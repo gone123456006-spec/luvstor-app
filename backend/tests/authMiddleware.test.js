@@ -91,6 +91,12 @@ test('a week-old token gets a renewed one; a fresh token does not', async () => 
     assert.strictEqual(out.next, true);
     const renewed = out.res.headers['x-auth-token'];
     assert.ok(renewed, 'expected X-Auth-Token');
+    assert.strictEqual(
+      out.res.headers['cache-control'],
+      'private, no-store, no-cache, must-revalidate',
+    );
+    assert.strictEqual(out.res.headers['pragma'], 'no-cache');
+    assert.strictEqual(out.res.headers['vary'], 'Authorization');
     const payload = jwt.verify(renewed, process.env.JWT_SECRET);
     assert.strictEqual(payload.userId, 'u-renew');
     assert.strictEqual(payload.deviceId, 'a:device1');
@@ -98,6 +104,11 @@ test('a week-old token gets a renewed one; a fresh token does not', async () => 
 
     const fresh = await run(sign('u-renew'));
     assert.strictEqual(fresh.res.headers['x-auth-token'], undefined);
+    assert.strictEqual(
+      fresh.res.headers['cache-control'],
+      'private, no-store, no-cache, must-revalidate',
+    );
+    assert.strictEqual(fresh.res.headers['vary'], 'Authorization');
   } finally {
     restore();
   }

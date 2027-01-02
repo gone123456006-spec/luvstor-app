@@ -4,23 +4,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Luvstor Privacy Policy — how we collect, protect, and delete your data.">
+  <meta name="description" content="Luvstor Privacy Policy — clear details on what data we collect, why we collect it, end-to-end encryption, permissions, retention, deletion, and your privacy rights.">
   <title>Privacy Policy | Luvstor</title>
   <style>
     :root {
-      color-scheme: light;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #202124;
-      background: #f5f6f7;
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --header-bg: rgba(255, 255, 255, 0.96);
+      --surface: #f8f9fa;
+      --border: #dadce0;
+      --text: #202124;
+      --body-text: #3c4043;
+      --muted: #5f6368;
+      --accent: #1a73e8;
+      --accent-soft: #e8f0fe;
+      --green-soft: #e6f4ea;
+      --green-text: #137333;
+      --radius: 12px;
+      font-family: "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f0f0f;
+        --header-bg: rgba(15, 15, 15, 0.96);
+        --surface: #1b1b1d;
+        --border: #303034;
+        --text: #f1f3f4;
+        --body-text: #d2d5d9;
+        --muted: #9aa0a6;
+        --accent: #8ab4f8;
+        --accent-soft: rgba(138, 180, 248, 0.14);
+        --green-soft: rgba(129, 201, 149, 0.14);
+        --green-text: #81c995;
+      }
     }
 
     * { box-sizing: border-box; }
-    body { margin: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
 
     header {
-      background: #fff;
-      border-bottom: 1px solid #dadce0;
-      padding: 20px max(22px, calc((100% - 820px) / 2));
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--header-bg);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 16px max(22px, calc((100% - 1120px) / 2));
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -29,35 +68,283 @@
     }
 
     header a.brand {
-      color: #202124;
-      font-size: 19px;
+      color: var(--text);
+      font-size: 20px;
       font-weight: 700;
+      letter-spacing: -0.02em;
       text-decoration: none;
     }
 
-    nav { display: flex; gap: 14px; font-size: 14px; }
-    nav a { color: #174ea6; text-decoration: none; }
-    nav a:hover { text-decoration: underline; }
-
-    main {
-      max-width: 820px;
-      margin: 34px auto;
-      padding: 0 22px 54px;
+    nav {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 14px;
+      font-weight: 500;
     }
 
-    h1 { margin: 0 0 8px; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; }
-    .updated { color: #5f6368; font-size: 14px; margin: 0 0 28px; }
-    section { margin: 26px 0; }
-    h2 { font-size: 20px; margin: 0 0 10px; }
-    p, li { font-size: 15.5px; line-height: 1.65; }
-    ul { padding-left: 22px; }
-    a { color: #174ea6; }
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 0;
+    }
+
+    nav a:hover,
+    nav a.active {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    nav a.active {
+      border-bottom: 2px solid var(--accent);
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 36px 22px 72px;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 48px;
+      align-items: start;
+    }
+
+    aside.toc {
+      position: sticky;
+      top: 84px;
+      max-height: calc(100vh - 104px);
+      overflow-y: auto;
+      padding-right: 12px;
+      border-right: 1px solid var(--border);
+    }
+
+    aside.toc .toc-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 0 0 12px;
+    }
+
+    aside.toc ol {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    aside.toc li { margin: 0 0 6px; }
+
+    aside.toc a {
+      display: block;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+
+    aside.toc a:hover {
+      background: var(--surface);
+      color: var(--accent);
+    }
+
+    main {
+      min-width: 0;
+      max-width: 760px;
+    }
+
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(30px, 5vw, 42px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+    }
+
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0 0 26px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .principles {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin: 0 0 32px;
+    }
+
+    .principle {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .principle strong {
+      display: block;
+      font-size: 14.5px;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+
+    .principle span {
+      display: block;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    .callout-green {
+      background: var(--green-soft);
+      color: var(--green-text);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin: 16px 0;
+      font-size: 14.5px;
+      line-height: 1.6;
+    }
+
+    section {
+      margin: 34px 0;
+      scroll-margin-top: 86px;
+    }
+
+    h2 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0 0 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--surface);
+      color: var(--text);
+    }
+
+    h3 {
+      font-size: 16.5px;
+      font-weight: 600;
+      margin: 18px 0 8px;
+      color: var(--text);
+    }
+
+    p, li {
+      font-size: 15.5px;
+      line-height: 1.7;
+      color: var(--body-text);
+      text-align: left;
+      overflow-wrap: break-word;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.9em;
+      background: var(--surface);
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    p { margin: 10px 0; }
+
+    ul, ol {
+      margin: 10px 0 14px;
+      padding-left: 22px;
+    }
+
+    li { margin: 6px 0; }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover { text-decoration: underline; }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 16px 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      line-height: 1.55;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      background: var(--surface);
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
 
     .card {
-      background: #fff;
-      border: 1px solid #dadce0;
-      border-radius: 8px;
-      padding: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin-top: 24px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 24px max(22px, calc((100% - 1120px) / 2));
+      font-size: 13.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 880px) {
+      .page {
+        grid-template-columns: 1fr;
+        gap: 24px;
+        padding-top: 24px;
+      }
+
+      .principles {
+        grid-template-columns: 1fr;
+      }
+
+      aside.toc {
+        position: static;
+        max-height: none;
+        border-right: none;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        background: var(--surface);
+      }
     }
   </style>
 </head>
@@ -66,92 +353,381 @@
   <header>
     <a class="brand" href="/">Luvstor</a>
     <nav>
-      <a href="/privacy-policy">Privacy</a>
-      <a href="/terms">Terms</a>
+      <a href="/privacy-policy" class="active">Privacy Policy</a>
+      <a href="/terms">Terms &amp; Conditions</a>
       <a href="/child-safety">Child Safety</a>
       <a href="/delete-account">Delete Account</a>
     </nav>
   </header>
 
-  <main>
-    <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: December 31, 2026</p>
+  <div class="page">
+    <aside class="toc" aria-label="Table of contents">
+      <p class="toc-title">On this page</p>
+      <ol>
+        <li><a href="#s1">1. Overview &amp; Scope</a></li>
+        <li><a href="#s2">2. Information We Collect</a></li>
+        <li><a href="#s3">3. Why We Collect Data</a></li>
+        <li><a href="#s4">4. End-to-End Encryption (E2EE)</a></li>
+        <li><a href="#s5">5. Device Permissions &amp; Photo Picker</a></li>
+        <li><a href="#s6">6. Location &amp; Nearby Discovery</a></li>
+        <li><a href="#s7">7. Voice, Video Calls &amp; Media</a></li>
+        <li><a href="#s8">8. How We Share Information</a></li>
+        <li><a href="#s9">9. Third-Party Service Providers</a></li>
+        <li><a href="#s10">10. Data Security Safeguards</a></li>
+        <li><a href="#s11">11. Data Retention &amp; Deletion</a></li>
+        <li><a href="#s12">12. Your Privacy Controls &amp; Rights</a></li>
+        <li><a href="#s13">13. International Data Transfers</a></li>
+        <li><a href="#s14">14. Children’s Privacy (18+ Only)</a></li>
+        <li><a href="#s15">15. Cookies, Local Storage &amp; Caching</a></li>
+        <li><a href="#s16">16. Changes to This Policy</a></li>
+        <li><a href="#s17">17. Contact &amp; Grievance Officer</a></li>
+      </ol>
+    </aside>
 
-    <p>Luvstor ("we", "our", "us") is a social and dating app for adults aged 18 and older. This policy explains what
-      information we collect, why we use it, how we protect it, and how you can delete your account and data.</p>
+    <main>
+      <p class="eyebrow">Luvstor Privacy &amp; Trust</p>
+      <h1>Privacy Policy</h1>
+      <div class="meta">
+        <span><strong>Effective date:</strong> January 2, 2027</span>
+        <span><strong>Last updated:</strong> January 2, 2027</span>
+        <span><strong>Version:</strong> 2.0</span>
+      </div>
 
-    <section>
-      <h2>1. Adults only (18+)</h2>
-      <p>Luvstor is strictly for adults 18 years of age or older. We do not knowingly collect personal information from
-        minors. See our <a href="/child-safety">Child Safety Standards</a> to report underage accounts or abuse.</p>
-    </section>
+      <div class="principles">
+        <div class="principle">
+          <strong>We never sell your data</strong>
+          <span>Your personal details, photos, location, and chats are never sold to data brokers or ad networks.</span>
+        </div>
+        <div class="principle">
+          <strong>Encrypted by design</strong>
+          <span>Private messages and supported attachments are encrypted on your device before reaching our servers.</span>
+        </div>
+        <div class="principle">
+          <strong>You stay in control</strong>
+          <span>Manage permissions, visibility, blocks, and permanent account deletion anytime in the app or online.</span>
+        </div>
+      </div>
 
-    <section>
-      <h2>2. Information we collect</h2>
-      <ul>
-        <li><strong>Account &amp; authentication data:</strong> Email address, Google sign-in identifier (if used),
-          unique Luvstor Public ID, and device identifier for single-device session security.</li>
-        <li><strong>Profile information:</strong> Name, age, gender, bio, relationship goal, interests, and photos you
-          choose to upload via the system photo picker or camera.</li>
-        <li><strong>Approximate location:</strong> When you grant location permission, we use your coordinates to
-          discover nearby adults and show approximate distance only (never your exact street address or live pin).</li>
-        <li><strong>End-to-end encrypted messages &amp; attachments:</strong> Private messages and media attachments
-          are encrypted on your device before upload using public-key cryptography. We store ciphertext required to
-          deliver messages and encrypted device key bundles; we do not sell message contents.</li>
-        <li><strong>Calls &amp; notifications:</strong> Device push notification tokens (FCM) and temporary call
-          signaling metadata to connect voice/video calls and deliver notifications.</li>
-        <li><strong>Purchases &amp; billing records:</strong> Order IDs, plan types, transaction amounts, and payment
-          status from Razorpay for subscriptions, tokens, and passes. We never store your card number, CVV, or UPI PIN.</li>
-        <li><strong>Safety &amp; support records:</strong> Reports, blocks, photo-verification selfies, and support
-          tickets you submit to keep the community safe.</li>
-      </ul>
-    </section>
+      <section id="s1">
+        <h2>1. Overview &amp; Scope</h2>
+        <p>When you use Luvstor, you trust us with your information. We understand this is a big responsibility and work hard to protect your privacy and put you in control.</p>
+        <p>This Privacy Policy explains what information Luvstor (“<strong>we</strong>,” “<strong>our</strong>,” or “<strong>us</strong>”) collects, why we collect it, how we protect and share it, how long we keep it, and how you can review, manage, or delete your information across our mobile apps (Android &amp; iOS), websites, and related services (the “<strong>Services</strong>”). By using Luvstor, you agree to the practices described in this Policy and our <a href="/terms">Terms &amp; Conditions</a>.</p>
+      </section>
 
-    <section>
-      <h2>3. How we use information</h2>
-      <ul>
-        <li>Create and secure your account and prevent fraud, spam, and duplicate abuse.</li>
-        <li>Show nearby profiles, matches, likes, and recommendations.</li>
-        <li>Deliver real-time messages, calls, and push notifications.</li>
-        <li>Verify purchases, activate subscriptions/passes, and generate receipts.</li>
-        <li>Review user reports, enforce community rules, and comply with legal obligations.</li>
-      </ul>
-    </section>
+      <section id="s2">
+        <h2>2. Information We Collect</h2>
+        <p>We collect only the information needed to operate a safe, reliable, adults-only social and dating platform.</p>
 
-    <section>
-      <h2>4. Third-party service providers</h2>
-      <p>We share only the minimum data needed with trusted infrastructure providers:</p>
-      <ul>
-        <li><strong>MongoDB Atlas:</strong> Encrypted cloud database storage.</li>
-        <li><strong>Google Firebase / FCM:</strong> Google sign-in verification and push notification delivery.</li>
-        <li><strong>Razorpay:</strong> Payment processing for UPI, cards, and receipts.</li>
-        <li><strong>Brevo / SMTP:</strong> One-time login verification emails and support updates.</li>
-      </ul>
-    </section>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Examples of Data</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Account &amp; Auth Data</strong></td>
+                <td>Email address, one-time passcode (OTP) verification logs, Google Sign-In identifier (if chosen), unique Luvstor Public ID (e.g., ABCD1234), and account creation timestamp.</td>
+                <td>Provided by you or Google Sign-In</td>
+              </tr>
+              <tr>
+                <td><strong>Profile Information</strong></td>
+                <td>Name, age, gender, “Show me” preference, height, bio, interests, relationship goal, religion, relationship status, languages known, education, profession, profile photo, cover photo, and gallery photos.</td>
+                <td>Provided by you</td>
+              </tr>
+              <tr>
+                <td><strong>Device &amp; Security Data</strong></td>
+                <td>Device identifier (Android ID / iOS IDFV) for single-device session locking, platform/OS, app version &amp; build number, IP address (for security &amp; rate limiting), and push notification token (FCM).</td>
+                <td>Collected automatically</td>
+              </tr>
+              <tr>
+                <td><strong>Location Data</strong></td>
+                <td>Device latitude/longitude (only after you grant permission) used to calculate approximate distance to nearby Users and power radius filters.</td>
+                <td>Your device (with permission)</td>
+              </tr>
+              <tr>
+                <td><strong>Messaging &amp; E2EE Metadata</strong></td>
+                <td>End-to-end encrypted message ciphertext, encrypted media references, public device key bundles (identity, signed prekey, one-time prekeys), sender/receiver IDs, timestamps, delivery/read status, and group membership.</td>
+                <td>Generated when you chat</td>
+              </tr>
+              <tr>
+                <td><strong>Calls &amp; Activity Data</strong></td>
+                <td>Call signaling metadata (caller, callee, voice/video type, timestamp, status), likes, matches, blocks, muted/archived/pinned chat states, streaks, and discovery preferences.</td>
+                <td>Generated during app use</td>
+              </tr>
+              <tr>
+                <td><strong>Payments &amp; Virtual Items</strong></td>
+                <td>Razorpay Order ID, payment ID, plan/pack name, token balance, amount paid, currency, timestamp, and verification status. <strong>Never</strong> full card numbers, CVVs, or UPI PINs.</td>
+                <td>Payment provider (Razorpay)</td>
+              </tr>
+              <tr>
+                <td><strong>Safety, Verification &amp; Support</strong></td>
+                <td>Optional selfie pose verification image &amp; review status, user reports (including “Underage” and “Child safety / CSAE” reports), moderation decisions, and support tickets you submit.</td>
+                <td>Submitted by you or reporters</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-    <section>
-      <h2>5. Permissions we use</h2>
-      <p>Luvstor requests only permissions needed for features you choose to use: Location (nearby discovery), Camera &amp;
-        Microphone (verification selfies, voice notes, and calls), and Notifications (messages, likes, and incoming
-        calls). Photos are selected using the Android system photo picker so Luvstor does not need broad access to your
-        entire photo or audio library.</p>
-    </section>
+      <section id="s3">
+        <h2>3. Why We Collect Data (Purposes &amp; Legal Bases)</h2>
+        <p>Depending on your region (including India’s Digital Personal Data Protection Act, GDPR, and similar privacy laws), we process your information under consent, contractual necessity, legal obligations, and legitimate safety interests to:</p>
+        <ul>
+          <li><strong>Provide core services:</strong> Create and authenticate your Account, display your profile, enable Discover / Nearby / For You recommendations, deliver chats, voice notes, groups, and voice/video calls.</li>
+          <li><strong>Maintain security &amp; integrity:</strong> Enforce single-device session locking, prevent account takeovers, detect spam/bots/duplicate abuse, enforce rate limits, and protect E2EE device key integrity.</li>
+          <li><strong>Process purchases:</strong> Verify Razorpay payments, credit subscriptions, passes, and tokens, prevent duplicate charges or fraud, and issue receipts.</li>
+          <li><strong>Send notifications:</strong> Deliver real-time alerts for messages, incoming calls, likes, matches, security logins, and support updates without exposing plaintext message bodies on push relays.</li>
+          <li><strong>Protect users &amp; comply with law:</strong> Review reports, prevent harassment/scams, enforce our 18+ requirement and zero-tolerance Child Safety Standards, respond to valid legal requests, and resolve disputes.</li>
+          <li><strong>Improve reliability:</strong> Track app version compatibility, diagnose crashes or delivery errors, and improve app performance and usability.</li>
+        </ul>
+      </section>
 
-    <section>
-      <h2>6. Data retention &amp; deletion</h2>
-      <p>You can permanently delete your account inside the app at <strong>Profile → Settings → Account → Delete
-          Account</strong>, or submit a request without opening the app on our <a href="/delete-account">Account &amp;
-          Data Deletion page</a>. Profile data, photos, likes, matches, messages, E2EE keys, and push tokens are deleted
-        within 30 days. Minimal billing/tax records and safety/abuse enforcement logs may be retained only as required
-        by applicable law.</p>
-    </section>
+      <section id="s4">
+        <h2>4. End-to-End Encryption (E2EE)</h2>
+        <div class="callout-green">
+          <strong>Private messages stay private:</strong> Private one-to-one messages and supported media attachments are encrypted on your device before upload using audited cryptographic libraries (<code>@noble/*</code>) implementing identity keys, signed prekeys, one-time prekeys, and ratcheted session keys.
+        </div>
+        <ul>
+          <li><strong>Private keys never leave your device in plaintext:</strong> Keys are stored using platform-backed secure storage (<code>expo-secure-store</code> — iOS Keychain / Android Keystore) and wrapped AES-256-GCM local storage.</li>
+          <li><strong>What our servers store:</strong> Public prekey bundles, device IDs, routing IDs (sender, recipient, room), timestamps, delivery/read acknowledgements, and encrypted ciphertext payloads.</li>
+          <li><strong>Encrypted backups:</strong> Optional message backups are encrypted using user-controlled passphrases before leaving your device. We cannot decrypt or reset lost backup passphrases.</li>
+          <li><strong>Push notification privacy:</strong> Push notifications use privacy-safe alerts rather than exposing plaintext message contents to third-party push networks.</li>
+          <li><strong>Revoked &amp; logged-out devices:</strong> Logging out or transferring your Account revokes that device’s active session and deactivates its prekey bundle so it stops receiving new encrypted envelopes.</li>
+        </ul>
+      </section>
 
-    <section class="card">
-      <h2>7. Contact us</h2>
-      <p>For privacy questions, data access, or deletion assistance, email
-        <a href="mailto:support@luvstor.com">support@luvstor.com</a>.</p>
-    </section>
-  </main>
+      <section id="s5">
+        <h2>5. Device Permissions &amp; Photo Picker</h2>
+        <p>You control every sensitive permission through your device settings and can revoke access at any time:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Permission</th>
+                <th>Purpose</th>
+                <th>Required?</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Location</strong></td>
+                <td>Find nearby adult profiles and calculate approximate distance.</td>
+                <td>Optional (required for Nearby discovery)</td>
+              </tr>
+              <tr>
+                <td><strong>System Photo Picker</strong></td>
+                <td>Select profile photos, gallery posts, and chat media without granting broad access to your entire photo/video/audio library.</td>
+                <td>On-demand when choosing a photo</td>
+              </tr>
+              <tr>
+                <td><strong>Camera</strong></td>
+                <td>Take profile photos, optional verification selfies, and participate in video calls.</td>
+                <td>Optional (on-demand)</td>
+              </tr>
+              <tr>
+                <td><strong>Microphone</strong></td>
+                <td>Record voice messages and speak on voice/video calls.</td>
+                <td>Optional (on-demand)</td>
+              </tr>
+              <tr>
+                <td><strong>Notifications</strong></td>
+                <td>Receive alerts for incoming calls, messages, likes, matches, and security notices.</td>
+                <td>Optional</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>Google Play Photo &amp; Video Compliance:</strong> On Android, Luvstor uses the official permissionless Android System Photo Picker and does <strong>not</strong> request broad gallery permissions such as <code>READ_MEDIA_IMAGES</code>, <code>READ_MEDIA_VIDEO</code>, <code>READ_MEDIA_AUDIO</code>, or <code>READ_EXTERNAL_STORAGE</code>.</p>
+      </section>
+
+      <section id="s6">
+        <h2>6. Location &amp; Nearby Discovery</h2>
+        <p>When you allow location access, Luvstor updates your coordinates to power radius filters and rank nearby profiles. We calculate and display <strong>approximate distance only</strong> (e.g., “3 km”) — we never publish your exact street address, building name, or real-time GPS pin on another User’s screen. You can disable location permission anytime in your device settings.</p>
+      </section>
+
+      <section id="s7">
+        <h2>7. Voice, Video Calls &amp; Media</h2>
+        <ul>
+          <li><strong>Voice &amp; video calls:</strong> Live audio and video streams are connected peer-to-peer or relayed via WebRTC signaling without recording or saving call audio/video content on our servers. We store only minimal call history metadata (participants, call type, timing, and missed/answered status).</li>
+          <li><strong>Profile &amp; gallery photos:</strong> Photos you publish on your profile are visible to other Users according to our discovery and blocking rules.</li>
+          <li><strong>Private chat media:</strong> Images, voice notes, and attachments sent in chat are protected with signed access URLs and/or client-side encryption so unauthorized Users cannot access them.</li>
+        </ul>
+      </section>
+
+      <section id="s8">
+        <h2>8. How We Share Information</h2>
+        <p>We <strong>do not sell</strong> your personal information and do not rent your contact lists or chat data to advertisers. We share information only in these limited circumstances:</p>
+        <ul>
+          <li><strong>With other Users:</strong> Information you choose to display on your profile (name, age, gender, bio, photos, interests, optional personal details, approximate distance, online/last-seen status unless hidden) and content you send them in chat or groups. Blocking a User hides you from their chats and discovery interactions.</li>
+          <li><strong>With infrastructure &amp; service providers:</strong> Trusted vendors strictly bound to process data only on our behalf to operate the Services (listed in Section 9).</li>
+          <li><strong>For legal, safety &amp; rights protection:</strong> When reasonably necessary to comply with applicable law, court orders, government subpoenas, prevent fraud or imminent harm, enforce our Terms, or report CSAM/CSAE to authorized law enforcement agencies.</li>
+          <li><strong>Business transfers:</strong> If Luvstor undergoes a merger, acquisition, financing, or asset sale, your information may transfer under confidentiality obligations with notice where legally required.</li>
+          <li><strong>With your consent:</strong> For any other purpose you explicitly authorize.</li>
+        </ul>
+      </section>
+
+      <section id="s9">
+        <h2>9. Third-Party Service Providers</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>Role</th>
+                <th>Data Processed</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>MongoDB Atlas</strong></td>
+                <td>Encrypted cloud database &amp; media storage</td>
+                <td>Accounts, profiles, encrypted message payloads, device key bundles, reports, transaction records.</td>
+              </tr>
+              <tr>
+                <td><strong>Render</strong></td>
+                <td>API &amp; WebSocket backend hosting</td>
+                <td>Transient request/socket processing over HTTPS/TLS.</td>
+              </tr>
+              <tr>
+                <td><strong>Google (Sign-In &amp; Firebase FCM)</strong></td>
+                <td>Optional Google login verification &amp; push delivery</td>
+                <td>Google ID tokens (if chosen), FCM push tokens, privacy-safe notification alerts.</td>
+              </tr>
+              <tr>
+                <td><strong>Razorpay</strong></td>
+                <td>Payment processing (UPI, cards, netbanking)</td>
+                <td>Order ID, payment amount, status, email/name metadata. Never stores card/PIN data on Luvstor.</td>
+              </tr>
+              <tr>
+                <td><strong>Brevo / SMTP</strong></td>
+                <td>Transactional email delivery</td>
+                <td>Email address, OTP verification codes, and account/support emails.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="s10">
+        <h2>10. Data Security Safeguards</h2>
+        <p>We apply layered technical and organizational controls designed to keep your data safe:</p>
+        <ul>
+          <li><strong>Encrypted transport:</strong> Production traffic is enforced over HTTPS/TLS (cleartext HTTP is blocked in release Android builds via <code>usesCleartextTraffic="false"</code>).</li>
+          <li><strong>Access control &amp; isolation:</strong> Strict participant checks validate every conversation, attachment, and API request to prevent unauthorized cross-user access (IDOR protection).</li>
+          <li><strong>Single-device binding &amp; secure storage:</strong> Session JWTs are stored in Keychain/Keystore, validated against the bound device ID on every request, and served with anti-cache headers (<code>Cache-Control: private, no-store</code>, <code>Vary: Authorization</code>) so credentials cannot replay across accounts.</li>
+          <li><strong>Abuse defenses:</strong> Rate limiting, input sanitization, signed media URLs, and zero-plaintext logging of passwords, OTPs, tokens, or private keys.</li>
+        </ul>
+        <p>No internet service can guarantee 100% immunity from every threat. Please keep your device OS updated, protect your email account, and never share OTP verification codes with anyone.</p>
+      </section>
+
+      <section id="s11">
+        <h2>11. Data Retention &amp; Deletion</h2>
+        <p>We keep your personal information only for as long as needed to deliver the Services or comply with law:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data Type</th>
+                <th>Retention Period</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Account, profile &amp; photos</strong></td>
+                <td>Kept while your Account is active; permanently deleted within 30 days after confirmed account deletion.</td>
+              </tr>
+              <tr>
+                <td><strong>Messages, likes, matches &amp; E2EE keys</strong></td>
+                <td>Deleted or revoked upon logout (keys deactivated) and permanently purged within 30 days of account deletion. Disappearing messages expire per timer.</td>
+              </tr>
+              <tr>
+                <td><strong>OTP verification codes</strong></td>
+                <td>Short-lived (typically expire within 10 minutes) and automatically marked used/expired.</td>
+              </tr>
+              <tr>
+                <td><strong>Push tokens (FCM)</strong></td>
+                <td>Removed immediately on logout, device transfer, or account deletion.</td>
+              </tr>
+              <tr>
+                <td><strong>Billing &amp; tax records</strong></td>
+                <td>Minimal order/invoice metadata retained only as required by applicable tax and accounting laws.</td>
+              </tr>
+              <tr>
+                <td><strong>Safety, ban &amp; legal records</strong></td>
+                <td>Limited enforcement hashes/logs retained only as necessary to prevent ban evasion, protect Users, or meet legal obligations.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>How to delete your Account:</strong></p>
+        <ul>
+          <li><strong>In the app:</strong> Go to <strong>Profile → Settings → Account → Personal details → Account ownership and control → Deactivation or deletion</strong>.</li>
+          <li><strong>Without the app (Web):</strong> Submit a deletion request anytime on our <a href="/delete-account">Account &amp; Data Deletion page</a>.</li>
+        </ul>
+      </section>
+
+      <section id="s12">
+        <h2>12. Your Privacy Controls &amp; Rights</h2>
+        <p>Depending on where you live, you may have the following rights regarding your personal data:</p>
+        <ul>
+          <li><strong>Access &amp; Review:</strong> View and inspect your profile, preferences, account info, and transaction history directly in the app.</li>
+          <li><strong>Rectification / Correction:</strong> Update your name, age, bio, photos, personal details, interests, and discovery settings anytime in <strong>Edit Profile</strong>.</li>
+          <li><strong>Deletion / Erasure:</strong> Permanently delete your Account and associated personal data via Settings or our <a href="/delete-account">Delete Account page</a>.</li>
+          <li><strong>Withdraw Consent:</strong> Turn off location, camera, microphone, or notification permissions anytime in your device settings.</li>
+          <li><strong>Visibility &amp; Safety Controls:</strong> Block/unblock Users, hide/report profiles, mute or archive chats, and turn on disappearing messages.</li>
+          <li><strong>Data Portability &amp; Inquiries:</strong> Contact <a href="mailto:support@luvstor.com">support@luvstor.com</a> to request clarification, correction, or a copy of eligible account data we hold about you.</li>
+        </ul>
+        <p>We will verify your identity before fulfilling data requests to prevent unauthorized disclosure and will respond within legally required timeframes without discriminating against you for exercising your rights.</p>
+      </section>
+
+      <section id="s13">
+        <h2>13. International Data Transfers</h2>
+        <p>Luvstor’s cloud infrastructure and trusted third-party processors may store or process data on servers located outside your state or country (including in regions hosted by MongoDB Atlas, Render, and Google). Whenever data is transferred internationally, we rely on encrypted transport, contractual protections, and vendor security standards consistent with this Policy.</p>
+      </section>
+
+      <section id="s14">
+        <h2>14. Children’s Privacy (18+ Only)</h2>
+        <p>Luvstor is strictly intended for adults aged <strong>18 years and older</strong>. We do not knowingly collect, use, or retain personal data from anyone under 18. If we become aware that a minor has registered an Account, we will suspend or delete it promptly. To report an underage account or suspected exploitation, use the in-app <strong>“Underage”</strong> or <strong>“Child safety / CSAE”</strong> report option or visit our <a href="/child-safety">Child Safety Standards</a>.</p>
+      </section>
+
+      <section id="s15">
+        <h2>15. Cookies, Local Storage &amp; Caching</h2>
+        <p>On the Luvstor mobile app, we use secure device storage (iOS Keychain / Android Keystore) for authentication tokens and E2EE keys, and local app storage (AsyncStorage / encrypted caches) to keep your chats responsive offline, remember your theme and discovery filters, and avoid repeated downloads. Logging out or clearing app storage removes active session credentials and chat caches from your device.</p>
+        <p>Our public legal web pages (<code>/privacy-policy</code>, <code>/terms</code>, <code>/child-safety</code>, <code>/delete-account</code>) do not use third-party advertising trackers or behavioral marketing cookies.</p>
+      </section>
+
+      <section id="s16">
+        <h2>16. Changes to This Policy</h2>
+        <p>We may update this Privacy Policy from time to time as we add features, upgrade security, or comply with new regulations. We will revise the “Last updated” date at the top of this page and, for significant changes, provide clear notice in the app or by email before the changes take effect. We encourage you to review this Policy periodically.</p>
+      </section>
+
+      <section id="s17" class="card">
+        <h2>17. Contact &amp; Grievance Officer</h2>
+        <p>If you have questions, privacy requests, concerns, or formal grievances regarding this Privacy Policy or how your data is handled (including under India’s DPDP Act / IT Rules or other applicable privacy laws), please reach out to us:</p>
+        <ul>
+          <li><strong>Privacy &amp; Grievance Email:</strong> <a href="mailto:support@luvstor.com">support@luvstor.com</a></li>
+          <li><strong>In-App Help:</strong> Profile → Settings → Help &amp; Support</li>
+          <li><strong>Account &amp; Data Deletion:</strong> <a href="/delete-account">luvstor.com/delete-account</a></li>
+          <li><strong>Child Safety Standards:</strong> <a href="/child-safety">luvstor.com/child-safety</a></li>
+        </ul>
+        <p>We strive to acknowledge privacy requests within 24–48 hours and resolve formal complaints within legally mandated timeframes.</p>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <span>&copy; 2027 Luvstor. All rights reserved.</span>
+    <span>
+      <a href="/privacy-policy">Privacy Policy</a> &middot;
+      <a href="/terms">Terms &amp; Conditions</a> &middot;
+      <a href="/child-safety">Child Safety</a> &middot;
+      <a href="/delete-account">Delete Account</a>
+    </span>
+  </footer>
 </body>
 
 </html>
