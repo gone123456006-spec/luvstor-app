@@ -480,6 +480,76 @@ export function appendMessageToThreadCache(
   }, PERSIST_DEBOUNCE_MS);
 }
 
+/**
+ * Monotonically update delivery/read ticks on cached outgoing messages so
+ * reopening a chat thread shows double gray / double blue immediately.
+ */
+export function markThreadReceiptsInCache(
+  chatId: string,
+  receipt: {
+    deliveredIds?: string[];
+    readIds?: string[];
+    markAllRead?: boolean;
+  },
+  email?: string | null,
+) {
+  const id = String(chatId || '').trim();
+  const acct = accountEmailOrNull(email);
+  if (!acct || !id) return;
+  const key = memKey(acct, id);
+  if (!key) return;
+  const rows = memory.get(key);
+  if (!rows?.length) return;
+
+  const delSet =
+    Array.isArray(receipt.deliveredIds) && receipt.deliveredIds.length
+      ? new Set(receipt.deliveredIds.map(String))
+      : null;
+  const readSet =
+    Array.isArray(receipt.readIds) && receipt.readIds.length
+      ? new Set(receipt.readIds.map(String))
+      : null;
+
+  let changed = false;
+  const next = rows.map((m) => {
+    if (m.sender !== 'me' || m.undelivered) return m;
+    const hitRead = !!receipt.markAllRead || !!(readSet && readSet.has(m._id));
+    const hitDel = hitRead || !!(delSet && delSet.has(m._id));
+    if (!hitDel && !hitRead) return m;
+    const nextRead = !!(m.read || hitRead);
+    const nextDelivered = !!(m.delivered || m.read || hitDel);
+    const nextPending = nextDelivered || nextRead ? false : m.pending;
+    if (
+      nextRead === !!m.read &&
+      nextDelivered === !!m.delivered &&
+      nextPending === m.pending
+    ) {
+      return m;
+    }
+    changed = true;
+    return {
+      ...m,
+      pending: nextPending,
+      delivered: nextDelivered,
+      read: nextRead,
+      undelivered: false,
+    };
+  });
+
+  if (!changed) return;
+  memory.set(key, next);
+  pendingWrites.set(key, {
+    email: acct,
+    chatId: id,
+    roomId: next[0]?.roomId,
+    messages: next,
+  });
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    void flushThreadWrites();
+  }, PERSIST_DEBOUNCE_MS);
+}
+
 export async function clearThreadCache(
   email: string | null | undefined,
   chatId: string,

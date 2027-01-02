@@ -33,6 +33,7 @@ import {
 } from '../utils/chatListCache';
 import {
   applyChatListPreviewPatch,
+  applyChatListReceiptPatch,
   isArchivedInChatCache,
   messagePreviewText,
 } from '../utils/chatListPreviewPatch';
@@ -40,12 +41,20 @@ import type { ChatListSnapshot } from '../utils/chatListCache';
 import { canonicalRoomId } from '../utils/chatIsolation';
 import { resolveMessageOwnership } from '../utils/chatOwnership';
 import {
+  isUsableName,
+  isUsablePhoto,
+  mergePeerProfile,
+  rememberPeerProfile,
+} from '../utils/peerProfile';
+import {
   decryptDirectMessage,
   ensureE2EEReady,
+  resetPeerRatchetSession,
 } from '../utils/e2ee/sessionManager';
 import { flushOutbox } from '../utils/messageOutbox';
 import {
   appendMessageToThreadCache,
+  markThreadReceiptsInCache,
   setThreadCacheAccount,
   type CachedChatMsg,
 } from '../utils/threadCache';
@@ -91,6 +100,7 @@ type ProfileUpdatePayload = {
   height?: number | null;
   interests?: string[];
   relationshipGoal?: string;
+  privacyHidden?: boolean;
 };
 
 export type FriendUpdatePayload = {
@@ -126,6 +136,10 @@ export type ChatListPreviewPayload = {
   otherUserId: string;
   lastMessage?: string;
   lastMessageAt?: number;
+  lastMessageId?: string;
+  delivered?: boolean;
+  read?: boolean;
+  undelivered?: boolean;
   incrementUnread?: boolean;
   resetUnread?: boolean;
   fromMe?: boolean;
@@ -274,6 +288,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const activeChatPeerRef = useRef<string | null>(null);
+  const lastSessionResetEmitRef = useRef<Map<string, number>>(new Map());
   const setActiveChatPeer = useCallback((peerId: string | null) => {
     const clean = peerId ? String(peerId).split(/[/?#]/)[0].trim() : null;
     activeChatPeerRef.current = clean || null;
@@ -384,12 +399,66 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     setFriendTick((n) => n + 1);
   }, []);
 
-  const applyProfileUpdate = useCallback((payload: ProfileUpdatePayload) => {
-    if (!payload?.userId) return;
-    setLastProfileUpdate(payload);
-    setProfileTick((n) => n + 1);
-    // Chat list patches locally from profileTick — no full reload
-  }, []);
+  const applyProfileUpdate = useCallback(
+    (payload: ProfileUpdatePayload) => {
+      if (!payload?.userId) return;
+      const uid = String(payload.userId);
+      const clearPhoto =
+        !!payload.privacyHidden ||
+        (payload.photo !== undefined &&
+          payload.photo !== null &&
+          !String(payload.photo || '').trim());
+
+      // Keep global peer memory & chat list cache synchronized even when Chat tab isn't mounted
+      if (
+        clearPhoto ||
+        isUsableName(payload.name) ||
+        isUsablePhoto(payload.photo)
+      ) {
+        rememberPeerProfile(uid, {
+          name: payload.name,
+          photo: payload.photo,
+          gender: payload.gender,
+          clearPhoto,
+        });
+      }
+
+      const cached = getChatListCache(sessionVersion);
+      if (cached.loaded) {
+        const patchRow = (item: any) => {
+          if (String(item?.otherId || '') !== uid) return item;
+          const privacy =
+            !!item.privacyHidden || !!item.theyBlocked || !!payload.privacyHidden;
+          const peer = mergePeerProfile(uid, item, uid, {
+            name: payload.name,
+            photo: payload.photo,
+            gender: payload.gender,
+            clearPhoto: privacy || clearPhoto,
+          });
+          return {
+            ...item,
+            name: peer.name || item.name,
+            photo: privacy || clearPhoto ? '' : peer.photo || item.photo,
+            gender: peer.gender || item.gender,
+          };
+        };
+        setChatListCache({
+          ...cached,
+          conversations: cached.conversations.map(patchRow),
+          friendRows: cached.friendRows.map(patchRow),
+          requestRows: cached.requestRows.map(patchRow),
+          onlineRows: cached.onlineRows.map(patchRow),
+          archiveRows: (cached.archiveRows || []).map(patchRow),
+          sessionVersion,
+          loaded: true,
+        });
+      }
+
+      setLastProfileUpdate(payload);
+      setProfileTick((n) => n + 1);
+    },
+    [sessionVersion],
+  );
 
   const bumpProfileLocal = useCallback(
     (payload: ProfileUpdatePayload) => {
@@ -767,6 +836,31 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
+      const notifyPeerSessionReset = (peerUserId: string) => {
+        if (!peerUserId || peerUserId === authUserId) return;
+        const now = Date.now();
+        const prev = lastSessionResetEmitRef.current.get(peerUserId) || 0;
+        if (now - prev < 15_000) return;
+        lastSessionResetEmitRef.current.set(peerUserId, now);
+        try {
+          active?.emit('e2ee:session-reset', { toUserId: peerUserId });
+        } catch {
+          /* ignore */
+        }
+        void getAuthToken().then((tk) => {
+          if (tk && authUserId) {
+            void ensureE2EEReady(authUserId, tk, { force: true });
+          }
+        });
+      };
+
+      active.on('e2ee:session-reset', (payload: any) => {
+        const fromUserId = String(payload?.fromUserId || '').trim();
+        if (!fromUserId || fromUserId === authUserId) return;
+        const deviceId = payload?.deviceId ? String(payload.deviceId).trim() : null;
+        void resetPeerRatchetSession(authUserId, fromUserId, deviceId);
+      });
+
       active.on('chat:message', (msg: any) => {
         if (msg?.undelivered && String(msg.receiverId) === authUserId) {
           return;
@@ -889,6 +983,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
             otherUserId: otherId,
             lastMessage: messagePreviewText(enriched),
             lastMessageAt: createdMs,
+            lastMessageId: String(resolvedMsg._id || ''),
+            delivered: !resolvedMsg.undelivered && (resolvedMsg.delivered === true || resolvedMsg.read === true),
+            read: !!resolvedMsg.read && !resolvedMsg.undelivered,
+            undelivered: !!resolvedMsg.undelivered,
             incrementUnread: !fromMe && !onThatChat,
             resetUnread: fromMe || onThatChat,
             fromMe,
@@ -935,6 +1033,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
                   /* plain decrypted string */
                 }
               } else {
+                if (!fromMe) notifyPeerSessionReset(senderId);
                 displayText = messagePreviewText({
                   type: msg?.type,
                   viewOnce: msg?.viewOnce,
@@ -944,6 +1043,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
               handleDecrypted(displayText, { ...msg, ...extra });
             })
             .catch(() => {
+              if (!fromMe) notifyPeerSessionReset(senderId);
               handleDecrypted(
                 messagePreviewText({
                   type: msg?.type,
@@ -955,6 +1055,73 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
             });
         } else {
           handleDecrypted(msg.text || '', msg);
+        }
+      });
+
+      active.on('chat:delivered', (payload: any) => {
+        const by = String(payload?.by || '').trim();
+        if (!by || by === authUserId) return;
+        const messageIds = Array.isArray(payload?.messageIds)
+          ? payload.messageIds.map(String).filter(Boolean)
+          : undefined;
+        markThreadReceiptsInCache(
+          by,
+          { deliveredIds: messageIds },
+          authEmailRef.current,
+        );
+        try {
+          const current = getChatListCache(sessionVersion);
+          const next = applyChatListReceiptPatch(current, {
+            otherUserId: by,
+            messageIds,
+            delivered: true,
+          });
+          setChatListCache({ ...next, sessionVersion, loaded: true });
+          const receiptPatch: ChatListPreviewPayload = { otherUserId: by };
+          chatPreviewListenersRef.current.forEach((listener) => {
+            try {
+              listener(next, receiptPatch);
+            } catch (err) {
+              console.warn('[Socket] chatPreview receipt listener failed:', err);
+            }
+          });
+          setChatPreviewTick((n) => n + 1);
+        } catch {
+          /* ignore */
+        }
+      });
+
+      active.on('chat:read', (payload: any) => {
+        const by = String(payload?.by || '').trim();
+        if (!by || by === authUserId) return;
+        const messageIds = Array.isArray(payload?.messageIds)
+          ? payload.messageIds.map(String).filter(Boolean)
+          : undefined;
+        markThreadReceiptsInCache(
+          by,
+          messageIds?.length ? { readIds: messageIds } : { markAllRead: true },
+          authEmailRef.current,
+        );
+        try {
+          const current = getChatListCache(sessionVersion);
+          const next = applyChatListReceiptPatch(current, {
+            otherUserId: by,
+            messageIds,
+            delivered: true,
+            read: true,
+          });
+          setChatListCache({ ...next, sessionVersion, loaded: true });
+          const receiptPatch: ChatListPreviewPayload = { otherUserId: by };
+          chatPreviewListenersRef.current.forEach((listener) => {
+            try {
+              listener(next, receiptPatch);
+            } catch (err) {
+              console.warn('[Socket] chatPreview read listener failed:', err);
+            }
+          });
+          setChatPreviewTick((n) => n + 1);
+        } catch {
+          /* ignore */
         }
       });
 
@@ -1034,6 +1201,15 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           ...(payload.gender != null ? { gender: String(payload.gender) } : {}),
           ...(payload.height !== undefined
             ? { height: payload.height ?? null }
+            : {}),
+          ...(Array.isArray(payload.interests)
+            ? { interests: payload.interests }
+            : {}),
+          ...(payload.relationshipGoal !== undefined
+            ? { relationshipGoal: payload.relationshipGoal }
+            : {}),
+          ...(payload.privacyHidden !== undefined
+            ? { privacyHidden: !!payload.privacyHidden }
             : {}),
         });
       });

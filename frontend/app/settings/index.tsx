@@ -75,7 +75,14 @@ export default function SettingsScreen() {
     >
       <StatusBar barStyle={statusBarStyle()} />
 
-      <SettingsHeader title="Settings" onBack={() => router.back()} />
+      <SettingsHeader
+        title="Settings"
+        onBack={() =>
+          router.canGoBack()
+            ? router.back()
+            : router.replace("/(tabs)/profile" as any)
+        }
+      />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -101,7 +108,7 @@ export default function SettingsScreen() {
               icon="key"
               iconBg={brandBg}
               label="Permissions"
-              subtitle="Microphone, camera, photos, music & calls"
+              subtitle="Microphone, camera, notifications & calls"
               onPress={() => router.push("/settings/permissions" as any)}
               showChevron
             />

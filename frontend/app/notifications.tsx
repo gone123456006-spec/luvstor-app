@@ -47,7 +47,7 @@ import {
 import { isExternalLink, openExternalLink, routeForData } from "../utils/push";
 import { fetchSubscriptionStatus } from "../utils/subscriptions";
 import { NAV_ICON } from "../utils/platformIcons";
-import { btnBg, btnFg, tc, themedPalette, themedStyles } from "../utils/theme";
+import { btnBg, btnFg, tc, themedPalette, themedStyles, themeState } from "../utils/theme";
 
 const PAGE_SIZE = 25;
 
@@ -1097,20 +1097,49 @@ export default function NotificationsScreen() {
 
   const unlockBanner = (
     <TouchableOpacity
-      style={styles.unlockBanner}
+      style={[
+        styles.unlockBanner,
+        themeState.dark && {
+          backgroundColor: "#1E1E20",
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.08)",
+        },
+      ]}
       activeOpacity={0.92}
       onPress={goSubscribe}
       accessibilityRole="button"
       accessibilityLabel="Subscribe to unlock profile views"
     >
       <View style={styles.unlockBannerTextWrap}>
-        <Text style={styles.unlockBannerText} numberOfLines={2}>
+        <Text
+          style={[
+            styles.unlockBannerText,
+            themeState.dark && { color: "#F1F1F1" },
+          ]}
+          numberOfLines={2}
+        >
           Unlock your profile views{"\n"}and Crush today!
         </Text>
       </View>
-      <View style={styles.unlockSubscribePill}>
-        <Text style={styles.unlockSubscribeText}>Subscribe</Text>
-        <Ionicons name="chevron-forward" size={16} color={btnBg()} />
+      <View
+        style={[
+          styles.unlockSubscribePill,
+          themeState.dark && { backgroundColor: "#3A3A3C" },
+        ]}
+      >
+        <Text
+          style={[
+            styles.unlockSubscribeText,
+            themeState.dark && { color: "#FFFFFF" },
+          ]}
+        >
+          Subscribe
+        </Text>
+        <Ionicons
+          name="chevron-forward"
+          size={16}
+          color={themeState.dark ? "#FFFFFF" : "#0F0F0F"}
+        />
       </View>
     </TouchableOpacity>
   );
@@ -1201,7 +1230,11 @@ export default function NotificationsScreen() {
           ) : (
             <>
               <TouchableOpacity
-                onPress={() => router.back()}
+                onPress={() =>
+                  router.canGoBack()
+                    ? router.back()
+                    : router.replace("/(tabs)" as any)
+                }
                 style={styles.backBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"

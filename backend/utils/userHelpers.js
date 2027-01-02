@@ -23,20 +23,22 @@ function isProfileComplete(user) {
  */
 function hasCompletedProfileSetup(user) {
   if (!user) return false;
-  if (user.profileCompleted === true) return true;
-  if (user.welcomeTokensGrantedAt) return true;
   const name = String(user.name || '').trim();
   const gender = String(user.gender || '').trim();
   const age = Number(user.age);
   const ageOk = Number.isFinite(age) && age >= 18;
+  // Ignore falsely stamped profileCompleted flags on blank accounts
+  // (welcomeTokensGrantedAt is now set at initial signup, not after setup).
+  if (user.profileCompleted === true && (gender || ageOk)) return true;
   if (name && gender && ageOk) return true;
   return isProfileComplete(user);
 }
 
 /** Persist profileCompleted=true once (never unset). Mutates `user` in memory. */
 async function markProfileCompletedIfDone(user) {
-  if (!user || user.profileCompleted === true) return !!user;
+  if (!user) return false;
   if (!hasCompletedProfileSetup(user)) return false;
+  if (user.profileCompleted === true) return true;
   const User = require('../models/User');
   const at = new Date();
   try {

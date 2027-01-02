@@ -109,22 +109,13 @@ export async function requestCamera(): Promise<boolean> {
   return false;
 }
 
-/** Photos & videos (Images and video) */
+/** Photos & videos (Android uses the permissionless System Photo Picker). */
 export async function getPhotosStatus(): Promise<PermStatus> {
   if (Platform.OS === 'web') return 'unavailable';
+  if (Platform.OS === 'android') return 'granted';
   try {
     const cur = await ImagePicker.getMediaLibraryPermissionsAsync();
     if (expoGranted(cur)) return 'granted';
-    if (Platform.OS === 'android' && Platform.Version >= 33) {
-      const img = await androidCheck(
-        PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES,
-      );
-      const vid = await androidCheck(
-        PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO,
-      );
-      if (img || vid) return 'granted';
-      return 'denied';
-    }
     return cur?.canAskAgain === false ? 'denied' : 'undetermined';
   } catch {
     return 'undetermined';
@@ -133,57 +124,22 @@ export async function getPhotosStatus(): Promise<PermStatus> {
 
 export async function requestPhotos(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
+  if (Platform.OS === 'android') return true;
   try {
     const next = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (expoGranted(next)) return true;
+    return expoGranted(next);
   } catch {
-    /* fall through */
+    return false;
   }
-  if (Platform.OS === 'android') {
-    if (Number(Platform.Version) >= 33) {
-      const img = await androidRequest(
-        PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES,
-      );
-      const vid = await androidRequest(
-        PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO,
-      );
-      return img || vid;
-    }
-    return androidRequest(
-      PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE,
-    );
-  }
-  return false;
 }
 
-/** Music and audio library */
+/** Music and audio library (not scanned; voice messages & calls use microphone). */
 export async function getMusicStatus(): Promise<PermStatus> {
-  if (Platform.OS !== 'android') {
-    // iOS has no separate music permission for our use case
-    return 'unavailable';
-  }
-  try {
-    if (Number(Platform.Version) >= 33) {
-      const ok = await androidCheck(
-        PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO,
-      );
-      return ok ? 'granted' : 'denied';
-    }
-    const ok = await androidCheck(
-      PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE,
-    );
-    return ok ? 'granted' : 'denied';
-  } catch {
-    return 'undetermined';
-  }
+  return 'unavailable';
 }
 
 export async function requestMusic(): Promise<boolean> {
-  if (Platform.OS !== 'android') return true;
-  if (Number(Platform.Version) >= 33) {
-    return androidRequest(PermissionsAndroid.PERMISSIONS.READ_MEDIA_AUDIO);
-  }
-  return androidRequest(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
+  return true;
 }
 
 export async function getNotificationsStatus(): Promise<PermStatus> {
@@ -285,9 +241,10 @@ export async function requestPermissionById(
 export async function requestEssentialPermissions(): Promise<void> {
   await requestMicrophone();
   await requestCamera();
-  await requestPhotos();
+  if (Platform.OS === 'ios') {
+    await requestPhotos();
+  }
   if (Platform.OS === 'android') {
-    await requestMusic();
     await requestBluetoothConnect();
   }
   await requestNotifications();

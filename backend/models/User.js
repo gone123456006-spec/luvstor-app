@@ -42,6 +42,11 @@ const userSchema = new mongoose.Schema({
     },
   },
   height: { type: Number, default: null },
+  religion: { type: String, default: '', trim: true, maxlength: 60 },
+  maritalStatus: { type: String, default: '', trim: true, maxlength: 60 },
+  languages: { type: [String], default: [] },
+  education: { type: String, default: '', trim: true, maxlength: 80 },
+  profession: { type: String, default: '', trim: true, maxlength: 80 },
   distance: { type: Number, default: 10 },
   location: {
     type: { type: String, enum: ['Point'], default: 'Point' },

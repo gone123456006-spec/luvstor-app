@@ -1125,7 +1125,12 @@ export default function SubscriptionScreen() {
       <StatusBar barStyle="light-content" />
 
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace("/(tabs)" as any)
+          }
+          style={styles.backBtn}
+        >
           <Ionicons name={NAV_ICON.back} size={24} color={PAGE.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Subscription</Text>

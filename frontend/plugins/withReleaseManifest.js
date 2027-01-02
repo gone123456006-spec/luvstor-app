@@ -22,9 +22,43 @@ const OPTIONAL_FEATURES = [
   'android.hardware.wifi',
 ];
 
+const BLOCKED_MEDIA_PERMISSIONS = [
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.READ_MEDIA_AUDIO',
+  'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+  'android.permission.READ_EXTERNAL_STORAGE',
+];
+
 module.exports = function withReleaseManifest(config) {
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
+    manifest.$ = manifest.$ || {};
+    manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+
+    const perms = (manifest['uses-permission'] || []).filter(
+      (p) => !BLOCKED_MEDIA_PERMISSIONS.includes(p.$?.['android:name']),
+    );
+    for (const perm of BLOCKED_MEDIA_PERMISSIONS) {
+      perms.push({ $: { 'android:name': perm, 'tools:node': 'remove' } });
+    }
+    const writeExt = perms.find(
+      (p) => p.$?.['android:name'] === 'android.permission.WRITE_EXTERNAL_STORAGE',
+    );
+    if (writeExt) {
+      writeExt.$['android:maxSdkVersion'] = '28';
+      writeExt.$['tools:replace'] = 'android:maxSdkVersion';
+    } else {
+      perms.push({
+        $: {
+          'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE',
+          'android:maxSdkVersion': '28',
+          'tools:replace': 'android:maxSdkVersion',
+        },
+      });
+    }
+    manifest['uses-permission'] = perms;
+
     const features = manifest['uses-feature'] || [];
     for (const name of OPTIONAL_FEATURES) {
       const existing = features.find((f) => f.$['android:name'] === name);

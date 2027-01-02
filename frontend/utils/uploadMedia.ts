@@ -122,13 +122,21 @@ async function postImageBinary(
   return pickUploadedPath(json);
 }
 
+const BINARY_UPLOAD_ATTEMPT_TIMEOUT_MS = 15_000;
+
 /** Confirm the file is reachable from at least one durable public host. */
 async function verifyUploadReachable(relPath: string): Promise<boolean> {
-  const bases = [
-    getApiBase(),
-    PRODUCTION_MEDIA_BASE,
-    process.env.EXPO_PUBLIC_MEDIA_BASE_URL?.trim().replace(/\/$/, ''),
-  ].filter(Boolean) as string[];
+  const apiBase = getApiBase();
+  const isLocalHttp = /^http:\/\//i.test(apiBase);
+  const bases = (
+    isLocalHttp
+      ? [apiBase]
+      : [
+          apiBase,
+          PRODUCTION_MEDIA_BASE,
+          process.env.EXPO_PUBLIC_MEDIA_BASE_URL?.trim().replace(/\/$/, ''),
+        ]
+  ).filter(Boolean) as string[];
 
   const seen = new Set<string>();
   for (const base of bases) {
@@ -170,7 +178,15 @@ export async function uploadImageDurable(
   const primaryBase = getApiBase();
   let path: string | null = null;
   try {
-    path = await postImageBinary(primaryBase, token, uri);
+    path = await Promise.race([
+      postImageBinary(primaryBase, token, uri),
+      new Promise<null>((_, reject) =>
+        setTimeout(
+          () => reject(new Error('Binary upload timed out')),
+          BINARY_UPLOAD_ATTEMPT_TIMEOUT_MS,
+        ),
+      ),
+    ]);
   } catch {
     path = null;
   }
@@ -180,7 +196,7 @@ export async function uploadImageDurable(
   }
   if (!path) return null;
 
-  // Best-effort reachability check (same Atlas DB → any API host can serve it)
-  await verifyUploadReachable(path).catch(() => false);
+  // Non-blocking reachability check once the server already persisted the file.
+  void verifyUploadReachable(path).catch(() => false);
   return path;
 }

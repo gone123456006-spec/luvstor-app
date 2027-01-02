@@ -146,30 +146,66 @@ async function emitProfileUpdate(io, user) {
     privacyHidden: true,
   };
 
+  // Refresh live socket metadata on the profile owner's active socket(s) so
+  // subsequent chat:message / notification payloads never carry a stale DP.
+  const liveSockets = io.sockets?.sockets;
+  if (liveSockets instanceof Map) {
+    for (const sock of liveSockets.values()) {
+      if (String(sock?.userId || '') === userId) {
+        sock.userPhoto = fullPayload.photo;
+        if (fullPayload.name) sock.userName = fullPayload.name;
+        if (fullPayload.gender) sock.userGender = fullPayload.gender;
+      }
+    }
+  }
+
+  // Collect online recipient userIds (Redis presence when available, else local map)
+  const recipientIds = new Set([userId]);
+  try {
+    const { isReady, getRedis } = require('./redis');
+    if (isReady()) {
+      const redis = await getRedis();
+      if (redis) {
+        const ids = await redis.smembers('presence:online');
+        for (const id of ids || []) {
+          if (id) recipientIds.add(String(id));
+        }
+      }
+    }
+  } catch {
+    /* fall through to local map */
+  }
+
   const onlineUsers = io.onlineUsers;
-  if (!(onlineUsers instanceof Map)) {
+  if (onlineUsers instanceof Map) {
+    for (const uid of onlineUsers.keys()) {
+      if (uid) recipientIds.add(String(uid));
+    }
+  }
+
+  if (recipientIds.size === 1) {
     notifyUser(io, userId, 'profile:update', fullPayload);
     return;
   }
 
   const { getBlockState } = require('./blockState');
 
-  for (const [uid, sockId] of onlineUsers.entries()) {
-    if (!sockId) continue;
+  for (const uid of recipientIds) {
+    if (!uid) continue;
     if (uid === userId) {
-      io.to(sockId).emit('profile:update', fullPayload);
+      notifyUser(io, uid, 'profile:update', fullPayload);
       continue;
     }
     try {
       const block = await getBlockState(uid, userId);
       // Viewer was blocked by profile owner → WhatsApp gray silhouette
       if (block.theyBlocked) {
-        io.to(sockId).emit('profile:update', redactedPayload);
+        notifyUser(io, uid, 'profile:update', redactedPayload);
       } else {
-        io.to(sockId).emit('profile:update', fullPayload);
+        notifyUser(io, uid, 'profile:update', fullPayload);
       }
     } catch {
-      io.to(sockId).emit('profile:update', fullPayload);
+      notifyUser(io, uid, 'profile:update', fullPayload);
     }
   }
 }

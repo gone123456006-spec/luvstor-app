@@ -106,7 +106,7 @@ export default function GroupChatScreen() {
           isEncrypted: true,
           senderKeyEnvelope: raw.senderKeyEnvelope,
         }).catch(() => null);
-        text = pt ?? 'Waiting for this message';
+        text = pt ?? 'Message unavailable';
       }
       return {
         _id: String(raw._id),
@@ -526,11 +526,18 @@ const styles = themedStyles(() =>
     pinnedText: { flex: 1, fontSize: 13, color: tc('#333', 'fg') },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
     emptyText: { textAlign: 'center', fontSize: 13, color: tc('#666', 'fg') },
-    listContent: { padding: 12, gap: 6 },
+    listContent: { padding: 12, gap: 8 },
     row: { flexDirection: 'row', width: '100%' },
     rowRight: { justifyContent: 'flex-end' },
     rowLeft: { justifyContent: 'flex-start' },
-    bubble: { maxWidth: '78%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
+    bubble: {
+      maxWidth: '80%',
+      paddingLeft: 13,
+      paddingRight: 11,
+      paddingTop: 8,
+      paddingBottom: 7,
+      borderRadius: 18,
+    },
     myBubble: { backgroundColor: btnBg(), borderBottomRightRadius: 4 },
     otherBubble: { backgroundColor: tc('#F2F2F7', 'bg'), borderBottomLeftRadius: 4 },
     senderName: { fontSize: 11, fontWeight: '700', color: tc('#370372', 'fg'), marginBottom: 2 },

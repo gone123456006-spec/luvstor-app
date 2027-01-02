@@ -533,18 +533,18 @@ function DeliveryTicks({
   }
 
   // Single tick: sent to server / offline / blocked / not yet delivered
-  if (undelivered || !delivered) {
+  if (undelivered || (!delivered && !read)) {
     return (
       <Ionicons
         name="checkmark"
-        size={13}
+        size={14}
         color={light ? tc("rgba(255,255,255,0.8)", "fg") : tc("#8696A0", "fg")}
         style={styles.singleDeliveryTick}
       />
     );
   }
 
-  // Double tick: delivered (gray) or seen (blue)
+  // Double tick: delivered (gray/white) or seen (WhatsApp blue)
   const tickColor = read
     ? "#53BDEB"
     : light
@@ -552,20 +552,12 @@ function DeliveryTicks({
       : "#8696A0";
 
   return (
-    <View style={styles.doubleDeliveryTicks}>
-      <Ionicons
-        name="checkmark"
-        size={12}
-        color={tickColor}
-        style={styles.doubleDeliveryTickBack}
-      />
-      <Ionicons
-        name="checkmark"
-        size={12}
-        color={tickColor}
-        style={styles.doubleDeliveryTickFront}
-      />
-    </View>
+    <Ionicons
+      name="checkmark-done"
+      size={15}
+      color={tickColor}
+      style={styles.singleDeliveryTick}
+    />
   );
 }
 
@@ -1052,6 +1044,7 @@ const MessageItem = React.memo(function MessageItem({
   otherName,
   imgBubbleWidth,
   bubbleMaxWidth,
+  isSenderChange = false,
 }: {
   item: ChatMsg;
   onReply: (m: ChatMsg) => void;
@@ -1066,6 +1059,7 @@ const MessageItem = React.memo(function MessageItem({
   otherName: string;
   imgBubbleWidth: number;
   bubbleMaxWidth: number | `${number}%`;
+  isSenderChange?: boolean;
 }) {
   const isMe = item.sender === "me";
   const { prefs: a11yPrefs } = useAccessibility();
@@ -1074,6 +1068,7 @@ const MessageItem = React.memo(function MessageItem({
     : null;
   const rowStyle = [
     styles.messageRow,
+    isSenderChange && styles.senderChangeRow,
     isSelected && styles.selectedMessageRow,
     highlighted && styles.highlightedMessageRow,
   ];
@@ -1869,6 +1864,33 @@ export default function MessageScreen() {
     );
   const friendshipStatusRef = useRef(friendshipStatus);
   friendshipStatusRef.current = friendshipStatus;
+  // Monotonic receipt tracker so live chat:delivered / chat:read events arriving
+  // before optimistic ID swap or during a slower history reload never revert to gray.
+  const deliveredIdsRef = useRef<Set<string>>(new Set());
+  const readIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    deliveredIdsRef.current.clear();
+    readIdsRef.current.clear();
+  }, [peerId]);
+  const applyKnownReceipts = useCallback((m: ChatMsg): ChatMsg => {
+    if (m.sender !== "me" || m.undelivered) return m;
+    const isRead = !!(m.read || readIdsRef.current.has(m._id));
+    const isDelivered = !!(
+      m.delivered ||
+      m.read ||
+      deliveredIdsRef.current.has(m._id) ||
+      readIdsRef.current.has(m._id)
+    );
+    if (isRead === !!m.read && isDelivered === !!m.delivered && (!isDelivered || !m.pending)) {
+      return m;
+    }
+    return {
+      ...m,
+      pending: isDelivered || isRead ? false : m.pending,
+      delivered: isDelivered,
+      read: isRead,
+    };
+  }, []);
 
   /** Friends / mutual like → voice & video calls unlock */
   const isMatched = !!(
@@ -3040,6 +3062,11 @@ export default function MessageScreen() {
     } else {
       setPrivacyHidden(false);
     }
+    const clearPhoto =
+      hidden ||
+      (lastProfileUpdate.photo !== undefined &&
+        lastProfileUpdate.photo !== null &&
+        !String(lastProfileUpdate.photo || "").trim());
     const peer = mergePeerProfile(
       String(id),
       { name: displayName, photo: displayPhoto, gender: displayGender },
@@ -3048,24 +3075,19 @@ export default function MessageScreen() {
         name: lastProfileUpdate.name,
         photo: lastProfileUpdate.photo,
         gender: lastProfileUpdate.gender,
-        clearPhoto:
-          hidden ||
-          (lastProfileUpdate.photo !== undefined &&
-            lastProfileUpdate.photo !== null &&
-            !String(lastProfileUpdate.photo || "").trim()),
+        clearPhoto,
       },
     );
-    if (!hidden && (isUsableName(peer.name) || isUsablePhoto(peer.photo))) {
-      rememberPeerProfile(String(id), peer);
+    if (
+      !hidden &&
+      (clearPhoto || isUsableName(peer.name) || isUsablePhoto(peer.photo))
+    ) {
+      rememberPeerProfile(String(id), { ...peer, clearPhoto });
     }
     if (isUsableName(peer.name)) setDisplayName(peer.name!);
     if (!hidden) {
       if (isUsablePhoto(peer.photo)) setDisplayPhoto(peer.photo!);
-      else if (
-        lastProfileUpdate.photo !== undefined &&
-        lastProfileUpdate.photo !== null &&
-        !String(lastProfileUpdate.photo || "").trim()
-      ) {
+      else if (clearPhoto) {
         setDisplayPhoto("");
       }
     }
@@ -3078,11 +3100,12 @@ export default function MessageScreen() {
             name: peer.name || prev.name,
             bio:
               lastProfileUpdate.bio != null ? lastProfileUpdate.bio : prev.bio,
-            photo: hidden
-              ? ""
-              : isUsablePhoto(peer.photo)
-                ? peer.photo!
-                : prev.photo,
+            photo:
+              hidden || clearPhoto
+                ? ""
+                : isUsablePhoto(peer.photo)
+                  ? peer.photo!
+                  : prev.photo,
             photos: Array.isArray(lastProfileUpdate.photos)
               ? (lastProfileUpdate.photos
                   .map((p) => resolveMediaUrl(p) || p)
@@ -3119,19 +3142,23 @@ export default function MessageScreen() {
         if (!token || !id) return;
         const { user } = await fetchUserProfile(token, String(id));
         if (cancelled || !user) return;
+        const clearPhoto =
+          !!(user as any).privacyHidden ||
+          (user.photo !== undefined && !isUsablePhoto(user.photo));
         const peer = mergePeerProfile(
           String(id),
           getRememberedPeerProfile(String(id)) || {},
           String(id),
           {
             name: user.name,
-            photo: user.photo,
+            photo: clearPhoto ? "" : user.photo,
             gender: user.gender,
+            clearPhoto,
           },
         );
-        rememberPeerProfile(String(id), peer);
+        rememberPeerProfile(String(id), { ...peer, clearPhoto });
         if (isUsableName(peer.name)) setDisplayName(peer.name!);
-        if (isUsablePhoto(peer.photo)) setDisplayPhoto(peer.photo!);
+        setDisplayPhoto(clearPhoto ? "" : peer.photo || "");
         if (peer.gender) setDisplayGender(peer.gender);
         setDisplayBio(user.bio || "");
         setOtherUserOnline(!!user.isOnline);
@@ -3148,7 +3175,7 @@ export default function MessageScreen() {
             name: user.name,
             age: user.age,
             bio: user.bio,
-            photo: user.photo,
+            photo: clearPhoto ? "" : user.photo,
             photos: user.photos || [],
             gender: user.gender,
             interests: user.interests || [],
@@ -3156,7 +3183,7 @@ export default function MessageScreen() {
           }),
           ...user,
           name: peer.name || user.name,
-          photo: peer.photo || user.photo,
+          photo: clearPhoto ? "" : peer.photo || user.photo || "",
           isOnline: !!user.isOnline,
         }));
       } catch {
@@ -3255,6 +3282,18 @@ export default function MessageScreen() {
       })();
 
       // Always catch up once on screen focus (even if socket stayed connected while screen was kept alive)
+      if (
+        AppState.currentState === "active" &&
+        socketRef.current?.connected &&
+        peerId
+      ) {
+        try {
+          socketRef.current.emit("chat:read", { otherUserId: peerId });
+          markChatAsRead(peerId);
+        } catch {
+          /* ignore */
+        }
+      }
       if (socketRef.current?.connected) {
         void syncMissedRef.current?.();
       } else {
@@ -3625,7 +3664,7 @@ export default function MessageScreen() {
       if (!myUid || !chatId || activePeerIdRef.current !== chatId) return;
       if (!belongsToConversation(msg, myUid, chatId)) return;
 
-      const incoming = mapMsg(msg, myUid, expectedRoom);
+      const incoming = applyKnownReceipts(mapMsg(msg, myUid, expectedRoom));
       realtimeIdsRef.current.add(incoming._id);
       const clientMsgId = msg.clientMsgId;
       if (clientMsgId) {
@@ -3649,9 +3688,23 @@ export default function MessageScreen() {
           const idx = prev.findIndex((m) => m._id === clientMsgId);
           if (idx !== -1) {
             const prevMsg = prev[idx];
+            const isPlaceholder = (t?: string) =>
+              t === "Waiting for this message" ||
+              t === "Message unavailable" ||
+              t === "New message";
+            const preservedText =
+              prevMsg.text &&
+              !isPlaceholder(prevMsg.text) &&
+              (!incoming.text || isPlaceholder(incoming.text))
+                ? prevMsg.text
+                : incoming.text;
+            if (preservedText !== incoming.text && myUid && incoming._id && incoming.isEncrypted) {
+              void cacheSentPlaintext(myUid, incoming._id, JSON.stringify({ text: preservedText }));
+            }
             next = [...prev];
             next[idx] = {
               ...incoming,
+              text: preservedText,
               localImageUri: prevMsg.localImageUri || incoming.localImageUri,
               localVoiceUri: prevMsg.localVoiceUri || incoming.localVoiceUri,
               mediaThumb: incoming.mediaThumb || prevMsg.mediaThumb,
@@ -3709,7 +3762,11 @@ export default function MessageScreen() {
       ) {
         setUnseenBelowCount((n) => n + 1);
       }
-      if (!incoming.undelivered && incoming.sender === "other") {
+      if (
+        !incoming.undelivered &&
+        incoming.sender === "other" &&
+        AppState.currentState === "active"
+      ) {
         scheduleEmitReadRef.current?.();
       }
     };
@@ -4092,23 +4149,28 @@ export default function MessageScreen() {
    * bubble. MessageItem is memoized, so identity here matters.
    */
   const renderMessageItem = useCallback(
-    ({ item }: { item: ChatMsg }) => (
-      <MessageItem
-        item={item}
-        onReply={handleReplyToMessage}
-        onJumpToReply={jumpToRepliedMessage}
-        onImagePress={handleImagePress}
-        onViewOnceOpen={openViewOncePhoto}
-        onToggleSelect={handleToggleSelect}
-        onRetry={retryFailedMessage}
-        isSelected={selectedMessageSet.has(item._id)}
-        selectionMode={selectionMode}
-        highlighted={highlightedMessageId === item._id}
-        otherName={displayName || "User"}
-        imgBubbleWidth={imgBubbleWidth}
-        bubbleMaxWidth={bubbleMaxWidth}
-      />
-    ),
+    ({ item, index }: { item: ChatMsg; index: number }) => {
+      const prevAbove = listDataRef.current[index + 1];
+      const isSenderChange = !!prevAbove && prevAbove.sender !== item.sender;
+      return (
+        <MessageItem
+          item={item}
+          onReply={handleReplyToMessage}
+          onJumpToReply={jumpToRepliedMessage}
+          onImagePress={handleImagePress}
+          onViewOnceOpen={openViewOncePhoto}
+          onToggleSelect={handleToggleSelect}
+          onRetry={retryFailedMessage}
+          isSelected={selectedMessageSet.has(item._id)}
+          selectionMode={selectionMode}
+          highlighted={highlightedMessageId === item._id}
+          otherName={displayName || "User"}
+          imgBubbleWidth={imgBubbleWidth}
+          bubbleMaxWidth={bubbleMaxWidth}
+          isSenderChange={isSenderChange}
+        />
+      );
+    },
     [
       handleReplyToMessage,
       jumpToRepliedMessage,
@@ -4243,66 +4305,84 @@ export default function MessageScreen() {
           if (cancelled || activePeerIdRef.current !== chatId) return;
           if (!Array.isArray(history)) throw new Error("Bad history payload");
           historyLoaded = true;
-          const scoped = history.filter((m) =>
-            belongsToConversation(m, authUser.id, chatId),
-          );
+          const isPlaceholderMsg = (t?: string) =>
+            !t ||
+            t === "Waiting for this message" ||
+            t === "Message unavailable" ||
+            t === "New message";
+          const scoped = history
+            .filter((m) => belongsToConversation(m, authUser.id, chatId))
+            .slice()
+            .sort((a, b) => {
+              const ta = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+              const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+              return ta - tb;
+            });
           const undeliveredIncomingIds: string[] = [];
           const decryptedRaw: any[] = [];
-          const CHUNK_SIZE = 8;
-          for (let start = 0; start < scoped.length; start += CHUNK_SIZE) {
-            const slice = scoped.slice(start, start + CHUNK_SIZE);
-            let hadEncrypted = false;
-            const part = await Promise.all(
-              slice.map(async (raw) => {
-                if (
-                  String(raw.receiverId) === String(authUser.id) &&
-                  raw.delivered !== true &&
-                  !raw.undelivered &&
-                  raw._id
-                ) {
-                  undeliveredIncomingIds.push(String(raw._id));
+          let encryptedCountInSlice = 0;
+          let sentResetForHistory = false;
+          for (let i = 0; i < scoped.length; i += 1) {
+            const raw = scoped[i];
+            if (
+              String(raw.receiverId) === String(authUser.id) &&
+              raw.delivered !== true &&
+              !raw.undelivered &&
+              raw._id
+            ) {
+              undeliveredIncomingIds.push(String(raw._id));
+            }
+            if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+              const pt = await decryptDirectMessage(authUser.id, {
+                _id: String(raw._id),
+                senderId: String(raw.senderId),
+                receiverId: String(raw.receiverId),
+                roomId: expectedRoom,
+                senderDeviceId: raw.senderDeviceId,
+                isEncrypted: true,
+                encryptedPayloads: raw.encryptedPayloads,
+              }).catch(() => null);
+              if (pt) {
+                try {
+                  const parsed = JSON.parse(pt);
+                  decryptedRaw.push({
+                    ...raw,
+                    text: String(parsed?.text ?? pt),
+                    ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
+                  });
+                } catch {
+                  decryptedRaw.push({ ...raw, text: pt });
                 }
-                if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
-                  hadEncrypted = true;
-                  const pt = await decryptDirectMessage(authUser.id, {
-                    _id: String(raw._id),
-                    senderId: String(raw.senderId),
-                    receiverId: String(raw.receiverId),
-                    roomId: expectedRoom,
-                    senderDeviceId: raw.senderDeviceId,
-                    isEncrypted: true,
-                    encryptedPayloads: raw.encryptedPayloads,
-                  }).catch(() => null);
-                  if (pt) {
-                    try {
-                      const parsed = JSON.parse(pt);
-                      return {
-                        ...raw,
-                        text: String(parsed?.text ?? pt),
-                        ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
-                      };
-                    } catch {
-                      return { ...raw, text: pt };
-                    }
+              } else {
+                if (!sentResetForHistory && String(raw.senderId) !== String(authUser.id)) {
+                  sentResetForHistory = true;
+                  try {
+                    socketRef.current?.emit("e2ee:session-reset", {
+                      toUserId: String(raw.senderId),
+                    });
+                  } catch {
+                    /* ignore */
                   }
-                  const fallbackText =
-                    raw.type === "image"
-                      ? "📷 Photo"
-                      : raw.type === "video"
-                        ? "🎥 Video"
-                        : raw.type === "audio"
-                          ? "🎤 Voice message"
-                          : raw.type === "document"
-                            ? "📄 Document"
-                            : "Waiting for this message";
-                  return { ...raw, text: fallbackText };
                 }
-                return raw;
-              }),
-            );
-            decryptedRaw.push(...part);
-            if (hadEncrypted && start + CHUNK_SIZE < scoped.length) {
-              await new Promise<void>((r) => setTimeout(r, 0));
+                const fallbackText =
+                  raw.type === "image"
+                    ? "📷 Photo"
+                    : raw.type === "video"
+                      ? "🎥 Video"
+                      : raw.type === "audio"
+                        ? "🎤 Voice message"
+                        : raw.type === "document"
+                          ? "📄 Document"
+                          : "Message unavailable";
+                decryptedRaw.push({ ...raw, text: fallbackText });
+              }
+              encryptedCountInSlice += 1;
+              if (encryptedCountInSlice >= 8 && i + 1 < scoped.length) {
+                encryptedCountInSlice = 0;
+                await new Promise<void>((r) => setTimeout(r, 0));
+              }
+            } else {
+              decryptedRaw.push(raw);
             }
           }
           if (undeliveredIncomingIds.length) {
@@ -4320,10 +4400,35 @@ export default function MessageScreen() {
             (max, m) => Math.max(max, m.createdAt || 0),
             0,
           );
-          // Authoritative server truth: keep same-room in-flight, newer, or live-socket items
+          // Authoritative server truth: preserve existing decrypted text and monotonic blue ticks
           setMessages((prev) => {
+            const prevById = new Map<string, ChatMsg>();
+            for (const p of prev) prevById.set(p._id, p);
             const byId = new Map<string, ChatMsg>();
-            for (const m of mapped) byId.set(m._id, m);
+            for (const rawM of mapped) {
+              const m = applyKnownReceipts(rawM);
+              const existing = prevById.get(m._id);
+              const nextRead = !!(m.read || existing?.read);
+              const nextDelivered = !!(m.delivered || existing?.delivered || nextRead);
+              if (
+                existing &&
+                !isPlaceholderMsg(existing.text) &&
+                isPlaceholderMsg(m.text)
+              ) {
+                byId.set(m._id, {
+                  ...m,
+                  text: existing.text,
+                  delivered: nextDelivered,
+                  read: nextRead,
+                });
+              } else {
+                byId.set(m._id, {
+                  ...m,
+                  delivered: nextDelivered,
+                  read: nextRead,
+                });
+              }
+            }
             for (const m of prev) {
               if (m.roomId !== expectedRoom) continue;
               if (byId.has(m._id)) continue;
@@ -4394,63 +4499,86 @@ export default function MessageScreen() {
             !poll.length
           )
             return;
+          const isPlaceholderPoll = (t?: string) =>
+            !t ||
+            t === "Waiting for this message" ||
+            t === "Message unavailable" ||
+            t === "New message";
           const pollAckIds: string[] = [];
-          const decryptedPoll = await Promise.all(
-            poll
-              .filter((raw) => belongsToConversation(raw, authUser.id, chatId))
-              .map(async (raw) => {
-                if (
-                  String(raw.receiverId) === String(authUser.id) &&
-                  raw.delivered !== true &&
-                  !raw.undelivered &&
-                  raw._id
-                ) {
-                  pollAckIds.push(String(raw._id));
+          const sortedPoll = poll
+            .filter((raw) => belongsToConversation(raw, authUser.id, chatId))
+            .slice()
+            .sort((a, b) => {
+              const ta = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+              const tb = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+              return ta - tb;
+            });
+          const decryptedPoll: any[] = [];
+          let sentResetForPoll = false;
+          for (const raw of sortedPoll) {
+            if (
+              String(raw.receiverId) === String(authUser.id) &&
+              raw.delivered !== true &&
+              !raw.undelivered &&
+              raw._id
+            ) {
+              pollAckIds.push(String(raw._id));
+            }
+            if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
+              const pt = await decryptDirectMessage(authUser.id, {
+                _id: String(raw._id),
+                senderId: String(raw.senderId),
+                receiverId: String(raw.receiverId),
+                roomId: expectedRoom,
+                senderDeviceId: raw.senderDeviceId,
+                isEncrypted: true,
+                encryptedPayloads: raw.encryptedPayloads,
+              }).catch(() => null);
+              if (pt) {
+                try {
+                  const parsed = JSON.parse(pt);
+                  decryptedPoll.push({
+                    ...raw,
+                    text: String(parsed?.text ?? pt),
+                    ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
+                  });
+                } catch {
+                  decryptedPoll.push({ ...raw, text: pt });
                 }
-                if (raw.isEncrypted && Array.isArray(raw.encryptedPayloads) && raw.encryptedPayloads.length) {
-                  const pt = await decryptDirectMessage(authUser.id, {
-                    _id: String(raw._id),
-                    senderId: String(raw.senderId),
-                    receiverId: String(raw.receiverId),
-                    roomId: expectedRoom,
-                    senderDeviceId: raw.senderDeviceId,
-                    isEncrypted: true,
-                    encryptedPayloads: raw.encryptedPayloads,
-                  }).catch(() => null);
-                  if (pt) {
-                    try {
-                      const parsed = JSON.parse(pt);
-                      return {
-                        ...raw,
-                        text: String(parsed?.text ?? pt),
-                        ...(parsed?.mediaDescriptor ? { mediaDescriptor: parsed.mediaDescriptor } : {}),
-                      };
-                    } catch {
-                      return { ...raw, text: pt };
-                    }
+              } else {
+                if (!sentResetForPoll && String(raw.senderId) !== String(authUser.id)) {
+                  sentResetForPoll = true;
+                  try {
+                    socketRef.current?.emit("e2ee:session-reset", {
+                      toUserId: String(raw.senderId),
+                    });
+                  } catch {
+                    /* ignore */
                   }
-                  const fallbackText =
-                    raw.type === "image"
-                      ? "📷 Photo"
-                      : raw.type === "video"
-                        ? "🎥 Video"
-                        : raw.type === "audio"
-                          ? "🎤 Voice message"
-                          : raw.type === "document"
-                            ? "📄 Document"
-                            : "Waiting for this message";
-                  return { ...raw, text: fallbackText };
                 }
-                return raw;
-              }),
-          );
+                const fallbackText =
+                  raw.type === "image"
+                    ? "📷 Photo"
+                    : raw.type === "video"
+                      ? "🎥 Video"
+                      : raw.type === "audio"
+                        ? "🎤 Voice message"
+                        : raw.type === "document"
+                          ? "📄 Document"
+                          : "Message unavailable";
+                decryptedPoll.push({ ...raw, text: fallbackText });
+              }
+            } else {
+              decryptedPoll.push(raw);
+            }
+          }
           if (pollAckIds.length) void ackMessagesDelivered(token, pollAckIds);
           setMessages((prev) => {
             const byId = new Map(prev.map((m) => [m._id, m]));
             let changed = false;
             let maxAt = messagesLatestAtRef.current || 0;
             for (const raw of decryptedPoll) {
-              const mapped = mapMsg(raw, authUser.id, expectedRoom);
+              const mapped = applyKnownReceipts(mapMsg(raw, authUser.id, expectedRoom));
               if (mapped.undelivered && mapped.sender === "other") continue;
               if (
                 friendshipStatusRef.current?.iBlocked &&
@@ -4460,11 +4588,24 @@ export default function MessageScreen() {
               }
               const at = mapped.createdAt || 0;
               if (at > maxAt) maxAt = at;
-              if (!byId.has(mapped._id)) {
+              const existing = byId.get(mapped._id);
+              if (!existing) {
                 byId.set(mapped._id, mapped);
                 changed = true;
               } else {
-                byId.set(mapped._id, { ...byId.get(mapped._id)!, ...mapped });
+                const keepText =
+                  !isPlaceholderPoll(existing.text) && isPlaceholderPoll(mapped.text)
+                    ? existing.text
+                    : mapped.text;
+                const nextRead = !!(existing.read || mapped.read);
+                const nextDelivered = !!(existing.delivered || mapped.delivered || nextRead);
+                byId.set(mapped._id, {
+                  ...existing,
+                  ...mapped,
+                  text: keepText,
+                  delivered: nextDelivered,
+                  read: nextRead,
+                });
                 changed = true;
               }
             }
@@ -4623,6 +4764,7 @@ export default function MessageScreen() {
           if (roomId && String(roomId) !== expectedRoom) return;
           if (by && String(by) !== chatId) return;
           const idSet = new Set(messageIds.map(String));
+          idSet.forEach((mid) => deliveredIdsRef.current.add(mid));
           setMessages((prev) =>
             prev.map((m) =>
               idSet.has(m._id) && m.sender === "me"
@@ -4648,15 +4790,26 @@ export default function MessageScreen() {
           if (cancelled) return;
           if (roomId && String(roomId) !== expectedRoom) return;
           if (by && String(by) !== chatId) return;
+          const readIdList =
+            Array.isArray(messageIds) && messageIds.length
+              ? messageIds.map(String)
+              : null;
+          const readSet = readIdList ? new Set(readIdList) : null;
+          if (readSet) {
+            readSet.forEach((mid) => {
+              readIdsRef.current.add(mid);
+              deliveredIdsRef.current.add(mid);
+            });
+          }
           setMessages((prev) =>
             prev.map((m) => {
               if (m.sender !== "me") return m;
-              if (
-                Array.isArray(messageIds) &&
-                messageIds.length &&
-                !messageIds.map(String).includes(m._id)
-              ) {
+              if (readSet && !readSet.has(m._id)) {
                 return m;
+              }
+              if (!readSet && m._id) {
+                readIdsRef.current.add(m._id);
+                deliveredIdsRef.current.add(m._id);
               }
               return {
                 ...m,
@@ -6107,7 +6260,11 @@ export default function MessageScreen() {
         ) : (
           <View style={styles.header}>
             <TouchableOpacity
-              onPress={() => router.back()}
+              onPress={() =>
+                router.canGoBack()
+                  ? router.back()
+                  : router.replace("/(tabs)/chat" as any)
+              }
               style={styles.backButton}
             >
               <Ionicons name={NAV_ICON.back} size={28} color={tc("#333", "fg")} />
@@ -6180,8 +6337,10 @@ export default function MessageScreen() {
                   }
                 />
               </View>
-              <View>
-                <Text style={styles.userName}>{avatarName}</Text>
+              <View style={styles.userTextCol}>
+                <Text style={styles.userName} numberOfLines={1}>
+                  {avatarName}
+                </Text>
                 {(() => {
                   const isBlocked =
                     !!friendshipStatus?.theyBlocked ||
@@ -6281,21 +6440,21 @@ export default function MessageScreen() {
                     <Pressable
                       style={styles.actionButton}
                       onPress={() => startCall("voice")}
-                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
                       accessibilityRole="button"
                       accessibilityLabel="Voice call"
                       accessibilityState={{ disabled: !canCall }}
                     >
                       <Ionicons
                         name="call-outline"
-                        size={22}
+                        size={21}
                         color={iconColor}
                       />
                     </Pressable>
                     <Pressable
                       style={styles.actionButton}
                       onPress={() => startCall("video")}
-                      hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                      hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
                       accessibilityRole="button"
                       accessibilityLabel="Video call"
                       accessibilityState={{ disabled: !canCall }}
@@ -6313,11 +6472,11 @@ export default function MessageScreen() {
                 style={styles.actionButton}
                 onPress={openChatMenu}
                 activeOpacity={0.55}
-                hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+                hitSlop={{ top: 8, bottom: 8, left: 2, right: 6 }}
                 accessibilityRole="button"
                 accessibilityLabel="More options"
               >
-                <Ionicons name="ellipsis-vertical" size={22} color={tc("#111B21", "fg")} />
+                <Ionicons name="ellipsis-vertical" size={21} color={tc("#111B21", "fg")} />
               </TouchableOpacity>
             </View>
           </View>
@@ -7796,22 +7955,30 @@ const styles = themedStyles(() =>
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 15,
+    paddingHorizontal: 10,
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: "#E7E0EC",
     backgroundColor: "#FFFFFF",
   },
   backButton: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 36,
+    minHeight: 40,
     alignItems: "center",
     justifyContent: "center",
   },
   userInfo: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
+    marginLeft: 6,
+    paddingRight: 8,
+    overflow: "hidden",
+  },
+  userTextCol: {
+    flex: 1,
+    minWidth: 0,
     marginLeft: 10,
   },
   avatarContainer: { position: "relative" },
@@ -7832,11 +7999,10 @@ const styles = themedStyles(() =>
     borderWidth: 2,
     borderColor: "#fff",
   },
-  userName: { fontSize: 17.5, fontWeight: "700", color: "#333", marginLeft: 12 },
+  userName: { fontSize: 17, fontWeight: "700", color: "#333" },
   userStatus: {
-    fontSize: 12.5,
+    fontSize: 12,
     color: "#4CAF50",
-    marginLeft: 12,
     fontWeight: "500",
   },
   selectionHeader: {
@@ -7856,10 +8022,15 @@ const styles = themedStyles(() =>
     color: "#333",
     marginLeft: 15,
   },
-  headerActions: { flexDirection: "row", alignItems: "center", flexShrink: 0 },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 0,
+    gap: 2,
+  },
   actionButton: {
-    width: 44,
-    height: 44,
+    width: 34,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -8415,9 +8586,12 @@ const styles = themedStyles(() =>
   },
   messageRow: {
     width: "100%",
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
+  },
+  senderChangeRow: {
+    marginTop: 10,
   },
   callEventRow: {
     width: "100%",
@@ -8464,8 +8638,8 @@ const styles = themedStyles(() =>
   },
   checkboxSelected: { backgroundColor: "#8E2DE2", borderColor: "#8E2DE2" },
   messageContainer: {
-    marginBottom: 3,
-    maxWidth: "82%",
+    marginBottom: 4,
+    maxWidth: "80%",
     flexShrink: 1,
   },
   myMessage: { alignSelf: "flex-end", marginLeft: "auto" },
@@ -8476,22 +8650,22 @@ const styles = themedStyles(() =>
   // Luvstor text bubbles
   messageBubble: {
     alignSelf: "flex-start",
-    paddingLeft: 10,
-    paddingRight: 8,
-    paddingTop: 6,
-    paddingBottom: 5,
-    borderRadius: 12,
+    paddingLeft: 13,
+    paddingRight: 11,
+    paddingTop: 8,
+    paddingBottom: 7,
+    borderRadius: 18,
     maxWidth: "100%",
   },
   myBubbleBorder: {
     backgroundColor: SENDER_BUBBLE_BLACK,
-    borderTopRightRadius: 2,
+    borderBottomRightRadius: 4,
     borderWidth: 1,
     borderColor: SENDER_BUBBLE_BLACK,
   },
   otherBubbleBorder: {
     backgroundColor: "#F0F0F0",
-    borderTopLeftRadius: 2,
+    borderBottomLeftRadius: 4,
   },
   messageTextWrap: {
     flexDirection: "row",
@@ -8512,20 +8686,20 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     alignItems: "center",
     marginLeft: "auto",
-    paddingLeft: 6,
-    marginBottom: 1,
+    paddingLeft: 10,
+    marginBottom: -1,
     flexShrink: 0,
   },
   messageMetaInlineMultiLine: {
     flexBasis: "100%",
     justifyContent: "flex-end",
     paddingLeft: 0,
-    marginTop: -1,
+    marginTop: 2,
   },
   messageTime: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: "400",
-    lineHeight: 14,
+    lineHeight: 13,
     includeFontPadding: false,
   },
   myMessageTime: { color: "rgba(255,255,255,0.75)" },
@@ -8559,11 +8733,11 @@ const styles = themedStyles(() =>
   otherMessageText: { color: "#333" },
   myDeletedBubble: {
     backgroundColor: "rgba(17,17,17,0.72)",
-    borderTopRightRadius: 2,
+    borderBottomRightRadius: 4,
   },
   otherDeletedBubble: {
     backgroundColor: "#F0F0F0",
-    borderTopLeftRadius: 2,
+    borderBottomLeftRadius: 4,
   },
   deletedMessageContent: {
     flexDirection: "row",

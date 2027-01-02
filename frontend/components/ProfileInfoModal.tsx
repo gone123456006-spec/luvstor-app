@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { isValidPublicId } from "../utils/auth";
 import { NAV_ICON } from "../utils/platformIcons";
 import { btnBg, btnFg, tc, themedStyles } from "../utils/theme";
@@ -98,10 +99,21 @@ export default function ProfileInfoModal({
   showShareId = true,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { isDark } = useAccessibility();
   const displayName = getDisplayName(info.name, info.publicId);
   const hasPhotoVerified = !!info.photoVerified;
   const interests = info.interests?.filter(Boolean) ?? [];
   const brandBg = tc("#6750A4", "bg");
+  const dm = {
+    sheetBg: isDark ? "#0F0F0F" : SETTINGS_UI.bg,
+    cardBg: isDark ? "#1C1C1E" : SETTINGS_UI.card,
+    cardBorder: isDark ? "rgba(255,255,255,0.06)" : "transparent",
+    text: isDark ? "#F1F1F1" : SETTINGS_UI.text,
+    secondary: isDark ? "#AAAAAA" : SETTINGS_UI.secondary,
+    handle: isDark ? "#48484A" : SETTINGS_UI.chevron,
+    chipBg: isDark ? "#2C2C2E" : SETTINGS_UI.bg,
+    backBg: isDark ? "#212121" : SETTINGS_UI.card,
+  };
 
   const rows = [
     {
@@ -144,23 +156,28 @@ export default function ProfileInfoModal({
 
   return (
     <SmoothBottomSheet visible={visible} onClose={onClose}>
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { backgroundColor: dm.sheetBg }]}>
           <View style={styles.sheetHandleWrap}>
-            <View style={styles.sheetHandle} />
+            <View
+              style={[styles.sheetHandle, { backgroundColor: dm.handle }]}
+            />
           </View>
 
           <View style={styles.header}>
             <TouchableOpacity
-              style={styles.backBtn}
+              style={[styles.backBtn, { backgroundColor: dm.backBg }]}
               onPress={onClose}
               hitSlop={8}
               activeOpacity={0.75}
               accessibilityRole="button"
               accessibilityLabel="Close profile info"
             >
-              <Ionicons name={NAV_ICON.back} size={22} color={SETTINGS_UI.text} />
+              <Ionicons name={NAV_ICON.back} size={22} color={dm.text} />
             </TouchableOpacity>
-            <Text style={styles.headerTitle} accessibilityRole="header">
+            <Text
+              style={[styles.headerTitle, { color: dm.text }]}
+              accessibilityRole="header"
+            >
               Profile info
             </Text>
             <View style={styles.headerSpacer} />
@@ -183,7 +200,7 @@ export default function ProfileInfoModal({
                   photoVerified={hasPhotoVerified}
                 />
                 <View style={styles.nameRow}>
-                  <Text style={styles.heroName}>
+                  <Text style={[styles.heroName, { color: dm.text }]}>
                     {displayName}
                     {info.age ? `, ${info.age}` : ""}
                   </Text>
@@ -195,17 +212,29 @@ export default function ProfileInfoModal({
                   <CopyablePublicId
                     publicId={info.publicId}
                     name={displayName}
-                    textStyle={styles.heroId}
+                    textStyle={{ ...styles.heroId, color: dm.secondary }}
                     showShare={showShareId}
                   />
                 ) : null}
-                <SettingsFootnote style={styles.heroHint}>
+                <SettingsFootnote
+                  style={[styles.heroHint, isDark && { color: dm.secondary }]}
+                >
                   Profile details help others learn more about you on Luvstor.
                 </SettingsFootnote>
               </View>
 
               {visibleRows.length > 0 ? (
-                <SettingsCard>
+                <SettingsCard
+                  style={
+                    isDark
+                      ? {
+                          backgroundColor: dm.cardBg,
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: dm.cardBorder,
+                        }
+                      : undefined
+                  }
+                >
                   {visibleRows.map((row, index) => (
                     <React.Fragment key={row.title}>
                       {index > 0 ? <SettingsDivider inset="icon" /> : null}
@@ -221,26 +250,43 @@ export default function ProfileInfoModal({
               ) : null}
 
               {interests.length > 0 ? (
-                <SettingsCard style={styles.interestsCard}>
+                <SettingsCard
+                  style={[
+                    styles.interestsCard,
+                    isDark && {
+                      backgroundColor: dm.cardBg,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: dm.cardBorder,
+                    },
+                  ]}
+                >
                   <View style={styles.interestsHeader}>
                     <View style={styles.interestsIcon}>
                       <Ionicons
                         name="sparkles-outline"
                         size={23}
-                        color={SETTINGS_UI.text}
+                        color={dm.text}
                         style={{
-                          textShadowColor: SETTINGS_UI.text,
+                          textShadowColor: dm.text,
                           textShadowOffset: { width: 0.35, height: 0.35 },
                           textShadowRadius: 0.45,
                         }}
                       />
                     </View>
-                    <Text style={styles.interestsTitle}>Interests</Text>
+                    <Text style={[styles.interestsTitle, { color: dm.text }]}>
+                      Interests
+                    </Text>
                   </View>
                   <View style={styles.interestsWrap}>
                     {interests.map((interest) => (
-                      <View key={interest} style={styles.interestChip}>
-                        <Text style={styles.interestText}>
+                      <View
+                        key={interest}
+                        style={[
+                          styles.interestChip,
+                          { backgroundColor: dm.chipBg },
+                        ]}
+                      >
+                        <Text style={[styles.interestText, { color: dm.text }]}>
                           {INTEREST_EMOJIS[interest] || "✨"} {interest}
                         </Text>
                       </View>
@@ -248,23 +294,36 @@ export default function ProfileInfoModal({
                   </View>
                 </SettingsCard>
               ) : onEditPress ? (
-                <SettingsCard style={styles.interestsCard}>
+                <SettingsCard
+                  style={[
+                    styles.interestsCard,
+                    isDark && {
+                      backgroundColor: dm.cardBg,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: dm.cardBorder,
+                    },
+                  ]}
+                >
                   <View style={styles.interestsHeader}>
                     <View style={styles.interestsIcon}>
                       <Ionicons
                         name="sparkles-outline"
                         size={23}
-                        color={SETTINGS_UI.text}
+                        color={dm.text}
                         style={{
-                          textShadowColor: SETTINGS_UI.text,
+                          textShadowColor: dm.text,
                           textShadowOffset: { width: 0.35, height: 0.35 },
                           textShadowRadius: 0.45,
                         }}
                       />
                     </View>
-                    <Text style={styles.interestsTitle}>Interests</Text>
+                    <Text style={[styles.interestsTitle, { color: dm.text }]}>
+                      Interests
+                    </Text>
                   </View>
-                  <Text style={styles.emptyValue}>Not set</Text>
+                  <Text style={[styles.emptyValue, { color: dm.secondary }]}>
+                    Not set
+                  </Text>
                 </SettingsCard>
               ) : null}
             </View>
@@ -278,10 +337,17 @@ export default function ProfileInfoModal({
                 { paddingBottom: Math.max(insets.bottom, 16) },
               ]}
             >
-              <FooterTransparentFade topExtend={24} />
+              <FooterTransparentFade
+                lightRgb="242, 242, 247"
+                darkRgb="15, 15, 15"
+                topExtend={24}
+              />
               <View style={settingsLayout.contentWrap}>
                 <TouchableOpacity
-                  style={styles.editBtn}
+                  style={[
+                    styles.editBtn,
+                    isDark && { backgroundColor: "#FFFFFF" },
+                  ]}
                   activeOpacity={0.85}
                   onPress={() => {
                     onClose();
@@ -289,7 +355,14 @@ export default function ProfileInfoModal({
                   }}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.editBtnText}>Edit profile info</Text>
+                  <Text
+                    style={[
+                      styles.editBtnText,
+                      isDark && { color: "#0F0F0F" },
+                    ]}
+                  >
+                    Edit profile info
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>

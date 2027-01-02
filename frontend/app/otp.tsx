@@ -1,3 +1,4 @@
+import { Inter_600SemiBold, useFonts } from "@expo-google-fonts/inter";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -6,6 +7,7 @@ import {
   ActivityIndicator,
   Animated,
   Keyboard,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -29,8 +31,7 @@ import { claimPendingReferralInBackground } from "../utils/referrals";
 import { emailLoginErrorMessage } from "../utils/loginErrors";
 import { consumePendingProfileId } from "../utils/pendingProfileLink";
 import { normalizePublicId } from "../utils/profileLinks";
-import { NAV_ICON } from "../utils/platformIcons";
-import { ON_YELLOW, themedPalette, themedStyles } from "../utils/theme";
+import { themedPalette, themedStyles } from "../utils/theme";
 
 const OTP_LENGTH = 6;
 
@@ -42,7 +43,6 @@ const C = themedPalette({
   muted: "#6B6B6B",
   inputBg: "#F2F2F2",
   error: "#E53935",
-  yellow: "#F5D547",
 });
 
 const HERO_SLIDES = [
@@ -76,6 +76,10 @@ export default function OtpScreen() {
   const router = useRouter();
   const { width, height, insets, isLandscape } = useResponsive();
   const { loginWithToken } = useAuth();
+  const [fontsLoaded] = useFonts({ Inter_600SemiBold });
+  const btnFont = fontsLoaded
+    ? { fontFamily: "Inter_600SemiBold" }
+    : { fontWeight: "600" as const };
   const heroBaseW = Math.min(width, 480);
   const heroMinHeight = isLandscape
     ? Math.min(180, height * 0.42)
@@ -322,15 +326,6 @@ export default function OtpScreen() {
             >
               <View style={s.heroInner}>
               <View style={s.heroTopRow}>
-                <TouchableOpacity
-                  onPress={() => router.back()}
-                  style={s.backBtn}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Back"
-                >
-                  <Ionicons name={NAV_ICON.back} size={22} color="#FFFFFF" />
-                </TouchableOpacity>
                 <View style={s.shieldWrap}>
                   <Ionicons name="shield-checkmark" size={22} color="#FFFFFF" />
                 </View>
@@ -394,7 +389,11 @@ export default function OtpScreen() {
                   {email || "your email"}
                 </Text>
                 <TouchableOpacity
-                  onPress={() => router.back()}
+                  onPress={() =>
+                    router.canGoBack()
+                      ? router.back()
+                      : router.replace("/login")
+                  }
                   style={s.changeBtn}
                   disabled={busy}
                   accessibilityRole="button"
@@ -453,9 +452,11 @@ export default function OtpScreen() {
                 ]}
               >
                 {verifying ? (
-                  <ActivityIndicator color={ON_YELLOW} size="small" />
+                  <ActivityIndicator color="#000000" size="small" />
                 ) : (
-                  <Text style={s.primaryBtnText}>Verify & Continue</Text>
+                  <Text style={[s.primaryBtnText, btnFont, { color: "#000000" }]}>
+                    Verify & Continue
+                  </Text>
                 )}
               </TouchableOpacity>
 
@@ -521,15 +522,8 @@ const s = themedStyles(() =>
   heroTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     marginBottom: 4,
-  },
-  backBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
   },
   shieldWrap: {
     width: 36,
@@ -671,11 +665,13 @@ const s = themedStyles(() =>
 
   primaryBtn: {
     marginTop: 22,
-    backgroundColor: C.yellow,
-    borderRadius: 100,
-    minHeight: 54,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+    width: "100%",
+    backgroundColor: "#9EC5F8",
+    borderRadius: 999,
+    overflow: "hidden",
+    minHeight: 56,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -683,10 +679,12 @@ const s = themedStyles(() =>
     opacity: 0.45,
   },
   primaryBtnText: {
-    color: ON_YELLOW,
     fontSize: 17,
-    fontWeight: "700",
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
+    ...Platform.select({
+      android: { includeFontPadding: false },
+      default: {},
+    }),
   },
 
   resendRow: {

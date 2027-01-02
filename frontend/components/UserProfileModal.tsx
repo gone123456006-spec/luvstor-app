@@ -7,6 +7,7 @@ import {
     Modal,
     Pressable,
     ScrollView,
+    StatusBar,
     StyleSheet,
     Text,
     TouchableOpacity,
@@ -16,6 +17,7 @@ import {
     SafeAreaView,
     useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { MAX_PROFILE_GALLERY } from "../constants/profile";
 import { getAuthToken, isValidPublicId } from "../utils/auth";
 import { blockUser, ReportReason, reportUser } from "../utils/friends";
@@ -217,6 +219,7 @@ function UserProfileModal({
   likingInProgress = false,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { isDark } = useAccessibility();
   const { showAlert } = useAppAlert();
   const [photoViewerVisible, setPhotoViewerVisible] = React.useState(false);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = React.useState(0);
@@ -673,12 +676,12 @@ function UserProfileModal({
                 <Ionicons
                   name={alreadyLiked ? "heart" : "heart-outline"}
                   size={20}
-                  color={alreadyLiked ? "#FF4B6E" : btnFg()}
+                  color={alreadyLiked ? "#FF4B6E" : "#000000"}
                 />
                 <Text
                   style={[
                     styles.footerBtnText,
-                    !alreadyLiked && { color: btnFg() },
+                    !alreadyLiked && { color: "#000000" },
                     alreadyLiked && { color: "#FF4B6E" },
                   ]}
                 >
@@ -1045,27 +1048,45 @@ function UserProfileModal({
 
           {infoVisible ? (
             <View
-              style={styles.optionsPage}
+              style={[
+                styles.optionsPage,
+                isDark && { backgroundColor: "#0F0F0F" },
+              ]}
               collapsable={false}
               renderToHardwareTextureAndroid
               shouldRasterizeIOS
             >
+              <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
               <View
                 style={[
                   styles.optionsHeader,
+                  isDark && { backgroundColor: "#0F0F0F" },
                   { paddingTop: Math.max(insets.top, 8) },
                 ]}
               >
                 <TouchableOpacity
-                  style={styles.optionsBackBtn}
+                  style={[
+                    styles.optionsBackBtn,
+                    isDark && { backgroundColor: "#212121" },
+                  ]}
                   onPress={closeInfoPage}
                   activeOpacity={0.7}
                   hitSlop={8}
                 >
-                  <Ionicons name={NAV_ICON.back} size={24} color={tc("#262626", "fg")} />
+                  <Ionicons
+                    name={NAV_ICON.back}
+                    size={24}
+                    color={isDark ? "#F1F1F1" : "#262626"}
+                  />
                 </TouchableOpacity>
 
-                <Text style={styles.optionsTitle} numberOfLines={1}>
+                <Text
+                  style={[
+                    styles.optionsTitle,
+                    isDark && { color: "#F1F1F1" },
+                  ]}
+                  numberOfLines={1}
+                >
                   Profile Info
                 </Text>
 
@@ -1073,7 +1094,10 @@ function UserProfileModal({
               </View>
 
               <ScrollView
-                style={styles.optionsScroll}
+                style={[
+                  styles.optionsScroll,
+                  isDark && { backgroundColor: "#0F0F0F" },
+                ]}
                 contentContainerStyle={[
                   styles.optionsScrollContent,
                   { paddingBottom: getSheetBottomPadding(insets.bottom) },
@@ -1092,7 +1116,13 @@ function UserProfileModal({
                     badgeExpiresAt={displayUser.subscriptionExpiresAt}
                     photoVerified={!!displayUser.photoVerified}
                   />
-                  <Text style={styles.optionsUserName} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.optionsUserName,
+                      isDark && { color: "#F1F1F1" },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {displayName}
                     {displayUser.age ? `, ${displayUser.age}` : ""}
                   </Text>
@@ -1100,19 +1130,38 @@ function UserProfileModal({
                     <CopyablePublicId
                       publicId={displayUser.publicId}
                       name={displayName}
-                      textStyle={styles.optionsUserId}
+                      textStyle={{
+                        ...styles.optionsUserId,
+                        ...(isDark ? { color: "#AAAAAA" } : {}),
+                      }}
                       showShare={false}
                     />
                   ) : null}
                 </View>
 
-                <View style={[styles.optionsGroup, styles.optionsInfoGroup]}>
+                <View
+                  style={[
+                    styles.optionsGroup,
+                    styles.optionsInfoGroup,
+                    isDark && {
+                      backgroundColor: "#1C1C1E",
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: "rgba(255,255,255,0.06)",
+                    },
+                  ]}
+                >
                   {profileInfoRows.map((row, index) => {
                     const empty = !row.value?.trim();
+                    const iconColor = isDark ? "#F1F1F1" : WA.text;
                     return (
                       <React.Fragment key={row.title}>
                         {index > 0 ? (
-                          <View style={styles.optionsDivider} />
+                          <View
+                            style={[
+                              styles.optionsDivider,
+                              isDark && { backgroundColor: "#303034" },
+                            ]}
+                          />
                         ) : null}
                         <View style={styles.optionsInfoRow}>
                           <View style={styles.optionsInfoIcon}>
@@ -1121,22 +1170,31 @@ function UserProfileModal({
                                 `${row.icon}-outline` as keyof typeof Ionicons.glyphMap
                               }
                               size={23}
-                              color={WA.text}
+                              color={iconColor}
                               style={{
-                                textShadowColor: WA.text,
+                                textShadowColor: iconColor,
                                 textShadowOffset: { width: 0.35, height: 0.35 },
                                 textShadowRadius: 0.45,
                               }}
                             />
                           </View>
                           <View style={styles.optionsInfoTextWrap}>
-                            <Text style={styles.optionsInfoLabel}>
+                            <Text
+                              style={[
+                                styles.optionsInfoLabel,
+                                isDark && { color: "#AAAAAA" },
+                              ]}
+                            >
                               {row.title}
                             </Text>
                             <Text
                               style={[
                                 styles.optionsInfoValue,
-                                empty && styles.optionsInfoValueEmpty,
+                                isDark && { color: "#F1F1F1" },
+                                empty && [
+                                  styles.optionsInfoValueEmpty,
+                                  isDark && { color: "#8E8E93" },
+                                ],
                               ]}
                             >
                               {empty ? "Not set" : row.value}
@@ -1148,34 +1206,69 @@ function UserProfileModal({
                   })}
                 </View>
 
-                <View style={[styles.optionsGroup, styles.optionsInfoGroup]}>
+                <View
+                  style={[
+                    styles.optionsGroup,
+                    styles.optionsInfoGroup,
+                    isDark && {
+                      backgroundColor: "#1C1C1E",
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: "rgba(255,255,255,0.06)",
+                    },
+                  ]}
+                >
                   <View style={styles.optionsInfoRow}>
                     <View style={styles.optionsInfoIcon}>
                       <Ionicons
                         name="sparkles-outline"
                         size={23}
-                        color={WA.text}
+                        color={isDark ? "#F1F1F1" : WA.text}
                         style={{
-                          textShadowColor: WA.text,
+                          textShadowColor: isDark ? "#F1F1F1" : WA.text,
                           textShadowOffset: { width: 0.35, height: 0.35 },
                           textShadowRadius: 0.45,
                         }}
                       />
                     </View>
-                    <Text style={styles.optionsInfoLabel}>Interests</Text>
+                    <Text
+                      style={[
+                        styles.optionsInfoLabel,
+                        isDark && { color: "#AAAAAA" },
+                      ]}
+                    >
+                      Interests
+                    </Text>
                   </View>
                   {optionsInterests.length > 0 ? (
                     <View style={styles.optionsInterestsWrap}>
                       {optionsInterests.map((interest) => (
-                        <View key={interest} style={styles.optionsInterestChip}>
-                          <Text style={styles.optionsInterestText}>
+                        <View
+                          key={interest}
+                          style={[
+                            styles.optionsInterestChip,
+                            isDark && { backgroundColor: "#2C2C2E" },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.optionsInterestText,
+                              isDark && { color: "#F1F1F1" },
+                            ]}
+                          >
                             {INTEREST_EMOJIS[interest] || "✨"} {interest}
                           </Text>
                         </View>
                       ))}
                     </View>
                   ) : (
-                    <Text style={styles.optionsInfoEmptyPad}>Not set</Text>
+                    <Text
+                      style={[
+                        styles.optionsInfoEmptyPad,
+                        isDark && { color: "#8E8E93" },
+                      ]}
+                    >
+                      Not set
+                    </Text>
                   )}
                 </View>
               </ScrollView>
@@ -1262,31 +1355,36 @@ const styles = themedStyles(() =>
     alignItems: "flex-end",
     zIndex: 301,
   },
-  /** Full-screen Options page (covers whole window) */
+  /** Full-screen Options page (matches Chat Options iOS grouped UI) */
   optionsPage: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#F2F2F7",
     zIndex: 99990,
     elevation: 99990,
   },
   optionsHeader: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
+    paddingHorizontal: 16,
     paddingBottom: 10,
-    backgroundColor: "#FFFFFF",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#DBDBDB",
+    backgroundColor: "#F2F2F7",
   },
   optionsBackBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
     zIndex: 2,
   },
   optionsHeaderCenter: {
@@ -1295,43 +1393,42 @@ const styles = themedStyles(() =>
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    minHeight: 44,
+    minHeight: 40,
   },
   optionsHeaderSpacer: {
-    width: 44,
+    width: 40,
   },
   optionsInfoHeaderBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
   },
   optionsTitle: {
     flex: 1,
     textAlign: "center",
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: "700",
-    color: "#262626",
-    letterSpacing: 0.2,
+    color: "#000000",
   },
   optionsScroll: {
     flex: 1,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#F2F2F7",
   },
   optionsScrollContent: {
-    paddingTop: 28,
+    paddingTop: 24,
     paddingHorizontal: 16,
     flexGrow: 1,
   },
   optionsAvatarBlock: {
     alignItems: "center",
-    marginBottom: 28,
-    gap: 8,
+    marginBottom: 26,
+    gap: 12,
   },
   optionsUserName: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#262626",
+    fontSize: 19,
+    fontWeight: "700",
+    color: "#000000",
   },
   optionsUserId: {
     fontSize: 13,
@@ -1340,10 +1437,8 @@ const styles = themedStyles(() =>
   },
   optionsGroup: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 12,
+    borderRadius: 24,
     overflow: "hidden",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#DBDBDB",
   },
   optionsInfoGroup: {
     marginBottom: 12,
@@ -1408,24 +1503,24 @@ const styles = themedStyles(() =>
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 52,
+    minHeight: 54,
     paddingVertical: 14,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     backgroundColor: "#FFFFFF",
   },
   optionsRowText: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 16.5,
     fontWeight: "400",
-    color: "#262626",
+    color: "#000000",
   },
   optionsDanger: {
-    color: "#ED4956",
+    color: "#FF3B30",
   },
   optionsDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "#DBDBDB",
-    marginLeft: 16,
+    backgroundColor: "#E5E5EA",
+    marginLeft: 18,
   },
   /** In-page alert sheets — nested Modal does not show */
   confirmOverlay: {
@@ -1886,10 +1981,10 @@ const styles = themedStyles(() =>
     gap: 6,
     minHeight: 48,
     paddingVertical: 13,
-    borderRadius: 24,
+    borderRadius: 999,
   },
   footerBtnLike: {
-    backgroundColor: btnBg(),
+    backgroundColor: "#9EC5F8",
   },
   footerBtnLiked: {
     backgroundColor: "#FFE8EE",

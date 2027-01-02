@@ -37,6 +37,18 @@ export type RatchetState = {
   skipped: Record<string, string>;
   /** Pending X3DH header attached to initial message until responder replies */
   pendingX3dh?: X3DHHeader | null;
+  /** Remote peer key metadata to detect reinstall/key rotation automatically */
+  peerIdentityKeyPub?: string | null;
+  peerRegistrationId?: number | null;
+  peerSignedPreKeyPub?: string | null;
+  initX3dhEphemeralPub?: string | null;
+};
+
+export type RatchetPeerMeta = {
+  peerIdentityKeyPub?: string | null;
+  peerRegistrationId?: number | null;
+  peerSignedPreKeyPub?: string | null;
+  initX3dhEphemeralPub?: string | null;
 };
 
 export type RatchetEnvelope = {
@@ -61,6 +73,7 @@ export function initSenderSession(
   sharedSecret: Uint8Array,
   peerSpkPubB64: string,
   x3dhHeader?: X3DHHeader | null,
+  meta?: RatchetPeerMeta,
 ): RatchetState {
   const dhS = generateX25519KeyPair();
   const dhR = base64ToBytes(peerSpkPubB64);
@@ -77,6 +90,10 @@ export function initSenderSession(
     pN: 0,
     skipped: {},
     pendingX3dh: x3dhHeader || null,
+    peerIdentityKeyPub: meta?.peerIdentityKeyPub ?? null,
+    peerRegistrationId: meta?.peerRegistrationId ?? null,
+    peerSignedPreKeyPub: meta?.peerSignedPreKeyPub ?? peerSpkPubB64,
+    initX3dhEphemeralPub: meta?.initX3dhEphemeralPub ?? x3dhHeader?.ephemeralKeyPub ?? null,
   };
 }
 
@@ -84,6 +101,7 @@ export function initReceiverSession(
   sharedSecret: Uint8Array,
   mySpkPrivB64: string,
   mySpkPubB64: string,
+  meta?: RatchetPeerMeta,
 ): RatchetState {
   return {
     dhSPriv: mySpkPrivB64,
@@ -97,6 +115,10 @@ export function initReceiverSession(
     pN: 0,
     skipped: {},
     pendingX3dh: null,
+    peerIdentityKeyPub: meta?.peerIdentityKeyPub ?? null,
+    peerRegistrationId: meta?.peerRegistrationId ?? null,
+    peerSignedPreKeyPub: meta?.peerSignedPreKeyPub ?? null,
+    initX3dhEphemeralPub: meta?.initX3dhEphemeralPub ?? null,
   };
 }
 

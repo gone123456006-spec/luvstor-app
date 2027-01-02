@@ -4,23 +4,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Luvstor Terms of Service and Community Guidelines.">
-  <title>Terms of Service | Luvstor</title>
+  <meta name="description" content="Luvstor Terms and Conditions — rules, eligibility, safety standards, E2EE messaging, virtual items, payments, moderation, and legal terms.">
+  <title>Terms &amp; Conditions | Luvstor</title>
   <style>
     :root {
-      color-scheme: light;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #202124;
-      background: #f5f6f7;
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --header-bg: rgba(255, 255, 255, 0.96);
+      --surface: #f8f9fa;
+      --border: #dadce0;
+      --text: #202124;
+      --body-text: #3c4043;
+      --muted: #5f6368;
+      --accent: #1a73e8;
+      --accent-soft: #e8f0fe;
+      --accent-text: #174ea6;
+      --warn-bg: #fef7e0;
+      --warn-border: #f9ab00;
+      --warn-text: #3c4043;
+      --radius: 12px;
+      font-family: "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f0f0f;
+        --header-bg: rgba(15, 15, 15, 0.96);
+        --surface: #1b1b1d;
+        --border: #303034;
+        --text: #f1f3f4;
+        --body-text: #d2d5d9;
+        --muted: #9aa0a6;
+        --accent: #8ab4f8;
+        --accent-soft: rgba(138, 180, 248, 0.14);
+        --accent-text: #aecbfa;
+        --warn-bg: rgba(249, 171, 0, 0.14);
+        --warn-border: #fdd663;
+        --warn-text: #e8eaed;
+      }
     }
 
     * { box-sizing: border-box; }
-    body { margin: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
 
     header {
-      background: #fff;
-      border-bottom: 1px solid #dadce0;
-      padding: 20px max(22px, calc((100% - 820px) / 2));
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--header-bg);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 16px max(22px, calc((100% - 1120px) / 2));
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -29,35 +73,273 @@
     }
 
     header a.brand {
-      color: #202124;
-      font-size: 19px;
+      color: var(--text);
+      font-size: 20px;
       font-weight: 700;
+      letter-spacing: -0.02em;
       text-decoration: none;
     }
 
-    nav { display: flex; gap: 14px; font-size: 14px; }
-    nav a { color: #174ea6; text-decoration: none; }
-    nav a:hover { text-decoration: underline; }
-
-    main {
-      max-width: 820px;
-      margin: 34px auto;
-      padding: 0 22px 54px;
+    nav {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 14px;
+      font-weight: 500;
     }
 
-    h1 { margin: 0 0 8px; font-size: clamp(28px, 6vw, 40px); line-height: 1.15; }
-    .updated { color: #5f6368; font-size: 14px; margin: 0 0 28px; }
-    section { margin: 26px 0; }
-    h2 { font-size: 20px; margin: 0 0 10px; }
-    p, li { font-size: 15.5px; line-height: 1.65; }
-    ul { padding-left: 22px; }
-    a { color: #174ea6; }
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 0;
+    }
+
+    nav a:hover,
+    nav a.active {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    nav a.active {
+      border-bottom: 2px solid var(--accent);
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 36px 22px 72px;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 48px;
+      align-items: start;
+    }
+
+    aside.toc {
+      position: sticky;
+      top: 84px;
+      max-height: calc(100vh - 104px);
+      overflow-y: auto;
+      padding-right: 12px;
+      border-right: 1px solid var(--border);
+    }
+
+    aside.toc .toc-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 0 0 12px;
+    }
+
+    aside.toc ol {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    aside.toc li {
+      margin: 0 0 6px;
+    }
+
+    aside.toc a {
+      display: block;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+
+    aside.toc a:hover {
+      background: var(--surface);
+      color: var(--accent);
+    }
+
+    main {
+      min-width: 0;
+      max-width: 760px;
+    }
+
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(30px, 5vw, 42px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+    }
+
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0 0 26px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .summary {
+      background: var(--accent-soft);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin: 0 0 32px;
+    }
+
+    .summary h2 {
+      font-size: 16px;
+      margin: 0 0 10px;
+      color: var(--accent-text);
+      border: none;
+      padding: 0;
+    }
+
+    .summary ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+
+    .summary li {
+      font-size: 14.5px;
+      color: var(--accent-text);
+      margin: 6px 0;
+      text-align: left;
+    }
+
+    .callout {
+      background: var(--warn-bg);
+      border-left: 4px solid var(--warn-border);
+      border-radius: 0 8px 8px 0;
+      padding: 14px 18px;
+      margin: 16px 0;
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--warn-text);
+      text-align: left;
+    }
+
+    section {
+      margin: 34px 0;
+      scroll-margin-top: 86px;
+    }
+
+    h2 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin: 0 0 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--surface);
+      color: var(--text);
+    }
+
+    h3 {
+      font-size: 16.5px;
+      font-weight: 600;
+      margin: 18px 0 8px;
+      color: var(--text);
+    }
+
+    p, li {
+      font-size: 15.5px;
+      line-height: 1.7;
+      color: var(--body-text);
+      text-align: left;
+      overflow-wrap: break-word;
+    }
+
+    p { margin: 10px 0; }
+
+    ul, ol {
+      margin: 10px 0 14px;
+      padding-left: 22px;
+    }
+
+    li { margin: 6px 0; }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover { text-decoration: underline; }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 16px 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14.5px;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      line-height: 1.55;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      background: var(--surface);
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
 
     .card {
-      background: #fff;
-      border: 1px solid #dadce0;
-      border-radius: 8px;
-      padding: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      margin-top: 24px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 24px max(22px, calc((100% - 1120px) / 2));
+      font-size: 13.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 880px) {
+      .page {
+        grid-template-columns: 1fr;
+        gap: 24px;
+        padding-top: 24px;
+      }
+
+      aside.toc {
+        position: static;
+        max-height: none;
+        border-right: none;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        background: var(--surface);
+      }
     }
   </style>
 </head>
@@ -66,56 +348,321 @@
   <header>
     <a class="brand" href="/">Luvstor</a>
     <nav>
-      <a href="/privacy-policy">Privacy</a>
-      <a href="/terms">Terms</a>
+      <a href="/privacy-policy">Privacy Policy</a>
+      <a href="/terms" class="active">Terms &amp; Conditions</a>
       <a href="/child-safety">Child Safety</a>
       <a href="/delete-account">Delete Account</a>
     </nav>
   </header>
 
-  <main>
-    <h1>Terms of Service</h1>
-    <p class="updated">Last updated: December 31, 2026</p>
+  <div class="page">
+    <aside class="toc" aria-label="Table of contents">
+      <p class="toc-title">On this page</p>
+      <ol>
+        <li><a href="#s1">1. Acceptance &amp; Agreement</a></li>
+        <li><a href="#s2">2. Key Definitions</a></li>
+        <li><a href="#s3">3. Eligibility (18+ Only)</a></li>
+        <li><a href="#s4">4. Accounts &amp; Single-Device Security</a></li>
+        <li><a href="#s5">5. Profiles, Media &amp; Verification</a></li>
+        <li><a href="#s6">6. Community Standards &amp; Prohibited Conduct</a></li>
+        <li><a href="#s7">7. Child Safety &amp; Zero-Tolerance Policy</a></li>
+        <li><a href="#s8">8. Messaging, E2EE &amp; Disappearing Content</a></li>
+        <li><a href="#s9">9. Voice &amp; Video Calls</a></li>
+        <li><a href="#s10">10. Location, Discovery &amp; Offline Safety</a></li>
+        <li><a href="#s11">11. Your Content &amp; License</a></li>
+        <li><a href="#s12">12. Purchases, Passes, Tokens &amp; Refunds</a></li>
+        <li><a href="#s13">13. Referrals, Streaks &amp; Promotions</a></li>
+        <li><a href="#s14">14. Moderation, Reporting &amp; Enforcement</a></li>
+        <li><a href="#s15">15. Intellectual Property &amp; App License</a></li>
+        <li><a href="#s16">16. Third-Party Services</a></li>
+        <li><a href="#s17">17. Disclaimers &amp; Warranties</a></li>
+        <li><a href="#s18">18. Limitation of Liability</a></li>
+        <li><a href="#s19">19. Indemnification</a></li>
+        <li><a href="#s20">20. Account Deletion &amp; Termination</a></li>
+        <li><a href="#s21">21. Dispute Resolution &amp; Governing Law</a></li>
+        <li><a href="#s22">22. Changes to These Terms</a></li>
+        <li><a href="#s23">23. General Legal Terms</a></li>
+        <li><a href="#s24">24. Contact &amp; Grievance Officer</a></li>
+      </ol>
+    </aside>
 
-    <p>By creating an account or using Luvstor, you agree to these Terms of Service, our
-      <a href="/privacy-policy">Privacy Policy</a>, and our <a href="/child-safety">Child Safety Standards</a>.</p>
+    <main>
+      <p class="eyebrow">Luvstor Legal</p>
+      <h1>Terms &amp; Conditions</h1>
+      <div class="meta">
+        <span><strong>Effective date:</strong> January 2, 2027</span>
+        <span><strong>Last updated:</strong> January 2, 2027</span>
+        <span><strong>Version:</strong> 2.0</span>
+      </div>
 
-    <section>
-      <h2>1. Eligibility (18+ only)</h2>
-      <p>You must be at least 18 years old to use Luvstor. By registering, you confirm that all profile details you
-        provide are accurate and that you are legally allowed to use the service.</p>
-    </section>
+      <div class="summary">
+        <h2>At a glance (plain-language summary)</h2>
+        <ul>
+          <li><strong>Adults only:</strong> You must be at least 18 years old to create or use a Luvstor account.</li>
+          <li><strong>Respect &amp; zero tolerance:</strong> Harassment, scams, impersonation, non-consensual content, and any child sexual abuse or exploitation (CSAE/CSAM) result in immediate permanent bans and legal reporting where required.</li>
+          <li><strong>Your security:</strong> Each account is locked to one active device at a time, and private messages are end-to-end encrypted on your device.</li>
+          <li><strong>Paid items:</strong> Plans, passes, and tokens are clearly priced before checkout. Non-renewing passes (like Discover Plus) expire automatically unless you purchase them again.</li>
+          <li><strong>Full control:</strong> You can block/report users anytime and permanently delete your account inside the app or online.</li>
+        </ul>
+      </div>
 
-    <section>
-      <h2>2. Community safety rules</h2>
-      <p>We have zero tolerance for harmful, illegal, or abusive behavior. You must not:</p>
-      <ul>
-        <li>Post or send child sexual abuse or exploitation (CSAE/CSAM) material or target minors in any way.</li>
-        <li>Harass, threaten, impersonate, stalk, blackmail, or solicit money from other users.</li>
-        <li>Upload sexually explicit non-consensual imagery, hateful content, or spam/scam links.</li>
-        <li>Use automated bots, scrape profiles, or attempt to bypass authentication, encryption, or payment systems.</li>
-      </ul>
-    </section>
+      <section id="s1">
+        <h2>1. Acceptance &amp; Agreement</h2>
+        <p>These Terms &amp; Conditions (“<strong>Terms</strong>”) form a legally binding agreement between you (“<strong>you</strong>” or “<strong>User</strong>”) and <strong>Luvstor</strong> (“<strong>Luvstor</strong>,” “<strong>we</strong>,” “<strong>our</strong>,” or “<strong>us</strong>”) governing your access to and use of the Luvstor mobile application (Android and iOS), websites, APIs, messaging infrastructure, voice/video calling features, and related services (collectively, the “<strong>Services</strong>”).</p>
+        <p>By downloading, installing, accessing, registering an account on, or using any part of the Services, you confirm that you have read, understood, and agree to be bound by:</p>
+        <ul>
+          <li>These Terms &amp; Conditions;</li>
+          <li>Our <a href="/privacy-policy">Privacy Policy</a> (which explains how we collect, use, protect, and delete your data);</li>
+          <li>Our <a href="/child-safety">Child Safety Standards</a>; and</li>
+          <li>Any supplemental terms presented before using specific features, promotions, or paid products.</li>
+        </ul>
+        <p>If you do not agree to all of these Terms, do not access or use Luvstor.</p>
+      </section>
 
-    <section>
-      <h2>3. Purchases &amp; virtual items</h2>
-      <p>Subscriptions, passes, and tokens are digital services provided for use inside Luvstor. Prices, inclusions, and
-        durations are shown before checkout. For billing issues, contact support with your Order ID via in-app Help &amp;
-        Support or <a href="mailto:support@luvstor.com">support@luvstor.com</a>.</p>
-    </section>
+      <section id="s2">
+        <h2>2. Key Definitions</h2>
+        <ul>
+          <li><strong>“Account”</strong> means your registered Luvstor profile authenticated via email OTP or Google Sign-In and assigned a unique Luvstor Public ID.</li>
+          <li><strong>“Content”</strong> means any text, profile information, photos, cover photos, gallery posts, voice messages, images, videos, documents, reactions, bios, comments, or other material uploaded, transmitted, or displayed through the Services.</li>
+          <li><strong>“Encrypted Content”</strong> means private messages and attachments encrypted client-side on your device prior to transmission using public-key cryptography.</li>
+          <li><strong>“Paid Features”</strong> means optional subscriptions, Discover Plus access, Daily Chat Passes, token packs, boosts, or other digital goods offered for a fee.</li>
+          <li><strong>“User Content”</strong> means Content submitted, posted, sent, or made available by you or other Users.</li>
+        </ul>
+      </section>
 
-    <section>
-      <h2>4. Moderation &amp; account termination</h2>
-      <p>We may review reports, remove violating content, restrict features, or permanently suspend accounts that break
-        these Terms without prior notice where necessary to protect users or comply with law. You may delete your
-        account anytime via <a href="/delete-account">Account &amp; Data Deletion</a>.</p>
-    </section>
+      <section id="s3">
+        <h2>3. Eligibility (18+ Only)</h2>
+        <p>You may use Luvstor only if you satisfy <strong>all</strong> of the following requirements:</p>
+        <ol>
+          <li>You are at least <strong>18 years of age</strong> (or the age of majority in your jurisdiction, if higher).</li>
+          <li>You are legally capable of forming a binding contract under applicable law.</li>
+          <li>You are not barred from using social or online services under the laws of India, the United States, or any other applicable jurisdiction.</li>
+          <li>You have not been previously banned or permanently suspended from Luvstor for a safety, legal, or Terms violation (creating alternate accounts to evade a ban is prohibited).</li>
+          <li>You have no felony or indictable conviction involving violence, sexual offenses, human trafficking, stalking, harassment, or child exploitation, and are not required to register as a sex offender with any government authority.</li>
+        </ol>
+        <p>Luvstor does not conduct universal criminal background checks on Users. You remain responsible for exercising caution when interacting with others online or offline.</p>
+      </section>
 
-    <section class="card">
-      <h2>5. Contact</h2>
-      <p>Questions about these Terms? Email <a href="mailto:support@luvstor.com">support@luvstor.com</a>.</p>
-    </section>
-  </main>
+      <section id="s4">
+        <h2>4. Accounts &amp; Single-Device Security</h2>
+        <h3>4.1 Registration &amp; Authentication</h3>
+        <p>You may create or sign into your Account using a valid email address verified by a one-time passcode (OTP) or through Google Sign-In. You must provide truthful, accurate, and up-to-date information and promptly update it if it changes. Creating fake, misleading, duplicate, or automated accounts is strictly forbidden.</p>
+        <h3>4.2 Single-Device Session Lock</h3>
+        <p>To prevent account hijacking and unauthorized message access, each Luvstor Account is bound to one active installation at a time using a device identifier (such as Android ID or iOS Identifier for Vendor). Signing in on a different physical device requires OTP verification and transfers the active session, automatically invalidating the prior device’s session.</p>
+        <h3>4.3 Your Account Security Responsibilities</h3>
+        <p>You are responsible for maintaining control over your email inbox, Google account, device passcode, and any user-controlled backup encryption passphrase. You must never share, sell, lease, or transfer your Account to another person. Notify us immediately at <a href="mailto:support@luvstor.com">support@luvstor.com</a> if you suspect unauthorized access.</p>
+      </section>
+
+      <section id="s5">
+        <h2>5. Profiles, Media &amp; Verification</h2>
+        <p>When completing your profile, you may choose to provide details such as your name, age, gender, “Show me” preference, height, bio, relationship goal, interests, religion, relationship status, languages known, education, profession, profile photo, cover photo, and gallery images.</p>
+        <ul>
+          <li>Your profile photo must clearly represent you and must not depict minors, celebrities, copyrighted stock art, hate symbols, explicit nudity, or third parties without their permission.</li>
+          <li>Do not place phone numbers, WhatsApp links, Telegram handles, UPI IDs, bank details, or external solicitation links in public bios to bypass in-app safety controls.</li>
+          <li><strong>Photo Verification:</strong> We may offer optional selfie pose verification to display a verified badge. Verification confirms visual similarity between your live selfie and profile photo at the time of review; it does not guarantee a User’s identity, background, honesty, or future conduct.</li>
+        </ul>
+      </section>
+
+      <section id="s6">
+        <h2>6. Community Standards &amp; Prohibited Conduct</h2>
+        <p>Luvstor is built for respectful adult connection. You agree <strong>not</strong> to engage in, encourage, or facilitate any of the following:</p>
+        <ul>
+          <li><strong>Abuse &amp; Harassment:</strong> Bullying, stalking, threats, intimidation, doxxing, blackmail, sextortion, defamation, or unwanted repeated contact after being blocked or told to stop.</li>
+          <li><strong>Hate &amp; Violence:</strong> Content or conduct promoting hatred, discrimination, dehumanization, violence, extremism, self-harm, or suicide based on race, ethnicity, caste, religion, nationality, disability, sex, gender identity, or sexual orientation.</li>
+          <li><strong>Sexual Misconduct &amp; Exploitation:</strong> Non-consensual intimate imagery (“revenge porn”), unsolicited sexually explicit content, prostitution, escort services, paid companionship, or human trafficking.</li>
+          <li><strong>Scams, Fraud &amp; Financial Solicitation:</strong> Asking Users for money, gift cards, cryptocurrency, loans, investment schemes, romance scams, phishing links, or commercial spam.</li>
+          <li><strong>Impersonation &amp; Misrepresentation:</strong> Pretending to be another person, business, brand, celebrity, or Luvstor representative, or intentionally falsifying your age.</li>
+          <li><strong>Illegal Activity:</strong> Promoting or engaging in illegal drugs, weapons trafficking, copyright infringement, money laundering, or any conduct prohibited by applicable law.</li>
+          <li><strong>Platform Abuse &amp; Technical Interference:</strong> Using bots, scrapers, crawlers, automated scripts, modified APKs, emulators for abuse, reverse engineering, attempting to probe or exploit APIs, bypassing single-device locks, rate limits, payment verification, or encryption protocols, or uploading malware/viruses.</li>
+        </ul>
+      </section>
+
+      <section id="s7">
+        <h2>7. Child Safety &amp; Zero-Tolerance Policy</h2>
+        <div class="callout">
+          <strong>Strict Zero Tolerance:</strong> Luvstor strictly prohibits Child Sexual Abuse Material (CSAM) and Child Sexual Exploitation and Abuse (CSAE), including grooming, sextortion, solicitation, trafficking, or creating accounts for or targeting anyone under 18.
+        </div>
+        <p>We review reported accounts using the explicit <strong>“Child safety / CSAE”</strong> and <strong>“Underage”</strong> reporting categories, immediately suspend offending accounts, preserve legally required evidence, and report confirmed CSAM/CSAE to relevant law enforcement agencies and authorities (such as NCMEC or India’s National Cyber Crime Reporting Portal, as applicable). Full details appear in our <a href="/child-safety">Child Safety Standards</a>.</p>
+      </section>
+
+      <section id="s8">
+        <h2>8. Messaging, E2EE &amp; Disappearing Content</h2>
+        <ul>
+          <li><strong>End-to-End Encryption (E2EE):</strong> Private one-to-one messages and supported media attachments are encrypted on the sender’s device before transmission and decrypted on authorized recipient devices using established cryptographic libraries and protocols (identity keys, signed prekeys, one-time prekeys, and session ratcheting). Luvstor does not hold your private device encryption keys in plaintext on our servers.</li>
+          <li><strong>User Responsibility for Reported Messages:</strong> Because Luvstor cannot read plaintext encrypted messages on its servers, reporting an abusive message may optionally include decrypted message context submitted directly from your device so our safety team can investigate.</li>
+          <li><strong>Backup Keys:</strong> If you enable encrypted backups, you are solely responsible for remembering your backup password/recovery key. We cannot recover encrypted backups if you lose that key.</li>
+          <li><strong>Delivery &amp; Features:</strong> Features such as delivery/read receipts, typing indicators, reactions, replies, editing, forwarding, deleting for me/everyone, pinning, archiving, muting, and disappearing messages depend on device connectivity, recipient app versions, and settings. We cannot prevent another User from taking screenshots, recording their screen, or saving content outside the App.</li>
+        </ul>
+      </section>
+
+      <section id="s9">
+        <h2>9. Voice &amp; Video Calls</h2>
+        <p>Voice and video calls unlock where mutual matching or eligibility rules are satisfied and are transmitted over real-time WebRTC connections using your microphone and (for video) camera.</p>
+        <ul>
+          <li>Luvstor does not record, monitor, or store live call audio or video streams.</li>
+          <li>You must not record, screenshot, or redistribute another User’s voice or video call without their explicit consent.</li>
+          <li>You are responsible for ensuring you have an adequate internet connection and data plan; mobile carrier charges may apply.</li>
+        </ul>
+      </section>
+
+      <section id="s10">
+        <h2>10. Location, Discovery &amp; Offline Safety</h2>
+        <p>With your permission, Luvstor uses your device’s location to show nearby profiles, distance estimates, and personalized recommendations (including “Nearby,” “For You,” and optional feed modes). Exact street addresses and live GPS pins are never shown to other Users.</p>
+        <div class="callout">
+          <strong>Offline Meeting Caution:</strong> You are solely responsible for your interactions with other Users, both on and off Luvstor. If you choose to meet someone in person, meet in a public place, inform a trusted friend or family member, arrange your own transportation, never send money to people you have not met, and prioritize your personal safety.
+        </div>
+      </section>
+
+      <section id="s11">
+        <h2>11. Your Content &amp; License</h2>
+        <p>You retain full ownership of the intellectual property rights in the User Content you upload or post to Luvstor. However, to operate, display, secure, and improve the Services, you grant Luvstor a worldwide, non-exclusive, royalty-free, sublicensable license to host, store, cache, compress, format, transmit, display, and perform your non-encrypted profile and public User Content solely as needed to deliver, secure, moderate, and promote the Services in line with your account settings.</p>
+        <p>This license ends when you delete the relevant Content or your Account, except for (a) Content already shared with other Users (such as messages sent in someone else’s chat), (b) temporary encrypted backups that cycle out automatically, and (c) records legally required for safety, dispute resolution, or compliance.</p>
+        <p>You represent and warrant that you own or have all necessary licenses, rights, and consents for every piece of User Content you submit, and that it does not infringe any third party’s copyright, trademark, privacy, or publicity rights.</p>
+      </section>
+
+      <section id="s12">
+        <h2>12. Purchases, Passes, Tokens &amp; Refunds</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Product Type</th>
+                <th>How It Works</th>
+                <th>Renewal</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Discover Plus</strong></td>
+                <td>Unlocks additional Discover profiles (e.g., ₹49 for 7 days, price displayed before checkout).</td>
+                <td>Fixed duration — <strong>no auto-renewal</strong>.</td>
+              </tr>
+              <tr>
+                <td><strong>Daily Chat Pass</strong></td>
+                <td>Time-limited messaging access as displayed at checkout.</td>
+                <td>Fixed duration — <strong>no auto-renewal</strong>.</td>
+              </tr>
+              <tr>
+                <td><strong>Token Packs</strong></td>
+                <td>Virtual consumable balance usable only inside Luvstor for eligible features. No cash value and non-transferable.</td>
+                <td>One-time purchase.</td>
+              </tr>
+              <tr>
+                <td><strong>Membership Plans (Gold, Platinum, Black)</strong></td>
+                <td>Tiered premium perks, badges, spins, tokens, and discovery enhancements shown in-app before purchase.</td>
+                <td>Per plan terms shown at checkout (unless recurring billing is explicitly disclosed and enabled).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li><strong>Payment Processing:</strong> In-app purchases are processed by authorized payment providers (such as <strong>Razorpay</strong>) or applicable app store billing channels. Luvstor never stores full credit/debit card numbers, CVVs, or UPI PINs.</li>
+          <li><strong>Prices &amp; Taxes:</strong> All prices include or clearly indicate applicable taxes (such as GST) before you confirm payment. We may revise pricing, bundles, or promotional offers prospectively.</li>
+          <li><strong>Virtual Item Nature:</strong> Tokens, passes, and boosts have no real-world monetary value, cannot be redeemed for cash, and cannot be sold, traded, or transferred between Accounts.</li>
+          <li><strong>Refunds &amp; Chargebacks:</strong> Except where required by applicable consumer law, completed digital purchases that have been delivered or activated are non-refundable. If you experience a failed debit, duplicate charge, or unauthorized transaction, contact <a href="mailto:support@luvstor.com">support@luvstor.com</a> with your Order/Payment ID before filing a chargeback so we can resolve it quickly. Accounts suspended for violating safety rules forfeit unused Paid Features and tokens without refund.</li>
+        </ul>
+      </section>
+
+      <section id="s13">
+        <h2>13. Referrals, Streaks &amp; Promotions</h2>
+        <p>From time to time, Luvstor may offer referral rewards, daily open streaks, bonus spins, or limited-time promotional offers. We reserve the right to withhold, reverse, or adjust rewards if we detect self-referrals, duplicate accounts, emulators, device manipulation, or fraudulent activity, and to modify or discontinue promotions at any time.</p>
+      </section>
+
+      <section id="s14">
+        <h2>14. Moderation, Reporting &amp; Enforcement</h2>
+        <p>You can block or report any profile or message directly inside Luvstor. Upon receiving a report or detecting automated safety signals (such as spam bursts, banned identifiers, or policy-violating bio content), Luvstor may, with or without prior notice:</p>
+        <ul>
+          <li>Issue a formal warning or educational reminder;</li>
+          <li>Remove or hide violating profiles, photos, bios, or posts;</li>
+          <li>Temporarily restrict discovery, messaging, calling, or uploading features;</li>
+          <li>Revoke verification badges or promotional rewards;</li>
+          <li>Permanently ban or terminate the Account and block associated device/email identifiers to protect the community; and</li>
+          <li>Report illegal activity (including CSAM/CSAE, credible threats, or fraud) to law enforcement.</li>
+        </ul>
+        <p>If you believe an enforcement action was taken in error, you may submit a good-faith appeal to <a href="mailto:support@luvstor.com">support@luvstor.com</a> with your registered email and Public ID.</p>
+      </section>
+
+      <section id="s15">
+        <h2>15. Intellectual Property &amp; App License</h2>
+        <p>All rights, title, and interest in the Luvstor name, logo, UI/UX design, software, source code, graphics, trademarks, databases, algorithms, and documentation (excluding User Content) belong exclusively to Luvstor and its licensors.</p>
+        <p>Subject to your compliance with these Terms, we grant you a limited, personal, non-exclusive, non-transferable, non-sublicensable, revocable license to download, install, and use the Luvstor App on a compatible device you own or control strictly for personal, non-commercial use.</p>
+      </section>
+
+      <section id="s16">
+        <h2>16. Third-Party Services</h2>
+        <p>The Services may integrate with or link to third-party services such as Google Sign-In, Firebase Cloud Messaging, Razorpay, cloud hosting providers, and external links shared by Users. Luvstor does not control and is not responsible for the content, availability, or privacy practices of independent third-party websites or services; your use of them is governed by their own terms and policies.</p>
+      </section>
+
+      <section id="s17">
+        <h2>17. Disclaimers &amp; Warranties</h2>
+        <p>TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SERVICES ARE PROVIDED <strong>“AS IS”</strong> AND <strong>“AS AVAILABLE”</strong> WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY, INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, AVAILABILITY, OR ACCURACY.</p>
+        <p>Luvstor does not warrant that: (a) the Services will always be uninterrupted, timely, secure, or error-free; (b) you will obtain a match, message, friendship, or relationship; (c) information posted by any User is truthful, complete, or reliable; or (d) every harmful or unauthorized act by a third party can be prevented in advance.</p>
+      </section>
+
+      <section id="s18">
+        <h2>18. Limitation of Liability</h2>
+        <p>TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL LUVSTOR, ITS FOUNDERS, OFFICERS, EMPLOYEES, AFFILIATES, LICENSORS, OR SERVICE PROVIDERS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, INCLUDING LOSS OF DATA, PROFITS, GOODWILL, REPUTATION, OR EMOTIONAL DISTRESS, OR FOR ANY CONDUCT OF ANY USER (WHETHER ONLINE OR OFFLINE), EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.</p>
+        <p>TO THE EXTENT PERMITTED BY LAW, LUVSTOR’S TOTAL AGGREGATE LIABILITY FOR ALL CLAIMS ARISING OUT OF OR RELATING TO THESE TERMS OR THE SERVICES SHALL NOT EXCEED THE GREATER OF: (A) THE AMOUNT YOU ACTUALLY PAID TO LUVSTOR IN THE TWELVE (12) MONTHS IMMEDIATELY PRECEDING THE EVENT GIVING RISE TO THE CLAIM; OR (B) INR 1,000 (OR EQUIVALENT IN LOCAL CURRENCY).</p>
+        <p>Some jurisdictions do not allow certain exclusions or limitations of liability, so parts of this section may not apply to you.</p>
+      </section>
+
+      <section id="s19">
+        <h2>19. Indemnification</h2>
+        <p>To the extent permitted by applicable law, you agree to indemnify, defend, and hold harmless Luvstor and its affiliates, officers, employees, and partners from and against any claims, liabilities, damages, losses, costs, and reasonable legal fees arising out of or relating to: (a) your access to or use of the Services; (b) your User Content; (c) your breach of these Terms or applicable law; or (d) your violation of any third party’s rights, including privacy, safety, or intellectual property rights.</p>
+      </section>
+
+      <section id="s20">
+        <h2>20. Account Deletion &amp; Termination</h2>
+        <p>You may deactivate or permanently delete your Account at any time through <strong>Profile → Settings → Account → Personal details → Account ownership and control → Deactivation or deletion</strong>, or from the web at <a href="/delete-account">Account &amp; Data Deletion</a>.</p>
+        <p>Upon permanent deletion, your Account access is revoked and personal data is deleted in accordance with our <a href="/privacy-policy">Privacy Policy</a> (within 30 days, subject to minimal legal, tax, fraud-prevention, and safety retention obligations). Sections relating to Intellectual Property, Disclaimers, Limitation of Liability, Indemnification, Dispute Resolution, and General Terms survive termination.</p>
+      </section>
+
+      <section id="s21">
+        <h2>21. Dispute Resolution &amp; Governing Law</h2>
+        <p><strong>Informal Resolution First:</strong> Before initiating any formal legal proceeding, you agree to email <a href="mailto:support@luvstor.com">support@luvstor.com</a> with a clear description of your claim and allow 30 days for us to attempt good-faith informal resolution.</p>
+        <p><strong>Governing Law &amp; Jurisdiction:</strong> These Terms are governed by and construed in accordance with the laws of <strong>India</strong>, without regard to conflict-of-law principles. Subject to mandatory consumer protection laws in your country of residence, any unresolved dispute shall be subject to the exclusive jurisdiction of the competent courts in India.</p>
+      </section>
+
+      <section id="s22">
+        <h2>22. Changes to These Terms</h2>
+        <p>We may revise these Terms periodically to reflect new features, legal requirements, security updates, or business changes. When we make material updates, we will update the “Last updated” date at the top of this page and, where appropriate, notify you via in-app notice or email. Continuing to use Luvstor after updated Terms take effect constitutes your acceptance of the revised Terms.</p>
+      </section>
+
+      <section id="s23">
+        <h2>23. General Legal Terms</h2>
+        <ul>
+          <li><strong>Entire Agreement:</strong> These Terms, together with the Privacy Policy, Child Safety Standards, and any feature-specific terms, represent the entire agreement between you and Luvstor.</li>
+          <li><strong>Severability:</strong> If any provision of these Terms is found invalid or unenforceable, the remaining provisions stay in full force and effect.</li>
+          <li><strong>No Waiver:</strong> Failure by Luvstor to enforce any right or provision does not constitute a waiver of that right or provision.</li>
+          <li><strong>Assignment:</strong> You may not assign or transfer these Terms without our prior written consent. Luvstor may assign these Terms in connection with a merger, acquisition, reorganization, or sale of assets.</li>
+          <li><strong>Force Majeure:</strong> Luvstor is not liable for delays or failures caused by events beyond our reasonable control, such as internet outages, cloud provider disruptions, natural disasters, government actions, or power failures.</li>
+          <li><strong>Electronic Communications:</strong> You consent to receive legally required notices, OTP verification codes, receipts, and policy updates electronically at the email address or device associated with your Account.</li>
+        </ul>
+      </section>
+
+      <section id="s24" class="card">
+        <h2>24. Contact &amp; Grievance Officer</h2>
+        <p>For questions about these Terms, billing inquiries, account appeals, legal notices, or grievances (including under the Information Technology Act / Rules, India), please contact us:</p>
+        <ul>
+          <li><strong>General &amp; Legal Support:</strong> <a href="mailto:support@luvstor.com">support@luvstor.com</a></li>
+          <li><strong>In-App Support:</strong> Profile → Settings → Help &amp; Support</li>
+          <li><strong>Child Safety Reporting:</strong> <a href="/child-safety">luvstor.com/child-safety</a> (or report any user/message using “Child safety / CSAE”)</li>
+          <li><strong>Account &amp; Data Deletion:</strong> <a href="/delete-account">luvstor.com/delete-account</a></li>
+        </ul>
+        <p>We aim to acknowledge all formal grievances within 24–48 hours and respond substantively within the timelines required by applicable law.</p>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <span>&copy; 2027 Luvstor. All rights reserved.</span>
+    <span>
+      <a href="/privacy-policy">Privacy Policy</a> &middot;
+      <a href="/terms">Terms &amp; Conditions</a> &middot;
+      <a href="/child-safety">Child Safety</a> &middot;
+      <a href="/delete-account">Delete Account</a>
+    </span>
+  </footer>
 </body>
 
 </html>

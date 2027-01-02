@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@expo-google-fonts/dancing-script": "^0.4.2",
+    "@expo-google-fonts/inter": "^0.4.3",
     "@expo/vector-icons": "^15.0.3",
     "@noble/ciphers": "^1.2.1",
     "@noble/curves": "^1.8.1",

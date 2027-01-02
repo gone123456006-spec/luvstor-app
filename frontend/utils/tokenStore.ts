@@ -40,12 +40,15 @@ function secureOptions(): object {
 
 let cached: string | null | undefined;
 let loading: Promise<string | null> | null = null;
+let writeGen = 0;
 
-async function saveSecure(token: string): Promise<boolean> {
+async function saveSecure(token: string, gen?: number): Promise<boolean> {
   if (!secure) return false;
   try {
     await secure.setItemAsync(TOKEN_KEY, token, secureOptions());
+    if (gen !== undefined && gen !== writeGen) return false;
     if ((await secure.getItemAsync(TOKEN_KEY, secureOptions())) !== token) return false;
+    if (gen !== undefined && gen !== writeGen) return false;
     await AsyncStorage.setItem(SECURE_MARKER_KEY, '1');
     return true;
   } catch {
@@ -89,18 +92,24 @@ export async function readAuthToken(): Promise<string | null> {
 }
 
 export async function writeAuthToken(token: string): Promise<void> {
+  const gen = ++writeGen;
   cached = token;
-  if (await saveSecure(token)) {
+  if (await saveSecure(token, gen)) {
+    if (gen !== writeGen) return;
     await AsyncStorage.removeItem(TOKEN_KEY);
   } else {
+    if (gen !== writeGen) return;
     await AsyncStorage.multiSet([[TOKEN_KEY, token]]);
+    if (gen !== writeGen) return;
     await AsyncStorage.removeItem(SECURE_MARKER_KEY);
   }
 }
 
 export async function clearAuthToken(): Promise<void> {
+  const gen = ++writeGen;
   cached = null;
   await AsyncStorage.multiRemove([TOKEN_KEY, SECURE_MARKER_KEY]);
+  if (gen !== writeGen) return;
   if (secure) {
     try {
       await secure.deleteItemAsync(TOKEN_KEY, secureOptions());
