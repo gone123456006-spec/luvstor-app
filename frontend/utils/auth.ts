@@ -12,6 +12,7 @@ import {
 import { durableMediaPathFromUrl } from './media';
 import { clearAuthToken, readAuthToken, writeAuthToken } from './tokenStore';
 import { normalizeEmail } from './normalizeEmail';
+import { withTimeout } from './withTimeout';
 
 export { normalizeEmail };
 
@@ -36,6 +37,11 @@ export type StoredProfile = {
   /** Who this user wants to see in Nearby: Man | Woman | Other | All */
   showMe?: string;
   height?: string | number | null;
+  religion?: string;
+  maritalStatus?: string;
+  languages?: string[];
+  education?: string;
+  profession?: string;
   city?: string;
   distance?: string | number;
   tagline?: string;
@@ -233,6 +239,11 @@ export function userToLocalProfile(user: Record<string, unknown>): StoredProfile
           .filter(Boolean)
       : [],
     height: user.height != null ? String(user.height) : '',
+    religion: (user.religion as string) || '',
+    maritalStatus: (user.maritalStatus as string) || '',
+    languages: Array.isArray(user.languages) ? (user.languages as string[]) : [],
+    education: (user.education as string) || '',
+    profession: (user.profession as string) || '',
     userId: String(user.id || user._id || ''),
     // Only keep valid ABCD1234 — never store Mongo ObjectId here
     publicId: /^[A-Z]{4}[0-9]{4}$/.test(publicId) ? publicId : '',
@@ -263,7 +274,11 @@ export async function syncProfileToServer(
   if (isDeviceUri) {
     try {
       const { uploadImageDurable } = await import('./uploadMedia');
-      const durable = await uploadImageDurable(photoUrl, token);
+      const durable = await withTimeout(
+        uploadImageDurable(photoUrl, token),
+        20_000,
+        null,
+      );
       photoUrl = durable || '';
     } catch (e) {
       console.warn('Could not upload profile photo — not saving device URI to server', e);
@@ -286,6 +301,24 @@ export async function syncProfileToServer(
     interests: profile.interests || [],
     relationshipGoal: profile.relationshipGoal || '',
   };
+  if (profile.religion !== undefined) {
+    body.religion = String(profile.religion || '').trim();
+  }
+  if (profile.maritalStatus !== undefined) {
+    body.maritalStatus = String(profile.maritalStatus || '').trim();
+  }
+  if (Array.isArray(profile.languages)) {
+    body.languages = profile.languages
+      .filter((l) => typeof l === 'string' && l.trim())
+      .map((l) => String(l).trim())
+      .slice(0, 12);
+  }
+  if (profile.education !== undefined) {
+    body.education = String(profile.education || '').trim();
+  }
+  if (profile.profession !== undefined) {
+    body.profession = String(profile.profession || '').trim();
+  }
   // Only send photo when we have a durable server URL — never file://, never wipe on failed upload
   if (durableMediaPathFromUrl(photoUrl) || /^https?:\/\//i.test(photoUrl)) {
     body.photo = durableMediaPathFromUrl(photoUrl) || photoUrl;

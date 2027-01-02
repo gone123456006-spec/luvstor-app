@@ -1,3 +1,4 @@
+import { Inter_600SemiBold, useFonts } from "@expo-google-fonts/inter";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -6,6 +7,7 @@ import {
     ActivityIndicator,
     Animated,
     Keyboard,
+    Platform,
     StatusBar,
     StyleSheet,
     Text,
@@ -35,7 +37,7 @@ import { claimPendingReferralInBackground } from "../utils/referrals";
 import { emailLoginErrorMessage } from "../utils/loginErrors";
 import { consumePendingProfileId } from "../utils/pendingProfileLink";
 import { normalizePublicId } from "../utils/profileLinks";
-import { ON_YELLOW, themedPalette, themedStyles } from "../utils/theme";
+import { themedPalette, themedStyles } from "../utils/theme";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -72,7 +74,6 @@ const C = themedPalette({
   inputBg: "#F2F2F2",
   error: "#E53935",
   googleBorder: "#DADCE0",
-  yellow: "#F5D547",
 });
 
 const HERO_SLIDES = [
@@ -107,6 +108,10 @@ export default function LoginScreen() {
   const params = useLocalSearchParams<{ redirect?: string }>();
   const { width, height, insets, isLandscape } = useResponsive();
   const { loginWithToken } = useAuth();
+  const [fontsLoaded] = useFonts({ Inter_600SemiBold });
+  const btnFont = fontsLoaded
+    ? { fontFamily: "Inter_600SemiBold" }
+    : { fontWeight: "600" as const };
   const heroBaseW = Math.min(width, 480);
   const heroMinHeight = isLandscape
     ? Math.min(180, height * 0.42)
@@ -417,9 +422,11 @@ export default function LoginScreen() {
                 ]}
               >
                 {otpLoading ? (
-                  <ActivityIndicator color={ON_YELLOW} size="small" />
+                  <ActivityIndicator color="#000000" size="small" />
                 ) : (
-                  <Text style={s.primaryBtnText}>Get OTP</Text>
+                  <Text style={[s.primaryBtnText, btnFont, { color: "#000000" }]}>
+                    Get OTP
+                  </Text>
                 )}
               </TouchableOpacity>
 
@@ -610,11 +617,13 @@ const s = themedStyles(() =>
 
   primaryBtn: {
     marginTop: 22,
-    backgroundColor: C.yellow,
-    borderRadius: 100,
-    minHeight: 54,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+    width: "100%",
+    backgroundColor: "#9EC5F8",
+    borderRadius: 999,
+    overflow: "hidden",
+    minHeight: 56,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -622,10 +631,12 @@ const s = themedStyles(() =>
     opacity: 0.45,
   },
   primaryBtnText: {
-    color: ON_YELLOW,
     fontSize: 17,
-    fontWeight: "700",
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
+    ...Platform.select({
+      android: { includeFontPadding: false },
+      default: {},
+    }),
   },
 
   orRow: {

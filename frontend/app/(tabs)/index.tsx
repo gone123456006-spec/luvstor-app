@@ -385,7 +385,7 @@ function NearbyListRowBase({
           {liking ? (
             <ActivityIndicator
               size="small"
-              color={liked ? D.black : btnFg()}
+              color={liked ? D.black : "#000000"}
             />
           ) : (
             <Text
@@ -988,14 +988,24 @@ export default function DiscoverScreen() {
     };
     const patch = (user: NearbyUser): NearbyUser => {
       if (user.id !== u.userId) return user;
-      const nextPhoto = u.photo ? resolve(u.photo) : user.photo;
-      const nextCover =
-        u.coverPhoto !== undefined
+      const hidden = !!u.privacyHidden;
+      const nextPhoto = hidden
+        ? ""
+        : u.photo !== undefined
+          ? u.photo
+            ? resolve(u.photo)
+            : ""
+          : user.photo;
+      const nextCover = hidden
+        ? ""
+        : u.coverPhoto !== undefined
           ? resolve(u.coverPhoto) || ""
           : user.coverPhoto;
-      const nextPhotos = Array.isArray(u.photos)
-        ? u.photos.map(resolve).filter(Boolean)
-        : user.photos;
+      const nextPhotos = hidden
+        ? []
+        : Array.isArray(u.photos)
+          ? u.photos.map(resolve).filter(Boolean)
+          : user.photos;
       const same = (a?: string | null, b?: string | null) => {
         const ia = mediaIdentity(a);
         const ib = mediaIdentity(b);
@@ -2607,13 +2617,20 @@ export default function DiscoverScreen() {
 }
 
 function PremiumBanner({ router }: { router: ReturnType<typeof useRouter> }) {
+  const { isDark } = useAccessibility();
   return (
     <View style={styles.premiumWrap}>
       <LinearGradient
-        colors={[D.purple, D.black]}
+        colors={isDark ? ["#212121", "#181818"] : ["#370372", "#1C1B1F"]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={styles.premiumCard}
+        style={[
+          styles.premiumCard,
+          isDark && {
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.10)",
+          },
+        ]}
       >
         <Ionicons name="diamond-outline" size={18} color="#FFD700" />
         <View style={styles.premiumTextWrap}>
@@ -2626,8 +2643,20 @@ function PremiumBanner({ router }: { router: ReturnType<typeof useRouter> }) {
           activeOpacity={0.85}
           onPress={() => router.push("/subscription" as any)}
         >
-          <View style={styles.premiumBtn}>
-            <Text style={styles.premiumBtnText}>Get Premium</Text>
+          <View
+            style={[
+              styles.premiumBtn,
+              { backgroundColor: isDark ? "#9EC5F8" : "#FFFFFF" },
+            ]}
+          >
+            <Text
+              style={[
+                styles.premiumBtnText,
+                { color: isDark ? "#16162A" : "#370372" },
+              ]}
+            >
+              Get Premium
+            </Text>
           </View>
         </TouchableOpacity>
       </LinearGradient>
@@ -3234,9 +3263,9 @@ const styles = themedStyles(() =>
   matchBtn: {
     minWidth: 68,
     height: 34,
-    paddingHorizontal: 13,
-    borderRadius: 10,
-    backgroundColor: btnBg(),
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: "#9EC5F8",
     justifyContent: "center",
     alignItems: "center",
     flexShrink: 0,
@@ -3249,9 +3278,10 @@ const styles = themedStyles(() =>
     backgroundColor: "#E5E5EA",
   },
   matchBtnText: {
-    color: btnFg(),
+    color: "#16162A",
     fontSize: 13.5,
-    fontWeight: "700",
+    fontWeight: "600",
+    letterSpacing: -0.1,
   },
   matchBtnTextLiked: {
     color: D.black,

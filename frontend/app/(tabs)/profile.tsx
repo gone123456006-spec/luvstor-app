@@ -1,4 +1,10 @@
-import { Ionicons } from "@expo/vector-icons";
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  useFonts,
+} from "@expo-google-fonts/inter";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -26,6 +32,7 @@ import {
     useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import CopyablePublicId from "../../components/CopyablePublicId";
+import FooterTransparentFade from "../../components/FooterTransparentFade";
 import MediaImage, { prefetchMedia } from "../../components/MediaImage";
 import ProfileInfoModal from "../../components/ProfileInfoModal";
 import ProfileInstagramSection from "../../components/ProfileInstagramSection";
@@ -69,7 +76,15 @@ import {
   SettingsRow,
   SettingsSectionHeader,
 } from "../../components/SettingsGroupedUI";
-import { btnBg, btnFg, statusBarStyle, tc, themedPalette, themedStyles } from "../../utils/theme";
+import {
+  btnBg,
+  btnFg,
+  statusBarStyle,
+  tc,
+  themedPalette,
+  themedStyles,
+  themeState,
+} from "../../utils/theme";
 
 // ── Luvstor theme + iOS grouped inset-card layout ───────────
 const WA = themedPalette({
@@ -99,43 +114,169 @@ const C = themedPalette({
   accentLight: "#FFF0F2",
 });
 
-const INTEREST_EMOJIS: Record<string, string> = {
-  Travel: "✈️",
-  Music: "🎵",
-  Fitness: "🏋️",
-  Cooking: "🍳",
-  Art: "🎨",
-  Gaming: "🎮",
-  Movies: "🎬",
-  Photography: "📷",
-  Reading: "📖",
-  Dancing: "💃",
-  Nature: "🍃",
-  Coffee: "☕",
-  Yoga: "🧘",
-  Sports: "⚽",
-  Pets: "🐾",
-  Food: "🍕",
-};
+type IoniconName = keyof typeof Ionicons.glyphMap;
+type MciName = keyof typeof MaterialCommunityIcons.glyphMap;
 
-const INTEREST_OPTIONS = Object.keys(INTEREST_EMOJIS);
+const INTEREST_OPTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "Travel", icon: "airplane-outline" },
+  { label: "Music", icon: "musical-notes-outline" },
+  { label: "Fitness", icon: "barbell-outline" },
+  { label: "Cooking", icon: "restaurant-outline" },
+  { label: "Art", icon: "color-palette-outline" },
+  { label: "Gaming", icon: "game-controller-outline" },
+  { label: "Movies", icon: "film-outline" },
+  { label: "Photography", icon: "camera-outline" },
+  { label: "Reading", icon: "book-outline" },
+  { label: "Dancing", icon: "sparkles-outline" },
+  { label: "Nature", icon: "leaf-outline" },
+  { label: "Coffee", icon: "cafe-outline" },
+  { label: "Yoga", icon: "body-outline" },
+  { label: "Sports", icon: "football-outline" },
+  { label: "Pets", icon: "paw-outline" },
+  { label: "Food", icon: "fast-food-outline" },
+  { label: "Cycling", icon: "bicycle-outline" },
+  { label: "Hiking", icon: "trail-sign-outline" },
+  { label: "Cricket", icon: "baseball-outline" },
+  { label: "Singing", icon: "mic-outline" },
+  { label: "Fashion", icon: "shirt-outline" },
+  { label: "Tech", icon: "laptop-outline" },
+  { label: "Startups", icon: "rocket-outline" },
+  { label: "Podcasts", icon: "headset-outline" },
+  { label: "Writing", icon: "create-outline" },
+  { label: "Road Trips", icon: "car-sport-outline" },
+  { label: "Beaches", icon: "sunny-outline" },
+  { label: "Nightlife", icon: "wine-outline" },
+];
 
-const GOAL_EMOJIS: Record<string, string> = {
-  "Long-term relationship": "👩‍❤️‍👨",
-  "Casual dating": "🥂",
-  Friendship: "🤝",
-  "Just vibes": "🤙",
-  "See where it goes": "🧭",
-  "Meaningful connection": "💖",
-  "Chat & chill": "💬",
-  "Friends first": "👫",
-  Exploring: "🎒",
-  "Open to possibilities": "🌟",
-};
+const GOAL_OPTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "Long-term relationship", icon: "heart-outline" },
+  { label: "Casual dating", icon: "wine-outline" },
+  { label: "Friendship", icon: "people-outline" },
+  { label: "Just vibes", icon: "happy-outline" },
+  { label: "See where it goes", icon: "compass-outline" },
+  { label: "Meaningful connection", icon: "heart-circle-outline" },
+  { label: "Chat & chill", icon: "chatbubble-ellipses-outline" },
+  { label: "Friends first", icon: "hand-left-outline" },
+  { label: "Exploring", icon: "walk-outline" },
+  { label: "Open to possibilities", icon: "star-outline" },
+  { label: "Life partner", icon: "diamond-outline" },
+  { label: "Coffee & conversations", icon: "cafe-outline" },
+  { label: "Weekend hangout", icon: "sparkles-outline" },
+  { label: "Travel buddy", icon: "airplane-outline" },
+  { label: "Late-night talks", icon: "moon-outline" },
+  { label: "Activity partner", icon: "flash-outline" },
+];
 
-const GOAL_OPTIONS = Object.keys(GOAL_EMOJIS);
-const GENDER_EDIT_OPTIONS = ["Man", "Woman", "Other"] as const;
+const GENDER_EDIT_OPTIONS: {
+  label: "Man" | "Woman" | "Other";
+  subtitle: string;
+  icon: MciName;
+  tint: string;
+  badgeBg: string;
+}[] = [
+  {
+    label: "Man",
+    subtitle: "Identify as a man",
+    icon: "gender-male",
+    tint: "#2563EB",
+    badgeBg: "#EFF6FF",
+  },
+  {
+    label: "Woman",
+    subtitle: "Identify as a woman",
+    icon: "gender-female",
+    tint: "#DB2777",
+    badgeBg: "#FDF2F8",
+  },
+  {
+    label: "Other",
+    subtitle: "Non-binary or prefer to self-describe",
+    icon: "gender-non-binary",
+    tint: "#7C3AED",
+    badgeBg: "#F5F3FF",
+  },
+];
+
 const DISTANCE_EDIT_OPTIONS = [1, 5, 10, 25, 50, 100];
+
+const RELIGION_OPTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "Hindu", icon: "sparkles-outline" },
+  { label: "Muslim", icon: "moon-outline" },
+  { label: "Christian", icon: "heart-outline" },
+  { label: "Sikh", icon: "ribbon-outline" },
+  { label: "Buddhist", icon: "leaf-outline" },
+  { label: "Jain", icon: "prism-outline" },
+  { label: "Jewish", icon: "star-outline" },
+  { label: "Spiritual", icon: "planet-outline" },
+  { label: "Agnostic", icon: "compass-outline" },
+  { label: "Atheist", icon: "bulb-outline" },
+  { label: "Other", icon: "ellipsis-horizontal-circle-outline" },
+  { label: "Prefer not to say", icon: "eye-off-outline" },
+];
+
+const MARITAL_STATUS_OPTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "Single", icon: "person-outline" },
+  { label: "Divorced", icon: "heart-dislike-outline" },
+  { label: "Separated", icon: "walk-outline" },
+  { label: "Widowed", icon: "flower-outline" },
+  { label: "In an open relationship", icon: "people-outline" },
+  { label: "It’s complicated", icon: "compass-outline" },
+  { label: "Prefer not to say", icon: "eye-off-outline" },
+];
+
+const LANGUAGE_OPTIONS: string[] = [
+  "English",
+  "Hindi",
+  "Bengali",
+  "Tamil",
+  "Telugu",
+  "Marathi",
+  "Gujarati",
+  "Kannada",
+  "Malayalam",
+  "Punjabi",
+  "Urdu",
+  "Odia",
+  "Assamese",
+  "Spanish",
+  "French",
+  "German",
+  "Japanese",
+  "Korean",
+  "Arabic",
+  "Other",
+];
+
+const EDUCATION_OPTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "High school", icon: "book-outline" },
+  { label: "Diploma", icon: "ribbon-outline" },
+  { label: "Undergraduate", icon: "school-outline" },
+  { label: "Bachelor’s degree", icon: "school-outline" },
+  { label: "Master’s degree", icon: "school-outline" },
+  { label: "MBA", icon: "business-outline" },
+  { label: "PhD / Doctorate", icon: "bulb-outline" },
+  { label: "Medical / MD", icon: "medkit-outline" },
+  { label: "Law / LLB", icon: "scale-outline" },
+  { label: "Trade / Vocational", icon: "construct-outline" },
+  { label: "Currently studying", icon: "pencil-outline" },
+  { label: "Other", icon: "ellipsis-horizontal-circle-outline" },
+];
+
+const PROFESSION_SUGGESTIONS: { label: string; icon: IoniconName }[] = [
+  { label: "Student", icon: "school-outline" },
+  { label: "Software Engineer", icon: "code-slash-outline" },
+  { label: "Designer", icon: "brush-outline" },
+  { label: "Doctor", icon: "medkit-outline" },
+  { label: "Entrepreneur", icon: "rocket-outline" },
+  { label: "Marketing", icon: "megaphone-outline" },
+  { label: "Finance", icon: "trending-up-outline" },
+  { label: "Teacher", icon: "book-outline" },
+  { label: "Content Creator", icon: "videocam-outline" },
+  { label: "Artist", icon: "color-palette-outline" },
+  { label: "Lawyer", icon: "scale-outline" },
+  { label: "Business", icon: "business-outline" },
+  { label: "Freelancer", icon: "laptop-outline" },
+];
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -178,7 +319,29 @@ export default function ProfileScreen() {
   const [editGoal, setEditGoal] = useState("");
   const [editDistance, setEditDistance] = useState(10);
   const [editInterests, setEditInterests] = useState<string[]>([]);
+  const [editReligion, setEditReligion] = useState("");
+  const [editMaritalStatus, setEditMaritalStatus] = useState("");
+  const [editLanguages, setEditLanguages] = useState<string[]>([]);
+  const [editEducation, setEditEducation] = useState("");
+  const [editProfession, setEditProfession] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editFocusedField, setEditFocusedField] = useState<
+    "name" | "age" | "height" | "bio" | "profession" | null
+  >(null);
+  const [editFontsLoaded] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
+  const cpLabelFont = editFontsLoaded
+    ? { fontFamily: "Inter_600SemiBold" }
+    : { fontWeight: "600" as const };
+  const cpMediumFont = editFontsLoaded
+    ? { fontFamily: "Inter_500Medium" }
+    : { fontWeight: "500" as const };
+  const cpRegularFont = editFontsLoaded
+    ? { fontFamily: "Inter_400Regular" }
+    : { fontWeight: "400" as const };
   /** Local/server preview for Edit Profile DP (shows instantly while uploading). */
   const [editPhotoUri, setEditPhotoUri] = useState<string | null>(null);
 
@@ -995,6 +1158,15 @@ export default function ProfileScreen() {
         ? profile.interests.filter((i: string) => typeof i === "string")
         : [],
     );
+    setEditReligion(profile?.religion || "");
+    setEditMaritalStatus(profile?.maritalStatus || "");
+    setEditLanguages(
+      Array.isArray(profile?.languages)
+        ? profile.languages.filter((l: string) => typeof l === "string")
+        : [],
+    );
+    setEditEducation(profile?.education || "");
+    setEditProfession(profile?.profession || "");
     setEditPhotoUri(null);
     setEditVisible(true);
   };
@@ -1002,6 +1174,16 @@ export default function ProfileScreen() {
   const toggleEditInterest = (label: string) => {
     setEditInterests((prev) =>
       prev.includes(label) ? prev.filter((i) => i !== label) : [...prev, label],
+    );
+  };
+
+  const toggleEditLanguage = (lang: string) => {
+    setEditLanguages((prev) =>
+      prev.includes(lang)
+        ? prev.filter((l) => l !== lang)
+        : prev.length < 12
+          ? [...prev, lang]
+          : prev,
     );
   };
 
@@ -1022,6 +1204,14 @@ export default function ProfileScreen() {
     const relationshipGoal = editGoal.trim();
     const interests = editInterests.slice(0, 16);
     const distance = editDistance;
+    const religion = editReligion.trim();
+    const maritalStatus = editMaritalStatus.trim();
+    const languages = editLanguages
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    const education = editEducation.trim();
+    const profession = editProfession.trim();
 
     if (!name) {
       Alert.alert("Name required", "Please enter your name.");
@@ -1077,6 +1267,11 @@ export default function ProfileScreen() {
         interests,
         distance,
         height: heightNum,
+        religion,
+        maritalStatus,
+        languages,
+        education,
+        profession,
       };
       if (ageNum != null) payload.age = ageNum;
 
@@ -1092,6 +1287,11 @@ export default function ProfileScreen() {
         relationshipGoal,
         interests,
         distance,
+        religion,
+        maritalStatus,
+        languages,
+        education,
+        profession,
       };
 
       // Paint the profile page immediately, then persist — never wait on session refresh
@@ -1137,6 +1337,11 @@ export default function ProfileScreen() {
           relationshipGoal,
           interests,
           distance,
+          religion,
+          maritalStatus,
+          languages,
+          education,
+          profession,
         });
       }
 
@@ -1481,7 +1686,7 @@ export default function ProfileScreen() {
         </View>
       </ScrollView>
 
-      {/* ── Edit Profile (Instagram-style) — DP sheets live inside this page ── */}
+      {/* ── Edit Profile (matches Create Profile UI) — DP sheets live inside this page ── */}
       <Modal
         animationType="slide"
         visible={editVisible}
@@ -1491,15 +1696,29 @@ export default function ProfileScreen() {
           setPhotoSheetStep("menu");
           setPhotoSheetNotice(null);
           setEditPhotoUri(null);
+          setEditFocusedField(null);
           setEditVisible(false);
         }}
         presentationStyle="fullScreen"
         statusBarTranslucent
       >
-        <View style={styles.igEditRoot}>
+        <View
+          style={[
+            styles.cpEditRoot,
+            themeState.dark && { backgroundColor: "#0F0F0F" },
+          ]}
+        >
           <StatusBar barStyle={statusBarStyle()} />
-          <View style={{ paddingTop: Math.max(insets.top, 0) }}>
-            <View style={styles.igEditHeader}>
+
+          {/* Floating header — matches create-profile.tsx */}
+          <View
+            style={[
+              styles.cpEditHeaderSafe,
+              themeState.dark && { backgroundColor: "#0F0F0F" },
+              { paddingTop: Math.max(insets.top, 8) + 4 },
+            ]}
+          >
+            <View style={styles.cpEditHeader}>
               <TouchableOpacity
                 onPress={() => {
                   if (savingEdit) return;
@@ -1507,25 +1726,43 @@ export default function ProfileScreen() {
                   setPhotoSheetStep("menu");
                   setPhotoSheetNotice(null);
                   setEditPhotoUri(null);
+                  setEditFocusedField(null);
                   setEditVisible(false);
                 }}
                 hitSlop={8}
                 disabled={savingEdit}
-                style={styles.igEditHeaderBtn}
+                activeOpacity={0.78}
+                style={styles.cpEditBackCircle}
+                accessibilityRole="button"
+                accessibilityLabel="Back"
               >
-                <Text style={styles.igEditCancel}>Cancel</Text>
+                <Ionicons
+                  name="chevron-back"
+                  size={20}
+                  color={tc("#111111", "fg")}
+                />
               </TouchableOpacity>
-              <Text style={styles.igEditTitle}>Edit profile</Text>
+
+              <Text style={[styles.cpEditTitle, cpLabelFont]}>
+                Edit profile
+              </Text>
+
               <TouchableOpacity
                 onPress={saveEditProfile}
                 hitSlop={8}
                 disabled={savingEdit}
-                style={styles.igEditHeaderBtn}
+                activeOpacity={0.82}
+                style={[
+                  styles.cpEditDonePill,
+                  savingEdit && { opacity: 0.6 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Done"
               >
                 {savingEdit ? (
-                  <ActivityIndicator size="small" color={WA.teal} />
+                  <ActivityIndicator size="small" color="#16162A" />
                 ) : (
-                  <Text style={styles.igEditDone}>Done</Text>
+                  <Text style={[styles.cpEditDoneText, cpLabelFont]}>Done</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -1537,288 +1774,899 @@ export default function ProfileScreen() {
           >
             <ScrollView
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               contentContainerStyle={[
-                styles.igEditScroll,
-                { paddingBottom: 40 + Math.max(insets.bottom, 0) },
+                styles.cpEditScroll,
+                {
+                  paddingBottom:
+                    Math.max(insets.bottom, 14) +
+                    (Platform.OS === "android" ? 10 : 4) +
+                    92,
+                },
               ]}
               showsVerticalScrollIndicator={false}
             >
-              <View style={settingsLayout.contentWrap}>
-              {/* Avatar — photo edit only here (pencil badge) */}
-              <View style={styles.igEditAvatarBlock}>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => !savingEdit && handlePhotoPress()}
-                  disabled={savingEdit || uploadingPhoto}
-                  style={styles.igEditAvatarTap}
-                >
-                  <View style={styles.igEditAvatarCircle}>
-                    <WhatsAppAvatar
-                      key={editPhotoUri || profile?.photo || "no-photo"}
-                      photo={editPhotoUri || profile?.photo || null}
-                      name={editName || profile?.name || "You"}
-                      publicId={profile?.publicId}
-                      size={96}
-                    />
-                    {uploadingPhoto ? (
-                      <View
-                        style={styles.igEditAvatarBusy}
-                        pointerEvents="none"
-                      >
-                        <ActivityIndicator color="#fff" size="small" />
-                      </View>
-                    ) : null}
-                  </View>
-                  {!uploadingPhoto ? (
-                    <View style={styles.igEditAvatarPencil}>
-                      <Ionicons name="pencil" size={14} color="#FFFFFF" />
+              <View style={styles.cpEditCol}>
+                {/* Avatar preview + iridescent "Change photo" pill (create-profile photo step) */}
+                <View style={styles.cpEditAvatarBlock}>
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() => !savingEdit && handlePhotoPress()}
+                    disabled={savingEdit || uploadingPhoto}
+                    style={styles.cpEditAvatarTap}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      editPhotoUri || profile?.photo
+                        ? "Change profile photo"
+                        : "Add profile photo"
+                    }
+                  >
+                    <View style={styles.cpEditAvatarCircle}>
+                      <WhatsAppAvatar
+                        key={editPhotoUri || profile?.photo || "no-photo"}
+                        photo={editPhotoUri || profile?.photo || null}
+                        name={editName || profile?.name || "You"}
+                        publicId={profile?.publicId}
+                        size={126}
+                      />
+                      {uploadingPhoto ? (
+                        <View
+                          style={styles.cpEditAvatarBusy}
+                          pointerEvents="none"
+                        >
+                          <ActivityIndicator color="#fff" size="small" />
+                        </View>
+                      ) : null}
                     </View>
-                  ) : null}
-                </TouchableOpacity>
-                <CopyablePublicId
-                  publicId={profile?.publicId}
-                  name={
-                    editName || getDisplayName(profile?.name, profile?.publicId)
-                  }
-                  style={styles.igEditIdRow}
-                />
-              </View>
+                  </TouchableOpacity>
 
-              {/* Fields */}
-              <SettingsCard>
-                <View style={styles.igEditRow}>
-                  <Text style={styles.igEditLabel}>Name</Text>
-                  <TextInput
-                    style={styles.igEditInput}
-                    value={editName}
-                    onChangeText={setEditName}
-                    placeholder="Name"
-                    placeholderTextColor={WA.secondary}
-                    maxLength={50}
-                    autoCapitalize="words"
-                    editable={!savingEdit}
-                  />
-                </View>
-                <SettingsDivider />
+                  <TouchableOpacity
+                    onPress={() => !savingEdit && handlePhotoPress()}
+                    activeOpacity={0.84}
+                    disabled={savingEdit || uploadingPhoto}
+                    style={styles.cpIridescentShadow}
+                  >
+                    <LinearGradient
+                      colors={["#C5D6FA", "#DDD6FE", "#D5EEDB", "#F5CFA8"]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.cpIridescentBorder}
+                    >
+                      <View style={styles.cpIridescentInner}>
+                        <Text style={styles.cpPillEmoji}>📷</Text>
+                        <Text style={[styles.cpPillLabel, cpLabelFont]}>
+                          {editPhotoUri || profile?.photo
+                            ? "Change photo"
+                            : "Choose photo"}
+                        </Text>
+                      </View>
+                    </LinearGradient>
+                  </TouchableOpacity>
 
-                <View style={styles.igEditRow}>
-                  <Text style={styles.igEditLabel}>Age</Text>
-                  <TextInput
-                    style={styles.igEditInput}
-                    value={editAge}
-                    onChangeText={(t) =>
-                      setEditAge(t.replace(/[^0-9]/g, "").slice(0, 3))
+                  <CopyablePublicId
+                    publicId={profile?.publicId}
+                    name={
+                      editName ||
+                      getDisplayName(profile?.name, profile?.publicId)
                     }
-                    placeholder="18+"
-                    placeholderTextColor={WA.secondary}
-                    keyboardType="number-pad"
-                    maxLength={3}
-                    editable={!savingEdit}
+                    style={styles.igEditIdRow}
                   />
                 </View>
-                <SettingsDivider />
 
-                <View style={styles.igEditRow}>
-                  <Text style={styles.igEditLabel}>Height</Text>
-                  <TextInput
-                    style={styles.igEditInput}
-                    value={editHeight}
-                    onChangeText={(t) =>
-                      setEditHeight(t.replace(/[^0-9]/g, "").slice(0, 3))
-                    }
-                    placeholder="cm"
-                    placeholderTextColor={WA.secondary}
-                    keyboardType="number-pad"
-                    maxLength={3}
-                    editable={!savingEdit}
-                  />
-                </View>
-                <SettingsDivider />
-
-                <View style={[styles.igEditRow, styles.igEditRowBio]}>
-                  <Text style={[styles.igEditLabel, { paddingTop: 4 }]}>
-                    Bio
+                {/* Double-rim soft-filled inputs (matches create-profile.tsx) */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpFieldLabel, cpLabelFont]}>
+                    First name
                   </Text>
-                  <View style={{ flex: 1 }}>
-                    <TextInput
-                      style={[styles.igEditInput, styles.igEditBioInput]}
-                      value={editBio}
-                      onChangeText={setEditBio}
-                      placeholder="Bio"
-                      placeholderTextColor={WA.secondary}
-                      maxLength={300}
-                      multiline
-                      textAlignVertical="top"
-                      editable={!savingEdit}
-                    />
-                    <Text style={styles.igEditCharCount}>
-                      {editBio.length}/300
-                    </Text>
+                  <View
+                    style={[
+                      styles.cpInputOuter,
+                      {
+                        borderColor:
+                          editFocusedField === "name" ||
+                          editName.trim().length > 0
+                            ? themeState.dark
+                              ? "#717171"
+                              : "#4A4A4F"
+                            : themeState.dark
+                              ? "#383838"
+                              : "#B8BCC4",
+                      },
+                    ]}
+                  >
+                    <View style={styles.cpInputInner}>
+                      <TextInput
+                        style={[
+                          styles.cpTextInput,
+                          editName.trim().length > 0
+                            ? cpLabelFont
+                            : cpMediumFont,
+                        ]}
+                        value={editName}
+                        onChangeText={setEditName}
+                        placeholder="First name"
+                        placeholderTextColor={tc("#8E8E93", "fg")}
+                        maxLength={50}
+                        autoCapitalize="words"
+                        editable={!savingEdit}
+                        onFocus={() => setEditFocusedField("name")}
+                        onBlur={() => setEditFocusedField(null)}
+                      />
+                    </View>
                   </View>
                 </View>
-              </SettingsCard>
 
-              <SettingsSectionHeader title="Gender" />
-              <SettingsCard style={styles.igEditChipCard}>
-                <View style={styles.igEditChipWrap}>
-                  {GENDER_EDIT_OPTIONS.map((g) => {
-                    const selected = editGender === g;
-                    return (
-                      <TouchableOpacity
-                        key={g}
-                        style={[
-                          styles.igEditChip,
-                          selected && styles.igEditChipOn,
-                        ]}
-                        onPress={() => {
-                          if (savingEdit) return;
-                          setEditShowMe((prev) =>
-                            followGenderChange(editGender, prev, g),
-                          );
-                          setEditGender(g);
-                        }}
-                        activeOpacity={0.8}
-                        disabled={savingEdit}
-                      >
-                        <Text
+                <View style={styles.cpRowTwoCol}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.cpFieldLabel, cpLabelFont]}>Age</Text>
+                    <View
+                      style={[
+                        styles.cpInputOuter,
+                        {
+                          borderColor:
+                            editFocusedField === "age" ||
+                            editAge.trim().length > 0
+                              ? themeState.dark
+                                ? "#717171"
+                                : "#4A4A4F"
+                              : themeState.dark
+                                ? "#383838"
+                                : "#B8BCC4",
+                        },
+                      ]}
+                    >
+                      <View style={styles.cpInputInner}>
+                        <TextInput
                           style={[
-                            styles.igEditChipText,
-                            selected && styles.igEditChipTextOn,
+                            styles.cpTextInput,
+                            editAge.trim().length > 0
+                              ? cpLabelFont
+                              : cpMediumFont,
+                          ]}
+                          value={editAge}
+                          onChangeText={(t) =>
+                            setEditAge(t.replace(/[^0-9]/g, "").slice(0, 3))
+                          }
+                          placeholder="18+"
+                          placeholderTextColor={tc("#8E8E93", "fg")}
+                          keyboardType="number-pad"
+                          maxLength={3}
+                          editable={!savingEdit}
+                          onFocus={() => setEditFocusedField("age")}
+                          onBlur={() => setEditFocusedField(null)}
+                        />
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.cpFieldLabel, cpLabelFont]}>
+                      Height (cm)
+                    </Text>
+                    <View
+                      style={[
+                        styles.cpInputOuter,
+                        {
+                          borderColor:
+                            editFocusedField === "height" ||
+                            editHeight.trim().length > 0
+                              ? themeState.dark
+                                ? "#717171"
+                                : "#4A4A4F"
+                              : themeState.dark
+                                ? "#383838"
+                                : "#B8BCC4",
+                        },
+                      ]}
+                    >
+                      <View style={styles.cpInputInner}>
+                        <TextInput
+                          style={[
+                            styles.cpTextInput,
+                            editHeight.trim().length > 0
+                              ? cpLabelFont
+                              : cpMediumFont,
+                          ]}
+                          value={editHeight}
+                          onChangeText={(t) =>
+                            setEditHeight(t.replace(/[^0-9]/g, "").slice(0, 3))
+                          }
+                          placeholder="e.g. 172"
+                          placeholderTextColor={tc("#8E8E93", "fg")}
+                          keyboardType="number-pad"
+                          maxLength={3}
+                          editable={!savingEdit}
+                          onFocus={() => setEditFocusedField("height")}
+                          onBlur={() => setEditFocusedField(null)}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpFieldLabel, cpLabelFont]}>
+                    About you
+                  </Text>
+                  <View
+                    style={[
+                      styles.cpInputOuter,
+                      {
+                        borderColor:
+                          editFocusedField === "bio" ||
+                          editBio.trim().length > 0
+                            ? themeState.dark
+                              ? "#717171"
+                              : "#4A4A4F"
+                            : themeState.dark
+                              ? "#383838"
+                              : "#B8BCC4",
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[styles.cpInputInner, styles.cpInputInnerMultiline]}
+                    >
+                      <TextInput
+                        style={[
+                          styles.cpTextInput,
+                          styles.cpTextMultiline,
+                          editBio.trim().length > 0
+                            ? cpRegularFont
+                            : cpMediumFont,
+                        ]}
+                        value={editBio}
+                        onChangeText={setEditBio}
+                        placeholder="Write a short bio about yourself..."
+                        placeholderTextColor={tc("#8E8E93", "fg")}
+                        maxLength={300}
+                        multiline
+                        textAlignVertical="top"
+                        editable={!savingEdit}
+                        onFocus={() => setEditFocusedField("bio")}
+                        onBlur={() => setEditFocusedField(null)}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.cpCharCount, cpRegularFont]}>
+                    {editBio.length}/300
+                  </Text>
+                </View>
+
+                {/* Gender cards with tinted icons + sky-blue checkmark */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Gender
+                  </Text>
+                  <View style={styles.cpRefCardList}>
+                    {GENDER_EDIT_OPTIONS.map((g) => {
+                      const selected = editGender === g.label;
+                      return (
+                        <TouchableOpacity
+                          key={g.label}
+                          activeOpacity={0.84}
+                          disabled={savingEdit}
+                          onPress={() => {
+                            if (savingEdit) return;
+                            setEditShowMe((prev) =>
+                              followGenderChange(editGender, prev, g.label),
+                            );
+                            setEditGender(g.label);
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.cpRefCard,
+                            selected && [
+                              styles.cpRefCardSelected,
+                              themeState.dark && { borderColor: "#FFFFFF" },
+                            ],
                           ]}
                         >
-                          {g}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <View style={styles.cpRefCardLeft}>
+                            <View
+                              style={[
+                                styles.cpGenderAvatar,
+                                {
+                                  backgroundColor: themeState.dark
+                                    ? `${g.tint}2B`
+                                    : g.badgeBg,
+                                },
+                              ]}
+                            >
+                              <MaterialCommunityIcons
+                                name={g.icon}
+                                size={26}
+                                color={g.tint}
+                              />
+                            </View>
+                            <View style={styles.cpRefCardTextWrap}>
+                              <Text style={[styles.cpRefCardTitle, cpLabelFont]}>
+                                {g.label}
+                              </Text>
+                              <Text
+                                style={[styles.cpRefCardSub, cpRegularFont]}
+                              >
+                                {g.subtitle}
+                              </Text>
+                            </View>
+                          </View>
+                          <View
+                            style={[
+                              styles.cpSkyCheckCircle,
+                              selected
+                                ? styles.cpSkyCheckCircleActive
+                                : styles.cpSkyCheckCircleIdle,
+                            ]}
+                          >
+                            {selected ? (
+                              <Ionicons
+                                name="checkmark"
+                                size={16}
+                                color="#16162A"
+                              />
+                            ) : null}
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
-              </SettingsCard>
 
-              <SettingsSectionHeader title="Show me" />
-              <SettingsCard style={styles.igEditChipCard}>
-                <View style={styles.igEditChipWrap}>
-                  {SHOW_ME_OPTIONS.map((option) => {
-                    const selected = editShowMe === option.value;
-                    return (
-                      <TouchableOpacity
-                        key={option.value}
-                        style={[
-                          styles.igEditChip,
-                          selected && styles.igEditChipOn,
-                        ]}
-                        onPress={() => !savingEdit && setEditShowMe(option.value)}
-                        activeOpacity={0.8}
-                        disabled={savingEdit}
-                      >
-                        <Text
+                {/* Show me cards with sky-blue checkmark */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Show me
+                  </Text>
+                  <Text style={[styles.cpSectionSub, cpRegularFont]}>
+                    Nearby will only show people who match this
+                  </Text>
+                  <View style={styles.cpRefCardList}>
+                    {SHOW_ME_OPTIONS.map((option) => {
+                      const selected = editShowMe === option.value;
+                      return (
+                        <TouchableOpacity
+                          key={option.value}
+                          activeOpacity={0.84}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit && setEditShowMe(option.value)
+                          }
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
                           style={[
-                            styles.igEditChipText,
-                            selected && styles.igEditChipTextOn,
+                            styles.cpRefCard,
+                            styles.cpRefCardCompact,
+                            selected && [
+                              styles.cpRefCardSelected,
+                              themeState.dark && { borderColor: "#FFFFFF" },
+                            ],
                           ]}
                         >
-                          {option.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <Text style={[styles.cpRefCardTitle, cpLabelFont]}>
+                            {option.label}
+                          </Text>
+                          <View
+                            style={[
+                              styles.cpSkyCheckCircle,
+                              selected
+                                ? styles.cpSkyCheckCircleActive
+                                : styles.cpSkyCheckCircleIdle,
+                            ]}
+                          >
+                            {selected ? (
+                              <Ionicons
+                                name="checkmark"
+                                size={16}
+                                color="#16162A"
+                              />
+                            ) : null}
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
-              </SettingsCard>
 
-              <SettingsSectionHeader title="Looking for" />
-              <SettingsCard style={styles.igEditChipCard}>
-                <View style={styles.igEditChipWrap}>
-                  {GOAL_OPTIONS.map((label) => {
-                    const selected = editGoal === label;
-                    return (
-                      <TouchableOpacity
-                        key={label}
-                        style={[
-                          styles.igEditChip,
-                          selected && styles.igEditChipOn,
-                        ]}
-                        onPress={() => !savingEdit && setEditGoal(label)}
-                        activeOpacity={0.8}
-                        disabled={savingEdit}
-                      >
-                        <Text
+                {/* Religion — floating monochrome pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Religion
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {RELIGION_OPTIONS.map(({ label, icon }) => {
+                      const selected = editReligion === label;
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit &&
+                            setEditReligion(selected ? "" : label)
+                          }
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
                           style={[
-                            styles.igEditChipText,
-                            selected && styles.igEditChipTextOn,
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
                           ]}
                         >
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
-              </SettingsCard>
 
-              <SettingsSectionHeader title="Discovery distance" />
-              <SettingsCard style={styles.igEditChipCard}>
-                <View style={styles.igEditChipWrap}>
-                  {DISTANCE_EDIT_OPTIONS.map((km) => {
-                    const selected = editDistance === km;
-                    return (
-                      <TouchableOpacity
-                        key={km}
-                        style={[
-                          styles.igEditChip,
-                          selected && styles.igEditChipOn,
-                        ]}
-                        onPress={() => !savingEdit && setEditDistance(km)}
-                        activeOpacity={0.8}
-                        disabled={savingEdit}
-                      >
-                        <Text
+                {/* Relationship status — floating monochrome pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Relationship status
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {MARITAL_STATUS_OPTIONS.map(({ label, icon }) => {
+                      const selected = editMaritalStatus === label;
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit &&
+                            setEditMaritalStatus(selected ? "" : label)
+                          }
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
                           style={[
-                            styles.igEditChipText,
-                            selected && styles.igEditChipTextOn,
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
                           ]}
                         >
-                          {km} km
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
-              </SettingsCard>
 
-              <SettingsSectionHeader title="Interests" />
-              <SettingsCard style={styles.igEditChipCard}>
-                <View style={styles.igEditChipWrap}>
-                  {INTEREST_OPTIONS.map((label) => {
-                    const selected = editInterests.includes(label);
-                    return (
-                      <TouchableOpacity
-                        key={label}
-                        style={[
-                          styles.igEditChip,
-                          selected && styles.igEditChipOn,
-                        ]}
-                        onPress={() => !savingEdit && toggleEditInterest(label)}
-                        activeOpacity={0.8}
-                        disabled={savingEdit}
-                      >
-                        <Text
+                {/* Languages known — floating monochrome pills (multi-select) */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Languages known
+                  </Text>
+                  <Text style={[styles.cpSectionSub, cpRegularFont]}>
+                    Select all that apply
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {LANGUAGE_OPTIONS.map((lang) => {
+                      const selected = editLanguages.includes(lang);
+                      return (
+                        <TouchableOpacity
+                          key={lang}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit && toggleEditLanguage(lang)
+                          }
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: selected }}
                           style={[
-                            styles.igEditChipText,
-                            selected && styles.igEditChipTextOn,
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
                           ]}
                         >
-                          {label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <Ionicons
+                            name={
+                              selected
+                                ? "checkmark-outline"
+                                : "language-outline"
+                            }
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {lang}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </View>
-              </SettingsCard>
-              <SettingsFootnote>
-                Select at least 1 interest to help matches connect with you.
-              </SettingsFootnote>
+
+                {/* Education — floating monochrome pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Education
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {EDUCATION_OPTIONS.map(({ label, icon }) => {
+                      const selected = editEducation === label;
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit &&
+                            setEditEducation(selected ? "" : label)
+                          }
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
+                          ]}
+                        >
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Profession — double-rim input + quick-pick pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Profession
+                  </Text>
+                  <View
+                    style={[
+                      styles.cpInputOuter,
+                      {
+                        borderColor:
+                          editFocusedField === "profession" ||
+                          editProfession.trim().length > 0
+                            ? themeState.dark
+                              ? "#717171"
+                              : "#4A4A4F"
+                            : themeState.dark
+                              ? "#383838"
+                              : "#B8BCC4",
+                        marginBottom: 12,
+                      },
+                    ]}
+                  >
+                    <View style={styles.cpInputInner}>
+                      <TextInput
+                        style={[
+                          styles.cpTextInput,
+                          editProfession.trim().length > 0
+                            ? cpLabelFont
+                            : cpMediumFont,
+                        ]}
+                        value={editProfession}
+                        onChangeText={setEditProfession}
+                        placeholder="e.g. Software Engineer, Student"
+                        placeholderTextColor={tc("#8E8E93", "fg")}
+                        maxLength={80}
+                        editable={!savingEdit}
+                        onFocus={() => setEditFocusedField("profession")}
+                        onBlur={() => setEditFocusedField(null)}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {PROFESSION_SUGGESTIONS.map(({ label, icon }) => {
+                      const selected =
+                        editProfession.trim().toLowerCase() ===
+                        label.toLowerCase();
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit &&
+                            setEditProfession(selected ? "" : label)
+                          }
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
+                          ]}
+                        >
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Looking for — floating monochrome pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Looking for
+                  </Text>
+                  <Text style={[styles.cpSectionSub, cpRegularFont]}>
+                    Pick one
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {GOAL_OPTIONS.map(({ label, icon }) => {
+                      const selected = editGoal === label;
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() => !savingEdit && setEditGoal(label)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
+                          ]}
+                        >
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Discovery distance — floating monochrome pills */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Discovery distance
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {DISTANCE_EDIT_OPTIONS.map((km) => {
+                      const selected = editDistance === km;
+                      return (
+                        <TouchableOpacity
+                          key={km}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() => !savingEdit && setEditDistance(km)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
+                          ]}
+                        >
+                          <Ionicons
+                            name="location-outline"
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {km} km
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Interests — floating monochrome pills with icons */}
+                <View style={styles.cpSection}>
+                  <Text style={[styles.cpSectionTitle, cpLabelFont]}>
+                    Interests
+                  </Text>
+                  <Text style={[styles.cpSectionSub, cpRegularFont]}>
+                    Pick at least 1 to help matches connect with you
+                  </Text>
+                  <View style={styles.cpMonoPillsGrid}>
+                    {INTEREST_OPTIONS.map(({ label, icon }) => {
+                      const selected = editInterests.includes(label);
+                      return (
+                        <TouchableOpacity
+                          key={label}
+                          activeOpacity={0.82}
+                          disabled={savingEdit}
+                          onPress={() =>
+                            !savingEdit && toggleEditInterest(label)
+                          }
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: selected }}
+                          style={[
+                            styles.cpMonoPill,
+                            selected && [
+                              styles.cpMonoPillSelected,
+                              themeState.dark && {
+                                backgroundColor: "#FFFFFF",
+                                borderColor: "#FFFFFF",
+                              },
+                            ],
+                          ]}
+                        >
+                          <Ionicons
+                            name={icon}
+                            size={17}
+                            color={selected ? btnFg() : tc("#111111", "fg")}
+                          />
+                          <Text
+                            style={[
+                              styles.cpMonoPillText,
+                              cpMediumFont,
+                              {
+                                color: selected ? btnFg() : tc("#111111", "fg"),
+                              },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
               </View>
             </ScrollView>
           </KeyboardAvoidingView>
+
+          {/* Sticky sky-blue pill CTA (matches create-profile.tsx) */}
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.cpBottomBar,
+              {
+                paddingBottom:
+                  Math.max(insets.bottom, 14) +
+                  (Platform.OS === "android" ? 10 : 4),
+              },
+            ]}
+          >
+            <FooterTransparentFade
+              lightRgb="255, 255, 255"
+              darkRgb="15, 15, 15"
+              topExtend={30}
+            />
+            <View style={styles.cpBottomBarInner}>
+              <TouchableOpacity
+                onPress={saveEditProfile}
+                disabled={savingEdit}
+                activeOpacity={0.85}
+                style={[
+                  styles.cpPrimaryBtn,
+                  savingEdit && { opacity: 0.65 },
+                ]}
+              >
+                {savingEdit ? (
+                  <ActivityIndicator size="small" color="#16162A" />
+                ) : (
+                  <Text style={[styles.cpPrimaryBtnText, cpLabelFont]}>
+                    Save changes
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
 
           {/* DP bottom sheet — only on Edit Profile (tabs stay hidden) */}
           {photoOptionsVisible ? (
@@ -3096,7 +3944,356 @@ const styles = themedStyles(() =>
     zIndex: 2,
   },
   igEditIdRow: {
-    marginTop: 12,
+    marginTop: 14,
+  },
+  cpEditRoot: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    position: "relative",
+    overflow: "hidden",
+  },
+  cpEditHeaderSafe: {
+    backgroundColor: "#FFFFFF",
+    zIndex: 2,
+  },
+  cpEditHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+    minHeight: 52,
+  },
+  cpEditBackCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(255,255,255,0.92)",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.08)",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000000",
+        shadowOpacity: 0.08,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+      },
+      android: { elevation: 2 },
+      default: {},
+    }),
+  },
+  cpEditTitle: {
+    fontSize: 20,
+    color: "#111111",
+    letterSpacing: -0.4,
+  },
+  cpEditDonePill: {
+    minHeight: 40,
+    minWidth: 72,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: "#9EC5F8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cpEditDoneText: {
+    fontSize: 15,
+    color: "#16162A",
+    letterSpacing: -0.2,
+  },
+  cpEditScroll: {
+    paddingHorizontal: 22,
+    paddingTop: 10,
+  },
+  cpEditCol: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
+  },
+  cpEditAvatarBlock: {
+    alignItems: "center",
+    paddingTop: 10,
+    paddingBottom: 22,
+  },
+  cpEditAvatarTap: {
+    width: 126,
+    height: 126,
+    borderRadius: 63,
+    overflow: "hidden",
+    backgroundColor: "#F7F7F8",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000000",
+        shadowOpacity: 0.08,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+      },
+      android: { elevation: 3 },
+      default: {},
+    }),
+  },
+  cpEditAvatarCircle: {
+    width: 126,
+    height: 126,
+    borderRadius: 63,
+    overflow: "hidden",
+    position: "relative",
+  },
+  cpEditAvatarBusy: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 63,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cpIridescentShadow: {
+    marginTop: 16,
+    borderRadius: 999,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000000",
+        shadowOpacity: 0.08,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+      },
+      android: { elevation: 2 },
+      default: {},
+    }),
+  },
+  cpIridescentBorder: {
+    borderRadius: 999,
+    padding: 2,
+  },
+  cpIridescentInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 999,
+    paddingHorizontal: 22,
+    minHeight: 44,
+  },
+  cpPillEmoji: {
+    fontSize: 16,
+  },
+  cpPillLabel: {
+    fontSize: 15.5,
+    color: "#111111",
+    letterSpacing: -0.2,
+  },
+  cpSection: {
+    marginBottom: 22,
+  },
+  cpRowTwoCol: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 22,
+  },
+  cpFieldLabel: {
+    fontSize: 14,
+    color: "#111111",
+    letterSpacing: -0.2,
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  cpSectionTitle: {
+    fontSize: 22,
+    color: "#111111",
+    letterSpacing: -0.6,
+    marginBottom: 6,
+  },
+  cpSectionSub: {
+    fontSize: 14.5,
+    lineHeight: 20,
+    color: "#6B7280",
+    letterSpacing: -0.15,
+    marginBottom: 12,
+  },
+  cpInputOuter: {
+    borderWidth: 1.8,
+    borderRadius: 20,
+    padding: 2.5,
+    backgroundColor: "#FFFFFF",
+  },
+  cpInputInner: {
+    borderRadius: 17,
+    backgroundColor: "#F7F7F8",
+    minHeight: 54,
+    paddingHorizontal: 18,
+    justifyContent: "center",
+  },
+  cpInputInnerMultiline: {
+    minHeight: 118,
+    paddingVertical: 14,
+    justifyContent: "flex-start",
+  },
+  cpTextInput: {
+    fontSize: 17,
+    color: "#111111",
+    paddingVertical: 10,
+    letterSpacing: -0.25,
+  },
+  cpTextMultiline: {
+    fontSize: 16,
+    lineHeight: 22,
+    minHeight: 90,
+    paddingVertical: 0,
+    textAlignVertical: "top",
+  },
+  cpCharCount: {
+    alignSelf: "flex-end",
+    fontSize: 12.5,
+    color: "#6B7280",
+    marginTop: 6,
+    paddingHorizontal: 4,
+  },
+  cpRefCardList: {
+    gap: 12,
+    marginTop: 4,
+  },
+  cpRefCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    minHeight: 74,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: "rgba(0,0,0,0.06)",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000000",
+        shadowOpacity: 0.05,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+      },
+      android: { elevation: 1.5 },
+      default: {},
+    }),
+  },
+  cpRefCardCompact: {
+    minHeight: 62,
+    paddingVertical: 14,
+  },
+  cpRefCardSelected: {
+    borderColor: btnBg(),
+    borderWidth: 2,
+  },
+  cpRefCardLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    flex: 1,
+    paddingRight: 10,
+  },
+  cpGenderAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cpRefCardTextWrap: {
+    flex: 1,
+  },
+  cpRefCardTitle: {
+    fontSize: 17.5,
+    color: "#111111",
+    letterSpacing: -0.3,
+  },
+  cpRefCardSub: {
+    fontSize: 13,
+    color: "#6B7280",
+    marginTop: 2,
+    letterSpacing: -0.1,
+  },
+  cpSkyCheckCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cpSkyCheckCircleIdle: {
+    borderWidth: 1.6,
+    borderColor: "#CAC4D0",
+    backgroundColor: "#FFFFFF",
+  },
+  cpSkyCheckCircleActive: {
+    backgroundColor: "#8AB8F7",
+  },
+  cpMonoPillsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 4,
+  },
+  cpMonoPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    minHeight: 46,
+    backgroundColor: "#FFFFFF",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.08)",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000000",
+        shadowOpacity: 0.06,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+      },
+      android: { elevation: 1.5 },
+      default: {},
+    }),
+  },
+  cpMonoPillSelected: {
+    backgroundColor: btnBg(),
+    borderColor: btnBg(),
+  },
+  cpMonoPillText: {
+    fontSize: 15,
+    letterSpacing: -0.2,
+  },
+  cpBottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 12,
+    paddingHorizontal: 22,
+    backgroundColor: "transparent",
+  },
+  cpBottomBarInner: {
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
+  },
+  cpPrimaryBtn: {
+    width: "100%",
+    borderRadius: 999,
+    minHeight: 54,
+    backgroundColor: "#9EC5F8",
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cpPrimaryBtnText: {
+    fontSize: 17,
+    color: "#16162A",
+    letterSpacing: -0.2,
+    ...Platform.select({
+      android: { includeFontPadding: false },
+      default: {},
+    }),
   },
   igEditFields: {
     paddingHorizontal: 18,

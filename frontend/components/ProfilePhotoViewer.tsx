@@ -4,12 +4,14 @@ import {
   Dimensions,
   FlatList,
   Modal,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import { resolveMediaUrl } from "../utils/media";
 import MediaImage from "./MediaImage";
 
@@ -39,6 +41,7 @@ function PhotoPager({
   title,
   width,
   height,
+  isDark,
 }: {
   photos: string[];
   initialIndex: number;
@@ -47,7 +50,12 @@ function PhotoPager({
   title: string;
   width: number;
   height: number;
+  isDark: boolean;
 }) {
+  const bg = isDark ? "#000000" : "#FFFFFF";
+  const fg = isDark ? "#FFFFFF" : "#111111";
+  const closeBg = isDark ? "rgba(255,255,255,0.18)" : "#111111";
+  const dotIdle = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.25)";
   const [index, setIndex] = React.useState(initialIndex);
   const listRef = React.useRef<FlatList<string>>(null);
   const startIndex = Math.min(
@@ -77,8 +85,9 @@ function PhotoPager({
     photos.length > 1 ? `${title}  ·  ${index + 1}/${photos.length}` : title;
 
   return (
-    <View style={[styles.overlay, { width, height }]}>
-      <View style={[styles.backdrop, { width, height }]} />
+    <View style={[styles.overlay, { width, height, backgroundColor: bg }]}>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      <View style={[styles.backdrop, { width, height, backgroundColor: bg }]} />
 
       <View style={[styles.stage, { width, height }]} pointerEvents="box-none">
         <FlatList
@@ -88,7 +97,7 @@ function PhotoPager({
           pagingEnabled
           bounces={false}
           showsHorizontalScrollIndicator={false}
-          style={{ width, height }}
+          style={{ width, height, backgroundColor: bg }}
           initialScrollIndex={startIndex > 0 ? startIndex : undefined}
           getItemLayout={(_, i) => ({
             length: width,
@@ -111,7 +120,7 @@ function PhotoPager({
           maxToRenderPerBatch={1}
           removeClippedSubviews={false}
           renderItem={({ item, index: i }) => (
-            <View style={{ width, height, backgroundColor: "#FFFFFF" }}>
+            <View style={{ width, height, backgroundColor: bg }}>
               <MediaImage
                 uri={item}
                 style={{ width, height }}
@@ -125,7 +134,10 @@ function PhotoPager({
         />
 
         <TouchableOpacity
-          style={[styles.closeBtn, { top: Math.max(topInset, 12) + 8 }]}
+          style={[
+            styles.closeBtn,
+            { top: Math.max(topInset, 12) + 8, backgroundColor: closeBg },
+          ]}
           onPress={onClose}
           activeOpacity={0.75}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -134,7 +146,10 @@ function PhotoPager({
         </TouchableOpacity>
 
         <Text
-          style={[styles.headerTitle, { top: Math.max(topInset, 12) + 14 }]}
+          style={[
+            styles.headerTitle,
+            { top: Math.max(topInset, 12) + 14, color: fg },
+          ]}
           numberOfLines={1}
           pointerEvents="none"
         >
@@ -146,7 +161,11 @@ function PhotoPager({
             {photos.map((_, i) => (
               <View
                 key={`dot-${i}`}
-                style={[styles.dot, i === index && styles.dotActive]}
+                style={[
+                  styles.dot,
+                  { backgroundColor: dotIdle },
+                  i === index && [styles.dotActive, { backgroundColor: fg }],
+                ]}
               />
             ))}
           </View>
@@ -165,6 +184,7 @@ export default function ProfilePhotoViewer({
   asOverlay = false,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { isDark } = useAccessibility();
   const [windowSize, setWindowSize] = React.useState(() => {
     const w = Dimensions.get("window");
     return { width: w.width, height: w.height };
@@ -199,6 +219,7 @@ export default function ProfilePhotoViewer({
       title={title.trim() || "Photos"}
       width={windowSize.width}
       height={windowSize.height}
+      isDark={isDark}
     />
   );
 
@@ -212,6 +233,7 @@ export default function ProfilePhotoViewer({
           {
             width: windowSize.width,
             height: windowSize.height,
+            backgroundColor: isDark ? "#000000" : "#FFFFFF",
           },
         ]}
         collapsable={false}

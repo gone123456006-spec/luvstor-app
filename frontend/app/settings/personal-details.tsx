@@ -12,6 +12,7 @@ import {
 } from "../../components/SettingsGroupedUI";
 import { useAuth } from "../../contexts/AuthContext";
 import { useResponsive } from "../../hooks/useResponsive";
+import { getLocalProfile, type StoredProfile } from "../../utils/auth";
 import { getCachedProfile } from "../../utils/profileCache";
 import { statusBarStyle, themedStyles } from "../../utils/theme";
 
@@ -20,8 +21,31 @@ export default function PersonalDetailsScreen() {
   const { bottomInset } = useResponsive();
   const { user } = useAuth();
   const cached = getCachedProfile();
-  const name = String(user?.name || cached?.profile?.name || "").trim() || "—";
+  const [localProfile, setLocalProfile] = React.useState<StoredProfile | null>(
+    () => (cached?.profile as StoredProfile | null) ?? null,
+  );
+
+  React.useEffect(() => {
+    let active = true;
+    void getLocalProfile(user?.email).then((p) => {
+      if (active && p) setLocalProfile(p);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.email]);
+
+  const profileData = localProfile ?? (cached?.profile as StoredProfile | null);
+  const name = String(user?.name || profileData?.name || "").trim() || "—";
   const email = String(user?.email || "").trim() || "—";
+  const religion = String(profileData?.religion || "").trim() || "—";
+  const maritalStatus = String(profileData?.maritalStatus || "").trim() || "—";
+  const languagesText =
+    Array.isArray(profileData?.languages) && profileData.languages.length > 0
+      ? profileData.languages.join(", ")
+      : "—";
+  const education = String(profileData?.education || "").trim() || "—";
+  const profession = String(profileData?.profession || "").trim() || "—";
 
   return (
     <SafeAreaView
@@ -49,6 +73,18 @@ export default function PersonalDetailsScreen() {
             Luvstor uses this information to verify your identity and to keep
             our community safe.
           </SettingsFootnote>
+
+          <SettingsCard style={styles.groupSpaced}>
+            <SettingsRow label="Religion" value={religion} />
+            <SettingsDivider />
+            <SettingsRow label="Relationship status" value={maritalStatus} />
+            <SettingsDivider />
+            <SettingsRow label="Languages" value={languagesText} />
+            <SettingsDivider />
+            <SettingsRow label="Education" value={education} />
+            <SettingsDivider />
+            <SettingsRow label="Profession" value={profession} />
+          </SettingsCard>
 
           <SettingsCard style={styles.groupSpaced}>
             <SettingsRow

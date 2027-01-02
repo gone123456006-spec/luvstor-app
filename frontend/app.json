@@ -2,7 +2,7 @@
   "expo": {
     "name": "Luvstor",
     "slug": "luvstor",
-    "version": "1.0.9",
+    "version": "1.0.11",
     "orientation": "default",
     "icon": "./assets/images/app-icon.png",
     "scheme": "luvstor",
@@ -23,7 +23,7 @@
     },
     "android": {
       "package": "com.luvstor.app",
-      "versionCode": 11,
+      "versionCode": 13,
       "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {

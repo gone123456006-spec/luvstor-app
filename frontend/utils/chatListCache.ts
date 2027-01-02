@@ -10,6 +10,11 @@ export type ConversationItem = {
   isOnline: boolean;
   lastMessage: string;
   lastMessageAt: number;
+  lastMessageId?: string;
+  lastMessageFromMe?: boolean;
+  lastMessageDelivered?: boolean;
+  lastMessageRead?: boolean;
+  lastMessageUndelivered?: boolean;
   unread: number;
   category: ChatCategory;
   relationshipStatus?: string;

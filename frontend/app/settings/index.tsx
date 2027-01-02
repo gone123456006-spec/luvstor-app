@@ -75,7 +75,14 @@ export default function SettingsScreen() {
     >
       <StatusBar barStyle={statusBarStyle()} />
 
-      <SettingsHeader title="Settings" onBack={() => router.back()} />
+      <SettingsHeader
+        title="Settings"
+        onBack={() =>
+          router.canGoBack()
+            ? router.back()
+            : router.replace("/(tabs)/profile" as any)
+        }
+      />
 
       <ScrollView
         showsVerticalScrollIndicator={false}

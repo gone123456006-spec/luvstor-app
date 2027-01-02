@@ -123,7 +123,7 @@ export class ApiError extends Error {
   }
 }
 
-type SessionInvalidHandler = (code?: string) => void;
+type SessionInvalidHandler = (code?: string, token?: string) => void;
 let onSessionInvalid: SessionInvalidHandler | null = null;
 
 /** Register a handler for DEVICE_MISMATCH / revoked sessions */
@@ -212,7 +212,13 @@ async function apiFetch(
 }
 
 function bearerFrom(headers: RequestInit['headers']): string | null {
-  const raw = (headers as Record<string, string> | undefined)?.Authorization || '';
+  if (!headers) return null;
+  if (headers instanceof Headers) {
+    const raw = headers.get('authorization') || '';
+    return raw.startsWith('Bearer ') ? raw.slice(7) : null;
+  }
+  const map = headers as Record<string, string>;
+  const raw = map.Authorization || map.authorization || '';
   return raw.startsWith('Bearer ') ? raw.slice(7) : null;
 }
 
@@ -224,9 +230,50 @@ async function isCurrentToken(token: string): Promise<boolean> {
   }
 }
 
-/** Only replace the token the request was made with — never a newer session's. */
+function decodeJwtIdentity(token: string): { userId: string; deviceId: string } | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const raw = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = raw.length % 4 === 0 ? '' : '='.repeat(4 - (raw.length % 4));
+    const b64 = raw + pad;
+    let json = '';
+    if (typeof globalThis.atob === 'function') {
+      json = globalThis.atob(b64);
+    } else {
+      const Buf = (globalThis as { Buffer?: { from: (s: string, enc: string) => { toString: (enc: string) => string } } }).Buffer ?? null;
+      if (!Buf) return null;
+      json = Buf.from(b64, 'base64').toString('utf8');
+    }
+    const payload = JSON.parse(json) as { userId?: unknown; deviceId?: unknown };
+    const userId = String(payload?.userId || '').trim();
+    const deviceId = String(payload?.deviceId || '').trim();
+    if (!userId || !deviceId) return null;
+    return { userId, deviceId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Guard against stale/cached `X-Auth-Token` headers (e.g. iOS NSURLCache)
+ * overwriting the active account's JWT with a different user or device token.
+ */
+export function shouldAcceptRenewedToken(usedToken: string, renewed: string): boolean {
+  if (!usedToken || !renewed || usedToken === renewed) return false;
+  const used = decodeJwtIdentity(usedToken);
+  const next = decodeJwtIdentity(renewed);
+  if (!used || !next) return false;
+  return used.userId === next.userId && used.deviceId === next.deviceId;
+}
+
+/** Only replace the token the request was made with — and only for the same user & device. */
 async function storeRenewedToken(usedToken: string, renewed: string): Promise<void> {
   try {
+    if (!shouldAcceptRenewedToken(usedToken, renewed)) {
+      console.warn('[Auth] Ignored mismatched X-Auth-Token renewal header');
+      return;
+    }
     if (await isCurrentToken(usedToken)) {
       await writeAuthToken(renewed);
     }
@@ -267,10 +314,25 @@ async function apiFetchUncoalesced(
 ) {
   await waitForRemoteServerHydration();
   const baseHeaders = options.headers;
-  const withVersion =
+  const usedToken = bearerFrom(baseHeaders);
+  const isAuthGet =
+    Boolean(usedToken) && (options.method || 'GET').toUpperCase() === 'GET';
+  const withVersion: RequestInit =
     !baseHeaders || (typeof baseHeaders === 'object' && !Array.isArray(baseHeaders) && !(baseHeaders instanceof Headers))
-      ? { ...options, headers: { ...appVersionHeaders(), ...((baseHeaders as Record<string, string>) || {}) } }
-      : options;
+      ? {
+          ...options,
+          ...(isAuthGet ? { cache: 'no-store' as RequestCache } : {}),
+          headers: {
+            ...appVersionHeaders(),
+            ...(isAuthGet
+              ? { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' }
+              : {}),
+            ...((baseHeaders as Record<string, string>) || {}),
+          },
+        }
+      : isAuthGet
+        ? { ...options, cache: 'no-store' as RequestCache }
+        : options;
 
   const prevBase = getApiBase();
   let res: Response;
@@ -301,11 +363,6 @@ async function apiFetchUncoalesced(
     }
   }
 
-  const usedToken = bearerFrom(options.headers);
-
-  const renewed = res.headers?.get?.('x-auth-token');
-  if (renewed && usedToken) void storeRenewedToken(usedToken, renewed);
-
   let data: Record<string, unknown> = {};
   try {
     data = await res.json();
@@ -317,12 +374,15 @@ async function apiFetchUncoalesced(
     const code = typeof data.code === 'string' ? data.code : undefined;
     const message = (data.error as string) || `Request failed (${res.status})`;
 
-    if (code === 'DEVICE_MISMATCH') {
-      onSessionInvalid?.(code);
-    } else if (code === 'INVALID_TOKEN' && usedToken && (await isCurrentToken(usedToken))) {
-      // Expired / revoked session: send the user to login instead of leaving
-      // every screen silently failing.
-      onSessionInvalid?.(code);
+    if (
+      (code === 'DEVICE_MISMATCH' || code === 'INVALID_TOKEN') &&
+      usedToken &&
+      (await isCurrentToken(usedToken))
+    ) {
+      // Only invalidate when the failed request carried the currently active
+      // session token — never let a stale request from a prior account wipe a
+      // brand-new login.
+      onSessionInvalid?.(code, usedToken);
     }
 
     throw new ApiError(
@@ -331,6 +391,10 @@ async function apiFetchUncoalesced(
       code,
     );
   }
+
+  const renewed = res.headers?.get?.('x-auth-token');
+  if (renewed && usedToken) void storeRenewedToken(usedToken, renewed);
+
   return data;
 }
 

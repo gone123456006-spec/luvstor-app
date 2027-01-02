@@ -18,6 +18,10 @@ export type ChatPreviewPatch = {
   /** Omit to leave the existing preview text unchanged (e.g. resetUnread only) */
   lastMessage?: string;
   lastMessageAt?: number;
+  lastMessageId?: string;
+  delivered?: boolean;
+  read?: boolean;
+  undelivered?: boolean;
   incrementUnread?: boolean;
   resetUnread?: boolean;
   fromMe?: boolean;
@@ -138,7 +142,16 @@ export function applyChatListPreviewPatch(
   const rowUpdate: Partial<ConversationItem> = {
     unread: unreadFor(existing?.unread ?? 0),
     ...(touchPreview && lastMessage != null
-      ? { lastMessage, lastMessageAt: at }
+      ? {
+          lastMessage,
+          lastMessageAt: at,
+          lastMessageFromMe: !!patch.fromMe,
+          ...(patch.lastMessageId ? { lastMessageId: patch.lastMessageId } : null),
+          lastMessageDelivered:
+            !!patch.delivered || !!patch.read,
+          lastMessageRead: !!patch.read,
+          lastMessageUndelivered: !!patch.undelivered,
+        }
       : null),
     ...(isUsableName(peer.name) ? { name: peer.name! } : null),
     ...(isUsablePhoto(peer.photo)
@@ -182,6 +195,11 @@ export function applyChatListPreviewPatch(
         isOnline: false,
         lastMessage: lastMessage || 'Message',
         lastMessageAt: at,
+        lastMessageFromMe: !!patch.fromMe,
+        ...(patch.lastMessageId ? { lastMessageId: patch.lastMessageId } : null),
+        lastMessageDelivered: !!patch.delivered || !!patch.read,
+        lastMessageRead: !!patch.read,
+        lastMessageUndelivered: !!patch.undelivered,
         unread: patch.incrementUnread ? 1 : 0,
         category: 'stranger',
       };
@@ -218,6 +236,75 @@ export function applyChatListPreviewPatch(
       ),
     }),
     archiveRows: snapshot.archiveRows || [],
+  };
+}
+
+/**
+ * Monotonically upgrade delivery/read receipts for the sender's last message
+ * across all chat-list buckets (single gray → double gray → double blue).
+ */
+export function applyChatListReceiptPatch(
+  snapshot: Pick<
+    ChatListSnapshot,
+    'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+  >,
+  receipt: {
+    otherUserId: string;
+    messageIds?: string[];
+    delivered?: boolean;
+    read?: boolean;
+  },
+): Pick<
+  ChatListSnapshot,
+  'conversations' | 'friendRows' | 'requestRows' | 'onlineRows' | 'archiveRows'
+> {
+  const targetId = String(receipt.otherUserId || '').trim();
+  if (!targetId) return snapshot;
+  const idSet =
+    Array.isArray(receipt.messageIds) && receipt.messageIds.length
+      ? new Set(receipt.messageIds.map(String))
+      : null;
+
+  const updateList = (rows: ConversationItem[]): ConversationItem[] => {
+    let changed = false;
+    const next = rows.map((row) => {
+      if (row.otherId !== targetId) return row;
+      if (!row.lastMessageFromMe) return row;
+      if (idSet && row.lastMessageId && !idSet.has(row.lastMessageId)) {
+        return row;
+      }
+      const nextRead = !!(row.lastMessageRead || receipt.read);
+      const nextDelivered = !!(
+        row.lastMessageDelivered ||
+        row.lastMessageRead ||
+        receipt.delivered ||
+        receipt.read
+      );
+      const nextUndelivered = nextDelivered || nextRead ? false : row.lastMessageUndelivered;
+      if (
+        nextRead === !!row.lastMessageRead &&
+        nextDelivered === !!row.lastMessageDelivered &&
+        nextUndelivered === row.lastMessageUndelivered
+      ) {
+        return row;
+      }
+      changed = true;
+      return {
+        ...row,
+        lastMessageDelivered: nextDelivered,
+        lastMessageRead: nextRead,
+        lastMessageUndelivered: nextUndelivered,
+      };
+    });
+    return changed ? next : rows;
+  };
+
+  return {
+    conversations: updateList(snapshot.conversations),
+    friendRows: updateList(snapshot.friendRows),
+    requestRows: updateList(snapshot.requestRows),
+    onlineRows: updateList(snapshot.onlineRows),
+    archiveRows: updateList(snapshot.archiveRows || []),
   };
 }
 

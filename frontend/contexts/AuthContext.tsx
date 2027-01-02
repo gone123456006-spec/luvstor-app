@@ -28,7 +28,7 @@ import {
   syncDeviceSessionIfNeeded,
 } from '../utils/auth';
 import { AUTH_USER_KEY, setOnSessionInvalid } from '../utils/api';
-import { clearAuthToken } from '../utils/tokenStore';
+import { clearAuthToken, readAuthToken } from '../utils/tokenStore';
 import {
   clearLegacyGlobalStorage,
   purgeAccountChatDiskCaches,
@@ -43,6 +43,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   refreshSession: () => Promise<void>;
   loginWithToken: (token: string, user: AuthUser) => Promise<AuthUser>;
+  markSessionProfileComplete: () => void;
   signOut: () => Promise<void>;
 };
 
@@ -88,6 +89,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     try {
+      // Immediately reflect any stored session before slower background syncs.
+      const immediate = await getCurrentAuthUser();
+      setUser(immediate);
+
       // The splash stays up until this finishes — never let a slow network or
       // storage call keep the app from opening.
       await withTimeout(syncDeviceSessionIfNeeded(), STARTUP_STEP_TIMEOUT_MS, undefined);
@@ -102,7 +107,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(current);
     } catch (err) {
       console.warn('[Auth] Error loading session:', err);
-      setUser(null);
+      const tokenStillPresent = await readAuthToken().catch(() => null);
+      if (!tokenStillPresent) {
+        setUser(null);
+      }
     } finally {
       bump();
       setIsInitialized(true);
@@ -132,6 +140,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [bump]
   );
 
+  const markSessionProfileComplete = useCallback(() => {
+    setUser((prev) => (prev ? { ...prev, profileComplete: true } : prev));
+    bump();
+  }, [bump]);
+
   const signOut = useCallback(async () => {
     await logout();
     setUser(null);
@@ -140,8 +153,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // When another device took over or server revoked this device, clear local session
   React.useEffect(() => {
-    setOnSessionInvalid(() => {
+    setOnSessionInvalid((_code, failedToken) => {
       void (async () => {
+        if (failedToken) {
+          const activeToken = await readAuthToken().catch(() => null);
+          if (activeToken && activeToken !== failedToken) return;
+        }
         await clearLocalSessionOnly();
         setUser(null);
         bump();
@@ -156,9 +173,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       refreshSession,
       loginWithToken,
+      markSessionProfileComplete,
       signOut,
     }),
-    [sessionVersion, user, refreshSession, loginWithToken, signOut]
+    [
+      sessionVersion,
+      user,
+      refreshSession,
+      loginWithToken,
+      markSessionProfileComplete,
+      signOut,
+    ]
   );
 
   if (!isInitialized) {

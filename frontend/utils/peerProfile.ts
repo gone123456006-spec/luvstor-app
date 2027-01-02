@@ -94,7 +94,7 @@ const peerById = new Map<string, PeerProfileFields & { at: number }>();
 
 export function rememberPeerProfile(
   userId: string,
-  fields: PeerProfileFields,
+  fields: PeerProfileFields & { clearPhoto?: boolean },
 ): PeerProfileFields {
   const id = String(userId || '');
   if (!id) return { name: 'User', photo: '', gender: '' };

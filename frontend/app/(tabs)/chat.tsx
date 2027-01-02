@@ -241,24 +241,32 @@ function archivedApiToItem(c: any, myId: string): ConversationItem | null {
   const safeOther =
     !profileId || profileId === otherId ? other : {};
   const remembered = getRememberedPeerProfile(otherId);
+  const clearPhoto =
+    privacyHidden ||
+    ("photo" in safeOther &&
+      safeOther.photo !== undefined &&
+      !isUsablePhoto(safeOther.photo));
   const peer = mergePeerProfile(
     otherId,
     remembered || {},
     otherId,
     {
       name: safeOther.name,
-      photo: privacyHidden ? "" : safeOther.photo,
+      photo: privacyHidden || clearPhoto ? "" : safeOther.photo,
       gender: safeOther.gender,
-      clearPhoto: privacyHidden,
+      clearPhoto,
     },
   );
-  if (!privacyHidden && (isUsableName(peer.name) || isUsablePhoto(peer.photo))) {
-    rememberPeerProfile(otherId, peer);
+  if (
+    !privacyHidden &&
+    (clearPhoto || isUsableName(peer.name) || isUsablePhoto(peer.photo))
+  ) {
+    rememberPeerProfile(otherId, { ...peer, clearPhoto });
   }
   return {
     otherId,
     name: peer.name || "User",
-    photo: privacyHidden ? "" : peer.photo || "",
+    photo: privacyHidden || clearPhoto ? "" : peer.photo || "",
     gender: peer.gender || "",
     isOnline: !!safeOther.isOnline,
     lastMessage:
@@ -277,6 +285,11 @@ function archivedApiToItem(c: any, myId: string): ConversationItem | null {
     lastMessageAt: new Date(
       msg?.createdAt || c.archivedAt || Date.now(),
     ).getTime(),
+    lastMessageId: msg?._id ? String(msg._id) : undefined,
+    lastMessageFromMe: msg ? String(msg.senderId) === myId : false,
+    lastMessageDelivered: !!(msg && (msg.delivered || msg.read) && !msg.undelivered),
+    lastMessageRead: !!(msg && msg.read && !msg.undelivered),
+    lastMessageUndelivered: !!msg?.undelivered,
     unread: typeof c.unreadCount === "number" ? c.unreadCount : 0,
     category: (c.category as ChatCategory) || "stranger",
     relationshipStatus: c.friendshipStatus || "none",
@@ -333,25 +346,33 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
   const blockedEither = !!c.iBlocked || !!c.theyBlocked;
 
   const remembered = getRememberedPeerProfile(otherId);
+  const clearPhoto =
+    privacyHidden ||
+    ("photo" in safeOther &&
+      safeOther.photo !== undefined &&
+      !isUsablePhoto(safeOther.photo));
   const peer = mergePeerProfile(
     otherId,
     remembered || {},
     otherId,
     {
       name: safeOther.name,
-      photo: privacyHidden ? "" : safeOther.photo,
+      photo: privacyHidden || clearPhoto ? "" : safeOther.photo,
       gender: safeOther.gender,
-      clearPhoto: privacyHidden,
+      clearPhoto,
     },
   );
-  if (!privacyHidden && (isUsableName(peer.name) || isUsablePhoto(peer.photo))) {
-    rememberPeerProfile(otherId, peer);
+  if (
+    !privacyHidden &&
+    (clearPhoto || isUsableName(peer.name) || isUsablePhoto(peer.photo))
+  ) {
+    rememberPeerProfile(otherId, { ...peer, clearPhoto });
   }
 
   return {
     otherId,
     name: peer.name || "User",
-    photo: privacyHidden ? "" : peer.photo || "",
+    photo: privacyHidden || clearPhoto ? "" : peer.photo || "",
     gender: peer.gender || "",
     isOnline: blockedEither ? false : !!safeOther.isOnline,
     lastMessage:
@@ -380,6 +401,11 @@ function apiConversationToItem(c: any, myId: string): ConversationItem | null {
     lastMessageAt: Number.isFinite(new Date(msg.createdAt).getTime())
       ? new Date(msg.createdAt).getTime()
       : Date.now(),
+    lastMessageId: msg?._id ? String(msg._id) : undefined,
+    lastMessageFromMe: String(msg.senderId) === myId,
+    lastMessageDelivered: !!(msg && (msg.delivered || msg.read) && !msg.undelivered),
+    lastMessageRead: !!(msg && msg.read && !msg.undelivered),
+    lastMessageUndelivered: !!msg?.undelivered,
     unread: c.unreadCount || 0,
     pinned: !!c.pinned,
     pinnedAt: c.pinnedAt || null,
@@ -453,10 +479,10 @@ const ChatRowItem = React.memo(function ChatRowItem({
         activeOpacity={0.75}
       >
         {updating ? (
-          <ActivityIndicator size="small" color={C.purple} />
+          <ActivityIndicator size="small" color="#000000" />
         ) : (
           <>
-            <Ionicons name="heart-outline" size={14} color={C.purple} />
+            <Ionicons name="heart-outline" size={14} color="#000000" />
             <Text style={styles.likeBackText}>
               {item.requestType === "mutual_match" ? "Accept" : "Like back"}
             </Text>
@@ -563,15 +589,36 @@ const ChatRowItem = React.memo(function ChatRowItem({
           ) : null}
         </View>
         <View style={styles.chatRow}>
-          <Text
-            style={[
-              styles.lastMessage,
-              item.unread > 0 && styles.lastMessageUnread,
-            ]}
-            numberOfLines={1}
-          >
-            {item.lastMessage}
-          </Text>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", marginRight: 6 }}>
+            {item.lastMessageFromMe && activeFilter !== "Request" ? (
+              item.lastMessageUndelivered ||
+              (!item.lastMessageDelivered && !item.lastMessageRead) ? (
+                <Ionicons
+                  name="checkmark"
+                  size={14}
+                  color={tc("#8696A0", "fg")}
+                  style={{ marginRight: 3 }}
+                />
+              ) : (
+                <Ionicons
+                  name="checkmark-done"
+                  size={15}
+                  color={item.lastMessageRead ? "#53BDEB" : tc("#8696A0", "fg")}
+                  style={{ marginRight: 3 }}
+                />
+              )
+            ) : null}
+            <Text
+              style={[
+                styles.lastMessage,
+                item.unread > 0 && styles.lastMessageUnread,
+                { flex: 1, marginRight: 0 },
+              ]}
+              numberOfLines={1}
+            >
+              {item.lastMessage}
+            </Text>
+          </View>
           {activeFilter !== "Request" ? trailing : null}
         </View>
       </View>
@@ -876,23 +923,24 @@ export default function ChatScreen() {
       for (const row of next) {
         if (skip.has(row.otherId) || deleted.has(row.otherId)) continue;
         const local = prevMap.get(row.otherId);
-        // Profile: prefer API when valid; never let stale local wrong name/DP win
+        // Profile: server row is authoritative — clear DP when server returns empty
+        const clearPhoto = !!row.privacyHidden || !isUsablePhoto(row.photo);
         const peer = mergePeerProfile(
           row.otherId,
           { name: local?.name, photo: local?.photo, gender: local?.gender },
           row.otherId,
           {
             name: row.name,
-            photo: row.privacyHidden ? "" : row.photo,
+            photo: clearPhoto ? "" : row.photo,
             gender: row.gender,
-            clearPhoto: !!row.privacyHidden,
+            clearPhoto,
           },
         );
         if (
           !row.privacyHidden &&
-          (isUsableName(peer.name) || isUsablePhoto(peer.photo))
+          (clearPhoto || isUsableName(peer.name) || isUsablePhoto(peer.photo))
         ) {
-          rememberPeerProfile(row.otherId, peer);
+          rememberPeerProfile(row.otherId, { ...peer, clearPhoto });
         }
 
         if (local && (local.lastMessageAt || 0) > (row.lastMessageAt || 0)) {
@@ -901,17 +949,44 @@ export default function ChatScreen() {
             ...row,
             lastMessage: local.lastMessage || row.lastMessage,
             lastMessageAt: local.lastMessageAt,
+            lastMessageId: local.lastMessageId || row.lastMessageId,
+            lastMessageFromMe:
+              local.lastMessageFromMe ?? row.lastMessageFromMe,
+            lastMessageDelivered:
+              local.lastMessageFromMe
+                ? !!(local.lastMessageDelivered || local.lastMessageRead)
+                : row.lastMessageDelivered,
+            lastMessageRead:
+              local.lastMessageFromMe
+                ? !!local.lastMessageRead
+                : row.lastMessageRead,
+            lastMessageUndelivered:
+              local.lastMessageFromMe
+                ? local.lastMessageUndelivered
+                : row.lastMessageUndelivered,
             unread: Math.max(local.unread || 0, row.unread || 0),
             name: peer.name || row.name,
-            photo: row.privacyHidden ? "" : peer.photo || row.photo,
+            photo: clearPhoto ? "" : peer.photo || row.photo,
             gender: peer.gender || row.gender,
             isOnline: row.isOnline,
           });
         } else if (local) {
+          const sameMsg =
+            !!local.lastMessageId &&
+            !!row.lastMessageId &&
+            local.lastMessageId === row.lastMessageId;
+          const nextRead = sameMsg
+            ? !!(local.lastMessageRead || row.lastMessageRead)
+            : !!row.lastMessageRead;
+          const nextDelivered = sameMsg
+            ? !!(local.lastMessageDelivered || row.lastMessageDelivered || nextRead)
+            : !!(row.lastMessageDelivered || nextRead);
           map.set(row.otherId, {
             ...row,
+            lastMessageDelivered: nextDelivered,
+            lastMessageRead: nextRead,
             name: peer.name || row.name,
-            photo: row.privacyHidden ? "" : peer.photo || row.photo,
+            photo: clearPhoto ? "" : peer.photo || row.photo,
             gender: peer.gender || row.gender,
             // API caught up on time — still never drop a higher live unread
             unread: Math.max(local.unread || 0, row.unread || 0),
@@ -920,7 +995,7 @@ export default function ChatScreen() {
           map.set(row.otherId, {
             ...row,
             name: peer.name || row.name,
-            photo: row.privacyHidden ? "" : peer.photo || row.photo,
+            photo: clearPhoto ? "" : peer.photo || row.photo,
             gender: peer.gender || row.gender,
           });
         }
@@ -1903,25 +1978,32 @@ export default function ChatScreen() {
     const uid = String(lastProfileUpdate.userId);
     const patch = (item: ConversationItem): ConversationItem => {
       if (item.otherId !== uid) return item;
-      const privacy = !!item.privacyHidden || !!item.theyBlocked;
+      const privacy =
+        !!item.privacyHidden ||
+        !!item.theyBlocked ||
+        !!lastProfileUpdate.privacyHidden;
+      const clearPhoto =
+        privacy ||
+        (lastProfileUpdate.photo !== undefined &&
+          lastProfileUpdate.photo !== null &&
+          !String(lastProfileUpdate.photo || "").trim());
       const peer = mergePeerProfile(uid, item, uid, {
         name: lastProfileUpdate.name,
         photo: lastProfileUpdate.photo,
         gender: lastProfileUpdate.gender,
         // Only clear DP when server explicitly sent empty photo (removal)
-        clearPhoto:
-          privacy ||
-          (lastProfileUpdate.photo !== undefined &&
-            lastProfileUpdate.photo !== null &&
-            !String(lastProfileUpdate.photo || "").trim()),
+        clearPhoto,
       });
-      if (!privacy && (isUsableName(peer.name) || isUsablePhoto(peer.photo))) {
-        rememberPeerProfile(uid, peer);
+      if (
+        !privacy &&
+        (clearPhoto || isUsableName(peer.name) || isUsablePhoto(peer.photo))
+      ) {
+        rememberPeerProfile(uid, { ...peer, clearPhoto });
       }
       return {
         ...item,
         name: peer.name || item.name,
-        photo: privacy ? "" : peer.photo || item.photo,
+        photo: privacy || clearPhoto ? "" : peer.photo || item.photo,
         gender: peer.gender || item.gender,
       };
     };
@@ -2653,10 +2735,10 @@ export default function ChatScreen() {
         activeOpacity={0.75}
       >
         {updatingId === item.otherId ? (
-          <ActivityIndicator size="small" color={C.purple} />
+          <ActivityIndicator size="small" color="#000000" />
         ) : (
           <>
-            <Ionicons name="heart-outline" size={14} color={C.purple} />
+            <Ionicons name="heart-outline" size={14} color="#000000" />
             <Text style={styles.likeBackText}>
               {item.requestType === "mutual_match" ? "Accept" : "Like back"}
             </Text>
@@ -3584,25 +3666,25 @@ const styles = themedStyles(() =>
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: C.purpleSoft,
+    backgroundColor: C.pill,
     alignItems: "center",
     justifyContent: "center",
   },
   likeBackButton: {
     height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    backgroundColor: C.purpleMid,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: "#9EC5F8",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
   },
   likeBackText: {
-    color: C.purple,
-    fontSize: 12,
+    color: "#16162A",
+    fontSize: 12.5,
     fontWeight: "600",
-    letterSpacing: 0.1,
+    letterSpacing: -0.1,
   },
   unlikeButton: {
     height: 32,
