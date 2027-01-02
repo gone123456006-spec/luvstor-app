@@ -77,7 +77,7 @@ router.post('/keys/register', auth, e2eeLimiter, async (req, res) => {
 
     const cleanOpks = [];
     const seen = new Set();
-    for (const k of rawOpks.slice(0, 100)) {
+    for (const k of rawOpks.slice(0, 200)) {
       const keyId = Math.trunc(Number(k?.keyId));
       const publicKey = String(k?.publicKey || '').trim();
       if (!Number.isFinite(keyId) || seen.has(keyId) || !isValidKeyBase64(publicKey, 32)) {
@@ -127,10 +127,24 @@ router.post('/keys/register', auth, e2eeLimiter, async (req, res) => {
     );
 
     if (!identityChanged && cleanOpks.length) {
-      const existingIds = new Set((doc.oneTimePreKeys || []).map((k) => k.keyId));
-      const toAppend = cleanOpks.filter((k) => !existingIds.has(k.keyId));
-      if (toAppend.length) {
-        doc.oneTimePreKeys = [...(doc.oneTimePreKeys || []), ...toAppend].slice(-200);
+      const prevOpks = Array.isArray(doc.oneTimePreKeys) ? doc.oneTimePreKeys : [];
+      const prevMaxKeyId = prevOpks.reduce(
+        (max, k) => Math.max(max, Number(k.keyId) || 0),
+        0,
+      );
+      const clientOpkMap = new Map(cleanOpks.map((k) => [k.keyId, k.publicKey]));
+      // Prune orphan server OPKs whose private keys no longer exist on the device.
+      const keptExisting = prevOpks.filter(
+        (k) => clientOpkMap.get(k.keyId) === k.publicKey,
+      );
+      const keptIds = new Set(keptExisting.map((k) => k.keyId));
+      const toAppend = cleanOpks.filter(
+        (k) =>
+          !keptIds.has(k.keyId) &&
+          (k.keyId > prevMaxKeyId || keptExisting.length === 0),
+      );
+      if (keptExisting.length !== prevOpks.length || toAppend.length > 0) {
+        doc.oneTimePreKeys = [...keptExisting, ...toAppend].slice(-200);
         await doc.save();
       }
     }

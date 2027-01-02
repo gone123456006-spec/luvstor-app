@@ -661,6 +661,11 @@ test('Live 3-user + multi-device E2EE, revocation, WhatsApp features, groups, an
   });
   assert.equal(sendEncRes.status, 200);
   const sentMsg = await sendEncRes.json();
+  assert.ok(
+    Array.isArray(sentMsg.encryptedPayloads) &&
+      sentMsg.encryptedPayloads.every((p) => String(p.recipientUserId) === USER_A),
+    'POST /api/chat/send response must scope encryptedPayloads strictly to sender',
+  );
   const storedMsg = messages.find((m) => String(m._id) === String(sentMsg._id));
   assert.equal(storedMsg.text, '', 'server must strip plaintext when isEncrypted=true');
   assert.equal(storedMsg.delivered, false, 'server must never prematurely mark delivered=true');
@@ -737,6 +742,37 @@ test('Live 3-user + multi-device E2EE, revocation, WhatsApp features, groups, an
   assert.equal(pinConvA.status, 200);
   assert.equal((await pinConvA.json()).pinned, true);
 
+  const metaA = await (await fetch(`${base}/api/chat/meta/${USER_B}`, {
+    headers: { Authorization: `Bearer ${tokA}` },
+  })).json();
+  assert.equal(metaA.pinned, true, 'GET /api/chat/meta/:otherUserId must return pinned: true');
+
+  // Archived list scopes lastMessage.encryptedPayloads strictly to viewerId
+  const csAB = getOrCreateCS(USER_A, USER_B);
+  csAB.archived = true;
+  csAB.archivedAt = new Date();
+  const archivedA = await (await fetch(`${base}/api/chat/archived`, {
+    headers: { Authorization: `Bearer ${tokA}` },
+  })).json();
+  if (Array.isArray(archivedA) && archivedA[0]?.lastMessage?.encryptedPayloads) {
+    assert.ok(
+      archivedA[0].lastMessage.encryptedPayloads.every((p) => String(p.recipientUserId) === USER_A),
+      'GET /api/chat/archived must scope encryptedPayloads strictly to viewer',
+    );
+  }
+  csAB.archived = false;
+  csAB.archivedAt = null;
+
+  // Forward enforces token/limit checks
+  chatTokens.ensureChatSession = async () => ({ ok: false, code: 'DAILY_CHAT_LIMIT', message: 'Limit reached' });
+  const fwdBlocked = await fetch(`${base}/api/chat/forward`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokA}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUserId: USER_C, text: 'blocked-fwd', type: 'text' }),
+  });
+  assert.equal(fwdBlocked.status, 402, 'POST /api/chat/forward must enforce ensureChatSession');
+  chatTokens.ensureChatSession = async () => ({ ok: true });
+
   const fwdRes = await fetch(`${base}/api/chat/forward`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${tokA}`, 'Content-Type': 'application/json' },
@@ -805,4 +841,73 @@ test('Live 3-user + multi-device E2EE, revocation, WhatsApp features, groups, an
     headers: { Authorization: `Bearer ${tokB1}` },
   });
   assert.equal(bAfterBan.status, 401, 'revoked/banned user token must be rejected immediately');
+});
+
+test('flushOutbox is strictly account-scoped and never flushes another user messages', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const Module = require('node:module');
+  const feRoot = path.resolve(__dirname, '../../frontend');
+  const ts = require(path.join(feRoot, 'node_modules/typescript'));
+  const origResolve = Module._resolveFilename;
+  const origTsExt = require.extensions['.ts'];
+  const kv = new Map();
+
+  require.cache['mock-ob-async'] = {
+    id: 'mock-ob-async',
+    filename: 'mock-ob-async',
+    loaded: true,
+    exports: {
+      __esModule: true,
+      default: {
+        getItem: async (k) => (kv.has(k) ? kv.get(k) : null),
+        setItem: async (k, v) => { kv.set(k, v); },
+        removeItem: async (k) => { kv.delete(k); },
+      },
+    },
+  };
+  Module._resolveFilename = function (req, parent, isMain, opts) {
+    if (req === '@react-native-async-storage/async-storage') return 'mock-ob-async';
+    return origResolve.call(this, req, parent, isMain, opts);
+  };
+  require.extensions['.ts'] = (mod, filename) => {
+    const src = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    mod._compile(out, filename);
+  };
+
+  try {
+    const obPath = path.join(feRoot, 'utils/messageOutbox.ts');
+    delete require.cache[obPath];
+    const ob = require(obPath);
+    await ob.enqueueOutboxMessage({
+      userId: USER_A,
+      clientMsgId: 'ob-a-1',
+      conversationType: 'direct',
+      targetId: USER_C,
+      payload: { receiverId: USER_C, text: 'from A' },
+    });
+    const sentItems = [];
+    const resB = await ob.flushOutbox(async (item) => {
+      sentItems.push(item.clientMsgId);
+      return { ok: true };
+    }, { userId: USER_B });
+    assert.equal(resB.sent, 0);
+    assert.deepEqual(sentItems, [], 'USER_B must never flush USER_A queued messages');
+
+    const resA = await ob.flushOutbox(async (item) => {
+      sentItems.push(item.clientMsgId);
+      return { ok: true };
+    }, { userId: USER_A });
+    assert.equal(resA.sent, 1);
+    assert.deepEqual(sentItems, ['ob-a-1']);
+  } finally {
+    Module._resolveFilename = origResolve;
+    if (origTsExt) require.extensions['.ts'] = origTsExt;
+    else delete require.extensions['.ts'];
+    delete require.cache['mock-ob-async'];
+    delete require.cache[path.join(feRoot, 'utils/messageOutbox.ts')];
+  }
 });

@@ -18,14 +18,16 @@ const chatMutationLimiter = rateLimit({
       code: 'RATE_LIMITED',
     }),
 });
+const chatTokens = require('../services/chatTokens');
 const { 
   ensureChatSession, 
   canSendMessage, 
   incrementMessageCount, 
   resetMessageCount,
   getConversationRestrictions,
-} = require('../services/chatTokens');
-const { getBlockState } = require('../utils/blockState');
+} = chatTokens;
+const blockState = require('../utils/blockState');
+const { getBlockState } = blockState;
 const { applyBlockPrivacy } = require('../utils/blockPrivacy');
 const { hasBidirectionalChat } = require('../utils/chatMediaAccess');
 const { toPersistentMediaUrl } = require('../utils/mediaUrl');
@@ -386,23 +388,24 @@ function shapeViewOnceForViewer(msg, viewerId) {
       out.mediaUrl = null;
     }
   }
-  // Nested reply quotes must never leak view-once media
+  // Nested reply quotes must never leak view-once media or peer E2EE envelopes
   if (out.replyTo && typeof out.replyTo === 'object') {
     out = {
       ...out,
-      replyTo: shapeReplyToSnapshot(out.replyTo),
+      replyTo: shapeReplyToSnapshot(out.replyTo, viewerId),
     };
   }
   return out;
 }
 
-/** Reply quotes must never expose view-once media. */
-function shapeReplyToSnapshot(parent) {
+/** Reply quotes must never expose view-once media or leak peer E2EE envelopes. */
+function shapeReplyToSnapshot(parent, viewerId) {
   if (!parent) return null;
   const isViewOnce = !!parent.viewOnce;
   return {
     _id: parent._id,
     senderId: parent.senderId,
+    receiverId: parent.receiverId || null,
     text: parent.isDeleted ? '' : parent.text || '',
     type: parent.type || 'text',
     mediaUrl:
@@ -412,6 +415,16 @@ function shapeReplyToSnapshot(parent) {
     isDeleted: !!parent.isDeleted,
     viewOnce: isViewOnce,
     viewOnceOpened: !!parent.viewOnceOpened,
+    isEncrypted: !!parent.isEncrypted,
+    senderDeviceId: parent.senderDeviceId || null,
+    editedAt: parent.editedAt || null,
+    clientMsgId: parent.clientMsgId || null,
+    encryptedPayloads:
+      !parent.isDeleted && viewerId && Array.isArray(parent.encryptedPayloads)
+        ? parent.encryptedPayloads.filter(
+            (p) => String(p?.recipientUserId || '') === String(viewerId),
+          )
+        : [],
     createdAt: parent.createdAt,
   };
 }
@@ -435,7 +448,7 @@ function shapeLastMessageForList(msg, viewerId) {
 }
 
 const REPLY_TO_SELECT =
-  'senderId text type mediaUrl isDeleted viewOnce viewOnceOpened createdAt';
+  'senderId receiverId text type mediaUrl isDeleted viewOnce viewOnceOpened isEncrypted senderDeviceId encryptedPayloads editedAt clientMsgId createdAt';
 
 // ─────────────────────────────────────────────
 // GET /api/chat/history/:otherUserId
@@ -777,7 +790,7 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
           }),
       validReplyId
         ? Message.findById(validReplyId)
-            .select(`roomId ${REPLY_TO_SELECT} receiverId`)
+            .select(`roomId ${REPLY_TO_SELECT}`)
             .lean()
         : Promise.resolve(null),
       io
@@ -918,7 +931,7 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
           .populate({ path: 'replyTo', select: REPLY_TO_SELECT })
           .lean();
         if (existingMsg) {
-          return res.json(signMessageMedia(existingMsg));
+          return res.json(shapeViewOnceForViewer(existingMsg, req.userId));
         }
       }
       throw createErr;
@@ -985,16 +998,24 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
         senderPhoto: actor.fromPhoto,
         senderGender: actor.fromGender,
       };
-      const senderScopedPayload = message.isEncrypted
-        ? {
-            ...payload,
-            encryptedPayloads: (payload.encryptedPayloads || []).filter(
-              (p) => String(p.recipientUserId) === String(req.userId),
-            ),
-          }
-        : payload;
+      const senderReplyTo =
+        replyParent && replyToId ? shapeReplyToSnapshot(replyParent, req.userId) : null;
+      const receiverReplyTo =
+        replyParent && replyToId ? shapeReplyToSnapshot(replyParent, receiverId) : null;
+      const senderScopedPayload = {
+        ...payload,
+        replyTo: senderReplyTo,
+        ...(message.isEncrypted
+          ? {
+              encryptedPayloads: (payload.encryptedPayloads || []).filter(
+                (p) => String(p.recipientUserId) === String(req.userId),
+              ),
+            }
+          : {}),
+      };
       const receiverScopedPayload = {
         ...(message.viewOnce ? { ...payload, mediaUrl: null } : payload),
+        replyTo: receiverReplyTo,
         ...(message.isEncrypted
           ? {
               encryptedPayloads: (payload.encryptedPayloads || []).filter(
@@ -1104,7 +1125,7 @@ router.post('/send', auth, chatMutationLimiter, async (req, res) => {
       }
     }
 
-    res.json(signMessageMedia(message.toJSON()));
+    res.json(shapeViewOnceForViewer(message.toJSON(), req.userId));
   } catch (err) {
     console.error('chat/send error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -1597,7 +1618,7 @@ router.get('/archived', auth, async (req, res) => {
       if (agg?.lastMessage) {
         withMsg.push({
           _id: room,
-          lastMessage: agg.lastMessage,
+          lastMessage: shapeLastMessageForList(agg.lastMessage, req.userId),
           unreadCount: agg.unreadCount || 0,
           sentByMe: agg.sentByMe || 0,
           receivedByMe: agg.receivedByMe || 0,
@@ -2152,7 +2173,7 @@ router.get('/meta/:otherUserId', auth, async (req, res) => {
       userId: req.userId,
       otherUserId,
     })
-      .select('pinnedMessageIds disappearingTtlSec muted archived')
+      .select('pinnedMessageIds disappearingTtlSec muted archived pinned pinnedAt')
       .lean();
     res.json({
       pinnedMessageIds: (state?.pinnedMessageIds || []).map(String),
@@ -2160,6 +2181,7 @@ router.get('/meta/:otherUserId', auth, async (req, res) => {
       muted: !!state?.muted,
       archived: !!state?.archived,
       pinned: !!state?.pinned,
+      pinnedAt: state?.pinnedAt || null,
     });
   } catch (err) {
     console.error('chat/meta error:', err);
@@ -2328,11 +2350,59 @@ router.post('/forward', auth, chatMutationLimiter, async (req, res) => {
     if (!isValidObjectId(peerId) || peerId === String(req.userId)) {
       return res.status(400).json({ error: 'Valid targetUserId or targetGroupId is required' });
     }
-    const block = await getBlockState(req.userId, peerId);
+    const [block, discoverPrem, access, canSend] = await Promise.all([
+      blockState.getBlockState(req.userId, peerId),
+      checkDiscoverPremiumAccess(req.userId, peerId),
+      chatTokens.ensureChatSession(req.userId, peerId),
+      chatTokens.canSendMessage(req.userId, peerId, safeType),
+    ]);
     if (block.iBlocked) {
       return res.status(403).json({ error: 'Unblock this person to forward messages', code: 'BLOCKED' });
     }
+    if (!discoverPrem.allowed) {
+      return res.status(402).json(discoverPrem);
+    }
+    if (!access.ok) {
+      return res.status(402).json(access);
+    }
     const undelivered = !!block.theyBlocked;
+    if (safeType !== 'text') {
+      if (undelivered) {
+        return res.status(403).json({
+          error: 'Only text messages can be sent while blocked.',
+          code: 'BLOCKED_MEDIA',
+        });
+      }
+      if (safeType === 'image' || safeType === 'audio') {
+        const friendsStatus = await areFriends(req.userId, peerId);
+        if (!friendsStatus) {
+          const bothMessaged = await hasBidirectionalChat(req.userId, peerId);
+          if (!bothMessaged) {
+            return res.status(403).json({
+              error: 'Photos and voice unlock when they reply to your message.',
+              code: 'MEDIA_LOCKED',
+              requiresReply: true,
+            });
+          }
+        }
+      } else {
+        const friendsStatus = await areFriends(req.userId, peerId);
+        if (!friendsStatus) {
+          return res.status(403).json({
+            error: 'Only friends can send files. Send a like and become friends first!',
+            code: 'NOT_FRIENDS',
+            requiresFriendship: true,
+          });
+        }
+      }
+    }
+    if (!undelivered && !canSend.ok) {
+      return res.status(403).json({
+        error: canSend.message,
+        code: canSend.code,
+        consecutiveCount: canSend.consecutiveCount,
+      });
+    }
     const room = roomId(req.userId, peerId);
     const validEnvelopes =
       isEncrypted && Array.isArray(encryptedPayloads)
@@ -2439,6 +2509,85 @@ router.post('/forward', auth, chatMutationLimiter, async (req, res) => {
           : basePayload;
         notifyUser(io, peerId, 'chat:message', receiverScoped);
       }
+    }
+    if (!undelivered) {
+      const mongoose = require('mongoose');
+      const safeForwardPreview = msg.isEncrypted
+        ? msg.type === 'image'
+          ? '📷 Photo'
+          : msg.type === 'video'
+            ? '🎥 Video'
+            : msg.type === 'audio'
+              ? '🎤 Voice message'
+              : msg.type === 'document'
+                ? '📄 Document'
+                : 'New message'
+        : msg.type === 'image'
+          ? '📷 Photo'
+          : msg.type === 'video'
+            ? '🎬 Video'
+            : msg.type === 'audio'
+              ? '🎵 Voice message'
+              : msg.type === 'document'
+                ? '📎 Document'
+                : msg.text || 'New message';
+      if (io) {
+        notifyUser(io, peerId, 'chat:notification', {
+          from: req.userId,
+          roomId: room,
+          text: msg.isEncrypted ? '' : msg.text,
+          preview: safeForwardPreview,
+          isEncrypted: !!msg.isEncrypted,
+          type: msg.type,
+          messageId: String(msg._id),
+          fromName: actor?.fromName || 'Someone',
+          fromPhoto: actor?.fromPhoto || '',
+          fromGender: actor?.fromGender || '',
+        });
+      }
+      setImmediate(() => {
+        Promise.all([
+          chatTokens.incrementMessageCount(req.userId, peerId),
+          chatTokens.resetMessageCount(req.userId, peerId),
+          reopenConversationForReceiver(peerId, req.userId),
+        ]).catch(() => {});
+        if (mongoose.connection.readyState === 1) {
+          (async () => {
+            try {
+              const { createNotification } = require('../services/notifications');
+              const { isViewingChat } = require('../utils/activeChat');
+              const onlineSockets = io?.onlineSockets;
+              const live =
+                onlineSockets instanceof Map &&
+                onlineSockets.has(String(peerId)) &&
+                (onlineSockets.get(String(peerId))?.size || 0) > 0;
+              const recipientInChat = live ? await isViewingChat(peerId, req.userId) : false;
+              void createNotification(io, {
+                userId: peerId,
+                type: 'chat',
+                title: actor?.fromName || 'New message',
+                body: safeForwardPreview,
+                actorId: req.userId,
+                actorName: actor?.fromName || 'Someone',
+                actorPhoto: actor?.fromPhoto || '',
+                actorGender: actor?.fromGender || '',
+                imageUrl: actor?.fromPhoto || '',
+                groupKey: `chat:${room}`,
+                deepLink: `/messages/${req.userId}`,
+                push: !recipientInChat,
+                data: {
+                  screen: 'messages',
+                  userId: String(req.userId),
+                  roomId: room,
+                  messageId: String(msg._id),
+                },
+              });
+            } catch {
+              /* non-fatal */
+            }
+          })();
+        }
+      });
     }
     res.status(201).json({ ok: true, message: shapeViewOnceForViewer(basePayload, req.userId) });
   } catch (err) {

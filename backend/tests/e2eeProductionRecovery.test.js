@@ -600,3 +600,510 @@ test('Mongoose Message schema omits empty x3dh subdocuments and real frontend se
     }
   }
 });
+
+test('KeyStore avoids SecureStore split-brain when identity record grows >= 1800 bytes after OPK replenishment', async () => {
+  const crypto = require('node:crypto');
+  const Module = require('node:module');
+  const ts = require(path.join(ROOT, 'frontend/node_modules/typescript'));
+  const feRoot = path.join(ROOT, 'frontend');
+  const origResolve = Module._resolveFilename;
+  const origTsExt = require.extensions['.ts'];
+
+  const kv = new Map();
+  const secure = new Map();
+
+  require.cache['mock-ks-crypto'] = {
+    id: 'mock-ks-crypto',
+    filename: 'mock-ks-crypto',
+    loaded: true,
+    exports: { getRandomBytes: (n) => new Uint8Array(crypto.randomBytes(n)) },
+  };
+  require.cache['mock-ks-async'] = {
+    id: 'mock-ks-async',
+    filename: 'mock-ks-async',
+    loaded: true,
+    exports: {
+      __esModule: true,
+      default: {
+        getItem: async (k) => (kv.has(k) ? kv.get(k) : null),
+        setItem: async (k, v) => { kv.set(k, v); },
+        removeItem: async (k) => { kv.delete(k); },
+        getAllKeys: async () => Array.from(kv.keys()),
+        multiGet: async (ks) => ks.map((k) => [k, kv.has(k) ? kv.get(k) : null]),
+        multiRemove: async (ks) => { ks.forEach((k) => kv.delete(k)); },
+      },
+    },
+  };
+  require.cache['mock-ks-secure'] = {
+    id: 'mock-ks-secure',
+    filename: 'mock-ks-secure',
+    loaded: true,
+    exports: {
+      WHEN_UNLOCKED_THIS_DEVICE_ONLY: 0,
+      getItemAsync: async (k) => (secure.has(k) ? secure.get(k) : null),
+      setItemAsync: async (k, v) => { secure.set(k, v); },
+      deleteItemAsync: async (k) => { secure.delete(k); },
+    },
+  };
+  require.cache['mock-ks-idle'] = {
+    id: 'mock-ks-idle',
+    filename: 'mock-ks-idle',
+    loaded: true,
+    exports: { runWhenIdle: (fn) => fn() },
+  };
+
+  Module._resolveFilename = function (req, parent, isMain, opts) {
+    if (req === 'expo-crypto') return 'mock-ks-crypto';
+    if (req === '@react-native-async-storage/async-storage') return 'mock-ks-async';
+    if (req === 'expo-secure-store') return 'mock-ks-secure';
+    if (req === '../idle') return 'mock-ks-idle';
+    if (req.startsWith('@noble/')) {
+      return origResolve.call(this, path.join(feRoot, 'node_modules', req), parent, isMain, opts);
+    }
+    return origResolve.call(this, req, parent, isMain, opts);
+  };
+  require.extensions['.ts'] = (mod, filename) => {
+    const src = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    mod._compile(out, filename);
+  };
+
+  try {
+    const ksPath = path.join(feRoot, 'utils/e2ee/keyStore.ts');
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(path.join(feRoot, 'utils/e2ee/'))) delete require.cache[k];
+    }
+    const ks = require(ksPath);
+
+    // Phase 1: small identity (< 1800 bytes) written to both AsyncStorage and SecureStore
+    const small = { registrationId: 100, oneTimePreKeys: [{ keyId: 1, priv: 'p1', pub: 'b1' }] };
+    assert.ok(JSON.stringify(small).length < 1800);
+    await ks.saveDeviceIdentityRecord(USER_A, small);
+    assert.equal(secure.has(`luvstor_e2ee_id_${USER_A}`), true);
+
+    // Phase 2: replenished identity (>= 1800 bytes) MUST delete stale SecureStore copy
+    const big = {
+      registrationId: 100,
+      oneTimePreKeys: Array.from({ length: 30 }, (_, i) => ({
+        keyId: 1000 + i,
+        priv: `priv_${i}_${'x'.repeat(40)}`,
+        pub: `pub_${i}_${'y'.repeat(40)}`,
+      })),
+    };
+    assert.ok(JSON.stringify(big).length >= 1800);
+    await ks.saveDeviceIdentityRecord(USER_A, big);
+    assert.equal(secure.has(`luvstor_e2ee_id_${USER_A}`), false, 'stale SecureStore snapshot must be deleted');
+
+    const loaded = await ks.loadDeviceIdentityRecord(USER_A);
+    assert.equal(loaded.oneTimePreKeys.length, 30);
+    assert.equal(loaded.oneTimePreKeys[29].keyId, 1029);
+  } finally {
+    Module._resolveFilename = origResolve;
+    if (origTsExt) require.extensions['.ts'] = origTsExt;
+    else delete require.extensions['.ts'];
+    for (const k of ['mock-ks-crypto', 'mock-ks-async', 'mock-ks-secure', 'mock-ks-idle']) {
+      delete require.cache[k];
+    }
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(path.join(feRoot, 'utils/e2ee/'))) delete require.cache[k];
+    }
+  }
+});
+
+test('POST /api/e2ee/keys/register prunes orphan server OPKs missing from client list', async () => {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-e2ee-recovery-32chars';
+
+  const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+  const User = require('../models/User');
+  const deviceSessionCache = require('../utils/deviceSessionCache');
+  const e2eeRouter = require('../routes/e2ee');
+
+  const store = [];
+  const origFindOne = DeviceKeyBundle.findOne;
+  const origFindOneAndUpdate = DeviceKeyBundle.findOneAndUpdate;
+  const origUserFindById = User.findById;
+  const origGetCached = deviceSessionCache.getCachedActiveDevice;
+
+  const findDoc = (filter) =>
+    store.find(
+      (d) =>
+        (!filter.userId || String(d.userId) === String(filter.userId)) &&
+        (!filter.deviceId || d.deviceId === filter.deviceId),
+    ) || null;
+
+  DeviceKeyBundle.findOne = (filter) => {
+    const doc = findDoc(filter);
+    return {
+      select() { return this; },
+      lean: async () => (doc ? JSON.parse(JSON.stringify(doc)) : null),
+      then: (res, rej) => Promise.resolve(doc).then(res, rej),
+    };
+  };
+  DeviceKeyBundle.findOneAndUpdate = (filter, update, opts) => {
+    let doc = findDoc(filter);
+    if (!doc && opts?.upsert) {
+      doc = {
+        _id: `b_${store.length + 1}`,
+        userId: String(filter.userId),
+        deviceId: filter.deviceId,
+        oneTimePreKeys: [],
+        save: async () => doc,
+      };
+      store.push(doc);
+    }
+    if (doc && update?.$set) Object.assign(doc, update.$set);
+    doc.save = async () => doc;
+    return {
+      lean: async () => (doc ? JSON.parse(JSON.stringify(doc)) : null),
+      then: (res, rej) => Promise.resolve(doc).then(res, rej),
+    };
+  };
+  const pruneDeviceId = 'a:same-android-hw-id';
+  User.findById = (id) => ({
+    select() { return this; },
+    lean: async () => ({ _id: String(id), activeDeviceId: pruneDeviceId, isBanned: false }),
+  });
+  deviceSessionCache.getCachedActiveDevice = () => pruneDeviceId;
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/e2ee', e2eeRouter);
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const tok = makeToken(USER_A, pruneDeviceId);
+    const dev = generateDeviceKeys({ oneTimePreKeyCount: 4 });
+    const pub = exportPublicBundle(dev, pruneDeviceId);
+
+    // Initial register with all 4 OPKs
+    const r1 = await fetch(`${base}/api/e2ee/keys/register`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: pruneDeviceId,
+        registrationId: 3333,
+        identityKeyPub: pub.identityKeyPub,
+        identitySignPub: pub.identitySignPub,
+        signedPreKey: pub.signedPreKey,
+        oneTimePreKeys: pub.oneTimePreKeys,
+      }),
+    });
+    assert.equal(r1.status, 200);
+    assert.equal(store[0].oneTimePreKeys.length, 4);
+
+    // Client re-registers with same identity but only OPKs [0, 1] (OPKs [2, 3] are orphans)
+    const r2 = await fetch(`${base}/api/e2ee/keys/register`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: pruneDeviceId,
+        registrationId: 3333,
+        identityKeyPub: pub.identityKeyPub,
+        identitySignPub: pub.identitySignPub,
+        signedPreKey: pub.signedPreKey,
+        oneTimePreKeys: pub.oneTimePreKeys.slice(0, 2),
+      }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal(store[0].oneTimePreKeys.length, 2, 'orphan server OPKs must be pruned');
+    assert.deepEqual(
+      store[0].oneTimePreKeys.map((k) => k.keyId),
+      pub.oneTimePreKeys.slice(0, 2).map((k) => k.keyId),
+    );
+  } finally {
+    DeviceKeyBundle.findOne = origFindOne;
+    DeviceKeyBundle.findOneAndUpdate = origFindOneAndUpdate;
+    User.findById = origUserFindById;
+    deviceSessionCache.getCachedActiveDevice = origGetCached;
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('encryptDirectMessage creates self-copy even with empty server selfBundles and clientMsgId pre-cache resolves immediately', async () => {
+  const crypto = require('node:crypto');
+  const Module = require('node:module');
+  const ts = require(path.join(ROOT, 'frontend/node_modules/typescript'));
+  const feRoot = path.join(ROOT, 'frontend');
+  const origResolve = Module._resolveFilename;
+  const origTsExt = require.extensions['.ts'];
+
+  const stores = new Map();
+  let activeStore = null;
+  let currentToken = null;
+  let currentDevice = null;
+  const bundleServer = {};
+
+  const makeSM = (label, userId, deviceId, token) => {
+    if (!stores.has(label)) stores.set(label, { kv: new Map(), secure: new Map() });
+    activeStore = stores.get(label);
+    currentToken = token;
+    currentDevice = deviceId;
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(path.join(feRoot, 'utils/e2ee/'))) delete require.cache[k];
+    }
+    require.cache['mock-sc-crypto'] = {
+      id: 'mock-sc-crypto',
+      filename: 'mock-sc-crypto',
+      loaded: true,
+      exports: { getRandomBytes: (n) => new Uint8Array(crypto.randomBytes(n)) },
+    };
+    require.cache['mock-sc-async'] = {
+      id: 'mock-sc-async',
+      filename: 'mock-sc-async',
+      loaded: true,
+      exports: {
+        __esModule: true,
+        default: {
+          getItem: async (k) => (activeStore.kv.has(k) ? activeStore.kv.get(k) : null),
+          setItem: async (k, v) => { activeStore.kv.set(k, v); },
+          removeItem: async (k) => { activeStore.kv.delete(k); },
+          getAllKeys: async () => Array.from(activeStore.kv.keys()),
+          multiGet: async (ks) => ks.map((k) => [k, activeStore.kv.has(k) ? activeStore.kv.get(k) : null]),
+          multiRemove: async (ks) => { ks.forEach((k) => activeStore.kv.delete(k)); },
+        },
+      },
+    };
+    require.cache['mock-sc-secure'] = {
+      id: 'mock-sc-secure',
+      filename: 'mock-sc-secure',
+      loaded: true,
+      exports: {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 0,
+        getItemAsync: async (k) => (activeStore.secure.has(k) ? activeStore.secure.get(k) : null),
+        setItemAsync: async (k, v) => { activeStore.secure.set(k, v); },
+        deleteItemAsync: async (k) => { activeStore.secure.delete(k); },
+      },
+    };
+    require.cache['mock-sc-idle'] = {
+      id: 'mock-sc-idle',
+      filename: 'mock-sc-idle',
+      loaded: true,
+      exports: { runWhenIdle: (fn) => fn() },
+    };
+    require.cache['mock-sc-auth'] = {
+      id: 'mock-sc-auth',
+      filename: 'mock-sc-auth',
+      loaded: true,
+      exports: { getAuthToken: async () => currentToken },
+    };
+    require.cache['mock-sc-device'] = {
+      id: 'mock-sc-device',
+      filename: 'mock-sc-device',
+      loaded: true,
+      exports: {
+        getOrCreateDeviceId: async () => currentDevice,
+        peekJwtDeviceId: (tk) => {
+          if (!tk) return null;
+          const parts = String(tk).split('.');
+          if (parts.length < 2) return null;
+          return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).deviceId || null;
+        },
+      },
+    };
+    require.cache['mock-sc-api'] = {
+      id: 'mock-sc-api',
+      filename: 'mock-sc-api',
+      loaded: true,
+      exports: {
+        apiRequest: async (url, _tk, opts) => {
+          if (url === '/api/e2ee/keys/register') {
+            const body = JSON.parse(opts.body);
+            // Simulate Bob registered; Alice intentionally NOT registered yet during first send
+            if (userId === USER_B) {
+              bundleServer[userId] = [{
+                userId,
+                deviceId: body.deviceId,
+                registrationId: body.registrationId,
+                identityKeyPub: body.identityKeyPub,
+                identitySignPub: body.identitySignPub,
+                signedPreKey: body.signedPreKey,
+                oneTimePreKeys: body.oneTimePreKeys || [],
+              }];
+            }
+            return { ok: true, deviceId: body.deviceId };
+          }
+          if (url === '/api/e2ee/keys/status') {
+            return { devices: [] };
+          }
+          if (url.startsWith('/api/e2ee/keys/bundle/')) {
+            const target = url.split('/').pop();
+            // Return [] for Alice (selfBundles empty!)
+            const list = (bundleServer[target] || []).map((b) => ({
+              userId: b.userId,
+              deviceId: b.deviceId,
+              registrationId: b.registrationId,
+              identityKeyPub: b.identityKeyPub,
+              identitySignPub: b.identitySignPub,
+              signedPreKey: b.signedPreKey,
+              oneTimePreKey: b.oneTimePreKeys.length ? b.oneTimePreKeys.pop() : null,
+            }));
+            return { userId: target, bundles: list };
+          }
+          return { ok: true };
+        },
+      },
+    };
+    return require(path.join(feRoot, 'utils/e2ee/sessionManager.ts'));
+  };
+
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-e2ee-recovery-32chars';
+  const tokA = makeToken(USER_A, 'a:alice-self');
+  const tokB = makeToken(USER_B, 'a:bob-self');
+
+  Module._resolveFilename = function (req, parent, isMain, opts) {
+    if (req === 'expo-crypto') return 'mock-sc-crypto';
+    if (req === '@react-native-async-storage/async-storage') return 'mock-sc-async';
+    if (req === 'expo-secure-store') return 'mock-sc-secure';
+    if (req === '../idle') return 'mock-sc-idle';
+    if (req === '../auth') return 'mock-sc-auth';
+    if (req === '../device') return 'mock-sc-device';
+    if (req === '../api') return 'mock-sc-api';
+    if (req.startsWith('@noble/')) {
+      return origResolve.call(this, path.join(feRoot, 'node_modules', req), parent, isMain, opts);
+    }
+    return origResolve.call(this, req, parent, isMain, opts);
+  };
+  require.extensions['.ts'] = (mod, filename) => {
+    const src = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    mod._compile(out, filename);
+  };
+
+  try {
+    const bobSM = makeSM('bob', USER_B, 'a:bob-self', tokB);
+    assert.equal(await bobSM.ensureE2EEReady(USER_B, tokB), true);
+
+    const aliceSM = makeSM('alice', USER_A, 'a:alice-self', tokA);
+    const enc = await aliceSM.encryptDirectMessage(
+      USER_A,
+      USER_B,
+      JSON.stringify({ text: 'Never disappear!' }),
+      tokA,
+      { clientMsgId: 'cid-123' },
+    );
+    assert.ok(enc);
+    assert.equal(
+      enc.encryptedPayloads.some((p) => p.recipientUserId === USER_A && p.recipientDeviceId === 'a:alice-self'),
+      true,
+      'must synthesize local self-copy envelope even when server selfBundles is empty',
+    );
+
+    // Even with empty encryptedPayloads, clientMsgId pre-cache resolves immediately
+    const fromClientCache = await aliceSM.decryptDirectMessage(USER_A, {
+      _id: 'srv-msg-1',
+      senderId: USER_A,
+      receiverId: USER_B,
+      clientMsgId: 'cid-123',
+      isEncrypted: true,
+      encryptedPayloads: [],
+    });
+    assert.equal(fromClientCache, JSON.stringify({ text: 'Never disappear!' }));
+  } finally {
+    Module._resolveFilename = origResolve;
+    if (origTsExt) require.extensions['.ts'] = origTsExt;
+    else delete require.extensions['.ts'];
+    for (const k of ['mock-sc-crypto', 'mock-sc-async', 'mock-sc-secure', 'mock-sc-idle', 'mock-sc-auth', 'mock-sc-device', 'mock-sc-api']) {
+      delete require.cache[k];
+    }
+    for (const k of Object.keys(require.cache)) {
+      if (k.startsWith(path.join(feRoot, 'utils/e2ee/'))) delete require.cache[k];
+    }
+  }
+});
+
+test('applyChatListPreviewPatch never overwrites real preview with placeholders & UI never renders fallback strings', () => {
+  const Module = require('node:module');
+  const ts = require(path.join(ROOT, 'frontend/node_modules/typescript'));
+  const feRoot = path.join(ROOT, 'frontend');
+  const origResolve = Module._resolveFilename;
+  const origTsExt = require.extensions['.ts'];
+
+  require.cache['mock-cl-cache'] = {
+    id: 'mock-cl-cache',
+    filename: 'mock-cl-cache',
+    loaded: true,
+    exports: { getChatListCache: () => ({}), setChatListCache: () => {} },
+  };
+  require.cache['mock-cl-peer'] = {
+    id: 'mock-cl-peer',
+    filename: 'mock-cl-peer',
+    loaded: true,
+    exports: {
+      getRememberedPeerProfile: () => null,
+      isUsableName: (n) => !!n,
+      isUsablePhoto: (p) => !!p,
+      mergePeerProfile: (_a, x, _b, y) => ({ name: y.name || x.name, photo: y.photo || x.photo, gender: y.gender || x.gender }),
+      rememberPeerProfile: () => {},
+      resolvePeerPhoto: (p) => p || '',
+    },
+  };
+
+  Module._resolveFilename = function (req, parent, isMain, opts) {
+    if (req === './chatListCache') return 'mock-cl-cache';
+    if (req === './peerProfile') return 'mock-cl-peer';
+    return origResolve.call(this, req, parent, isMain, opts);
+  };
+  require.extensions['.ts'] = (mod, filename) => {
+    const src = fs.readFileSync(filename, 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    mod._compile(out, filename);
+  };
+
+  try {
+    const patchMod = require(path.join(feRoot, 'utils/chatListPreviewPatch.ts'));
+    const snap = {
+      conversations: [
+        {
+          otherId: USER_B,
+          name: 'Bob',
+          photo: '',
+          gender: '',
+          isOnline: true,
+          lastMessage: 'You: Hey there!',
+          lastMessageAt: 1000,
+          lastMessageId: 'm1',
+          lastMessageFromMe: true,
+          unread: 0,
+          category: 'friend',
+        },
+      ],
+      friendRows: [],
+      requestRows: [],
+      onlineRows: [],
+      archiveRows: [],
+    };
+    for (const bad of ['New message', 'Message', 'Message unavailable', 'Waiting for this message', 'Tap to chat', '']) {
+      const next = patchMod.applyChatListPreviewPatch(snap, {
+        otherUserId: USER_B,
+        lastMessage: bad,
+        lastMessageAt: 1001,
+        lastMessageId: 'm1',
+        fromMe: true,
+      });
+      assert.equal(next.conversations[0].lastMessage, 'You: Hey there!', `must not overwrite real preview with "${bad}"`);
+    }
+  } finally {
+    Module._resolveFilename = origResolve;
+    if (origTsExt) require.extensions['.ts'] = origTsExt;
+    else delete require.extensions['.ts'];
+    delete require.cache['mock-cl-cache'];
+    delete require.cache['mock-cl-peer'];
+    delete require.cache[path.join(feRoot, 'utils/chatListPreviewPatch.ts')];
+  }
+
+  // Static invariants: no fallback assignments to "Message unavailable" or "New message"
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  assert.equal(/:\s*["']Message unavailable["']|\?\?\s*["']Message unavailable["']/.test(read('frontend/app/messages/[id].tsx')), false);
+  assert.equal(/:\s*["']Message unavailable["']|\?\?\s*["']Message unavailable["']/.test(read('frontend/app/groups/[id].tsx')), false);
+  assert.equal(/\?\s*["']New message["']/.test(read('frontend/app/(tabs)/chat.tsx')), false);
+  assert.equal(/text:\s*["']New message["']/.test(read('frontend/contexts/SocketContext.tsx')), false);
+});

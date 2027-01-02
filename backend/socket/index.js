@@ -64,13 +64,14 @@ function sanitizeMediaThumb(raw) {
   return thumb;
 }
 
-/** Reply quotes must never expose view-once media. */
-function shapeReplyToSnapshot(parent) {
+/** Reply quotes must never expose view-once media or leak peer E2EE envelopes. */
+function shapeReplyToSnapshot(parent, viewerId) {
   if (!parent) return null;
   const isViewOnce = !!parent.viewOnce;
   return {
     _id: parent._id,
     senderId: parent.senderId,
+    receiverId: parent.receiverId || null,
     text: parent.isDeleted ? '' : parent.text || '',
     type: parent.type || 'text',
     mediaUrl:
@@ -80,12 +81,22 @@ function shapeReplyToSnapshot(parent) {
     isDeleted: !!parent.isDeleted,
     viewOnce: isViewOnce,
     viewOnceOpened: !!parent.viewOnceOpened,
+    isEncrypted: !!parent.isEncrypted,
+    senderDeviceId: parent.senderDeviceId || null,
+    editedAt: parent.editedAt || null,
+    clientMsgId: parent.clientMsgId || null,
+    encryptedPayloads:
+      !parent.isDeleted && viewerId && Array.isArray(parent.encryptedPayloads)
+        ? parent.encryptedPayloads.filter(
+            (p) => String(p?.recipientUserId || '') === String(viewerId),
+          )
+        : [],
     createdAt: parent.createdAt,
   };
 }
 
 const REPLY_TO_SELECT =
-  'senderId text type mediaUrl isDeleted viewOnce viewOnceOpened createdAt';
+  'senderId receiverId text type mediaUrl isDeleted viewOnce viewOnceOpened isEncrypted senderDeviceId encryptedPayloads editedAt clientMsgId createdAt';
 
 module.exports = function initSocket(io) {
   calls.setIo(io);
@@ -643,7 +654,7 @@ module.exports = function initSocket(io) {
             : presence.isUserOnline(targetId).catch(() => false),
           validReplyId
             ? Message.findById(validReplyId)
-                .select(`roomId ${REPLY_TO_SELECT} receiverId`)
+                .select(`roomId ${REPLY_TO_SELECT}`)
                 .lean()
             : Promise.resolve(null),
         ]);
@@ -815,11 +826,29 @@ module.exports = function initSocket(io) {
               const existingPayload = {
                 _id: String(existingMsg._id),
                 roomId: String(room),
+                conversationType: 'direct',
                 senderId: String(uid),
                 receiverId: String(targetId),
                 text: existingMsg.text,
                 type: existingMsg.type,
                 mediaUrl: signMediaUrl(existingMsg.mediaUrl),
+                encryptedMedia: !!existingMsg.encryptedMedia,
+                fileName: existingMsg.fileName || null,
+                fileSize: existingMsg.fileSize ?? null,
+                mimeType: existingMsg.mimeType || null,
+                durationSec: existingMsg.durationSec ?? null,
+                isEncrypted: !!existingMsg.isEncrypted,
+                encryptionVersion: existingMsg.encryptionVersion || 0,
+                senderDeviceId: existingMsg.senderDeviceId || null,
+                encryptedPayloads: existingMsg.isEncrypted
+                  ? (existingMsg.encryptedPayloads || []).filter(
+                      (p) => String(p?.recipientUserId) === String(uid),
+                    )
+                  : [],
+                forwarded: !!existingMsg.forwarded,
+                expiresAt: existingMsg.expiresAt || null,
+                editedAt: existingMsg.editedAt || null,
+                reactions: Array.isArray(existingMsg.reactions) ? existingMsg.reactions : [],
                 delivered: !!existingMsg.delivered,
                 read: !!existingMsg.read,
                 undelivered: !!existingMsg.undelivered,
@@ -828,7 +857,7 @@ module.exports = function initSocket(io) {
                   : new Date().toISOString(),
                 clientMsgId: safeClientMsgId,
                 replyTo: existingMsg.replyTo
-                  ? shapeReplyToSnapshot(existingMsg.replyTo)
+                  ? shapeReplyToSnapshot(existingMsg.replyTo, uid)
                   : null,
                 viewOnce: !!existingMsg.viewOnce,
                 viewOnceOpened: !!existingMsg.viewOnceOpened,
@@ -890,17 +919,21 @@ module.exports = function initSocket(io) {
           senderPhoto: socket.userPhoto || '',
           senderGender: socket.userGender || '',
         };
-        const senderPayload = message.isEncrypted
-          ? {
-              ...payload,
-              encryptedPayloads: (payload.encryptedPayloads || []).filter(
-                (p) => String(p.recipientUserId) === String(uid),
-              ),
-            }
-          : payload;
+        const senderPayload = {
+          ...payload,
+          replyTo: replyToId ? shapeReplyToSnapshot(replyParent, uid) : null,
+          ...(message.isEncrypted
+            ? {
+                encryptedPayloads: (payload.encryptedPayloads || []).filter(
+                  (p) => String(p.recipientUserId) === String(uid),
+                ),
+              }
+            : {}),
+        };
         if (idempKey) setCachedClientMsg(idempKey, senderPayload);
         const receiverPayload = {
           ...(message.viewOnce ? { ...payload, mediaUrl: null, mediaThumb: undefined } : payload),
+          replyTo: replyToId ? shapeReplyToSnapshot(replyParent, targetId) : null,
           ...(message.isEncrypted
             ? {
                 encryptedPayloads: (payload.encryptedPayloads || []).filter(

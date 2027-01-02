@@ -150,6 +150,20 @@ async function bindDeviceAndRespond(res, user, deviceId, io = null) {
   // Housekeeping runs after the response so sign-in isn't kept waiting
   setImmediate(async () => {
     try {
+      // Deactivate stale E2EE device key bundles from previous installation/device IDs
+      if (nextDeviceId) {
+        const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+        if (typeof DeviceKeyBundle.updateMany === 'function') {
+          await DeviceKeyBundle.updateMany(
+            { userId: user._id, deviceId: { $ne: nextDeviceId }, active: true },
+            { $set: { active: false, oneTimePreKeys: [], lastSeenAt: new Date() } },
+          );
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
       // Drop push tokens for the previous installation id
       const { removeTokensForDevice } = require('../services/deviceTokens');
       if (previousDeviceId) await removeTokensForDevice(previousDeviceId);
@@ -668,6 +682,18 @@ router.post('/sync-device', auth, async (req, res) => {
     try {
       const { removeTokensForDevice } = require('../services/deviceTokens');
       if (previousDeviceId) await removeTokensForDevice(previousDeviceId);
+    } catch {
+      /* ignore */
+    }
+    // Deactivate stale E2EE device key bundles from previous installation/device IDs
+    try {
+      const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+      if (typeof DeviceKeyBundle.updateMany === 'function') {
+        await DeviceKeyBundle.updateMany(
+          { userId: user._id, deviceId: { $ne: deviceId }, active: true },
+          { $set: { active: false, oneTimePreKeys: [], lastSeenAt: new Date() } },
+        );
+      }
     } catch {
       /* ignore */
     }
